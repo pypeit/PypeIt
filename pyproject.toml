@@ -80,6 +80,10 @@ docs = [
     "sphinx-autodoc-typehints>3.2",
     "sphinxcontrib-mermaid",
 ]
+qlview = [
+    "flask>=3.0",
+    "requests>=2.28",
+]
 devsuite = [
     "psutil",
 ]
@@ -102,6 +106,8 @@ dev = [
     "sphinxcontrib-mermaid",
     "psutil",
     "pytest-qt",
+    "flask>=3.0",
+    "requests>=2.28",
 ]
 
 [project.urls]
