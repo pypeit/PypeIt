@@ -112,8 +112,7 @@ PypeIt BibTeX Entries
    frametype
    scripts
    bitmasks
-   Reduction State <state>
-   bspline
+   Quicklook Viewer <quicklook_viewer>
 
 .. toctree::
    :caption: Project Information
