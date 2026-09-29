@@ -89,75 +89,13 @@ Functionality/Performance Improvements and Additions
 - Adds ability to select the specific archive of standard stars to use when
   searching for a match to an observed standard.  This is particularly import
   for LBT/MODS.
-- Added the ``[collate1d] outfile_from`` parameter, which chooses how coadded
-  output files are named: ``'coord'`` (the previous behavior, from the object
-  sky coordinate) or ``'maskdef_objname'`` (the catalog target name from the
-  mask design).  MMIRS defaults to ``'maskdef_objname'`` so coadds are named
-  after the target.
-- ``pypeit_collate_1d`` now disambiguates coadded output files that would
-  otherwise collide on the same name (e.g. two targets mapping to the same
-  ``maskdef_objname``), appending a coordinate/pixel token so no coadd
-  silently overwrites another.
-- Added the ``ech_angle_fits_file`` and ``ech_composite_arc_file``
-  wavelength-calibration parameters: the archive files used by the
-  ``echelle`` method, overriding the spectrograph-class defaults
-  (``get_echelle_angle_files``).  Analogous to ``reid_arxiv``, and used by
-  ``shane_hamspec`` to select era-matched archives via
-  ``config_specific_par``.
-- Added the ``ech_direct_cc`` wavelength-calibration parameter: for the
-  ``echelle`` method order identification, cross-correlate the stacked arc
-  spectra directly instead of first building synthetic line-only arcs and
-  continuum-subtracting the correlation function.  Much faster for large
-  spectral formats (used by ``shane_hamspec``); the default (False) preserves
-  the original behavior.
-- Added the ``force_center_obj`` object-finding parameter (echelle only): skip
-  peak-detection object finding and always extract one object forced at the
-  center of each order, with the FWHM and boxcar radius set by the order
-  width.  Intended for spectrographs where the target fills the (short) slit,
-  so the smashed spatial profile has no peak (used by ``shane_hamspec``).
-- Added the reusable :func:`~pypeit.core.meta.airmass` helper, which computes
-  the airmass from the pointing, observation time, and observatory location
-  (optionally at the exposure midpoint), for instruments whose raw headers
-  record no airmass card.
-- Slit edges can now be traced from a pinhole decker or standard star trace, and the trace can be
-  padded to the full slit length.
-- ``run_pypeit`` (and ``run_to_calibstep``, ``reduce_by_step``) now force the
-  headless matplotlib ``Agg`` backend (unless ``-s/--show`` is used), removing
-  GUI-toolkit overhead from QA figure generation.
-- Added the ``[rdx] ncpu`` parameter and the matching ``run_pypeit --ncpu``
-  command-line option (the latter takes precedence).  The default, 1, runs
-  PypeIt exactly as before.  Values greater than 1 currently encode and write
-  the QA PNGs through a background thread pool (rendering stays on the main
-  thread, which matplotlib requires); the figures are identical to a serial
-  run.
-- ``fitting.robust_fit`` now converts its inputs to float once per call
-  rather than copying them on every rejection iteration, reducing memory use
-  for large fits (e.g., the flat-field fine spatial-illumination correction).
-- ``fitting.polyfit2d_general`` now solves fits with more than
-  ``[rdx] fit2d_chunk`` (default 32768) points in chunks, using a sequential QR
-  decomposition, instead of building the full design matrix.  For fits over a
-  whole detector (e.g., the wavelength tilts and the flat-field fine
-  correction), this removes several GB of temporary arrays: the tilts stage of
-  a Binospec long-slit reduction drops from a 16.1 to a 6.9 GiB peak and runs
-  faster.  The coefficients agree with the previous solution to round-off;
-  smaller fits are computed exactly as before.
-- Reduced the memory used by B-spline fits, with no change to the results
-  beyond round-off: the weighted design matrix is formed one B-spline span at
-  a time; for 2D fits (``BSpline2D``), the polynomial basis is only
-  recomputed when the design matrix must be rebuilt, and the cached design
-  matrix stores its B-spline and polynomial factors instead of their product.
-  2D models (including ``BSpline2D.value``) are evaluated directly from these
-  factors, without forming the design matrix, so the fits are as fast as
-  before.  For the 2D flat-field fit of a Binospec long-slit detector, this
-  removes ~5 GiB of temporary arrays.
-- ``fitting.evaluate_fit`` now evaluates 2D fits in chunks of points.  The
-  results are identical, but numpy's 2D evaluation functions no longer
-  allocate temporaries over all points at once (~2 GiB for the flat-field
-  fine correction of a Binospec detector), and the evaluation is faster.
-- Added the expert ``[rdx] fit2d_chunk`` parameter, which sets the number of
-  points processed at a time by the chunked 2D polynomial fits and
-  evaluations above.  It trades peak memory for speed and does not change the
-  results beyond round-off.
+- Instrument support for the quicklook viewer (``pypeit_qlview``) is now
+  defined by new ``qlview_*`` hooks of the
+  :class:`~pypeit.spectrographs.spectrograph.Spectrograph` classes; set
+  ``qlview_supported = True`` to offer a spectrograph in the viewer.  Keck/DEIMOS
+  and Keck/MOSFIRE are currently supported.  The viewer's remote HTTP API
+  identifies instruments by their PypeIt spectrograph name (e.g.,
+  ``keck_deimos``).
 
 Instrument-specific Updates
 ---------------------------
