@@ -7,6 +7,7 @@ import pathlib
 
 import numpy as np
 import pytest
+import astropy.io.fits
 import astropy.table
 
 from pypeit import dataPaths
@@ -276,6 +277,57 @@ def test_apf_levy_final_config_frametypes():
         "Narrowflat frame should remain unchanged"
 
 
+def test_keck_lris_blue_orig_rawimage(tmp_path):
+    """
+    `get_rawimage` must return the data and the detector parameters of the
+    requested detector.  Until this test was added, it attached the parameters
+    of the other detector (`get_detector_par(det-1)`).
+    """
+    # Minimal raw frame in the original format: 4 amplifiers, with detector 1
+    # read by amplifiers 1-2 and detector 2 by amplifiers 3-4
+    nrows, namps, prepix, postpix = 16, 4, 12, 80
+    ncols = namps * (prepix + 1024 + postpix)
+    raw = np.zeros((nrows, ncols), dtype=np.float32)
+    # Set each data column to the number of the amplifier that reads it
+    datastart = namps * prepix
+    for iamp in range(namps):
+        raw[:, datastart + iamp*1024:datastart + (iamp+1)*1024] = iamp + 1
+    hdr = astropy.io.fits.Header()
+    hdr['NUMAMPS'] = namps
+    hdr['PREPIX'] = prepix
+    hdr['POSTPIX'] = postpix
+    hdr['BINNING'] = '1,1'
+    hdr['ELAPTIME'] = 100.
+    raw_file = tmp_path / 'lris_blue_orig.fits'
+    astropy.io.fits.PrimaryHDU(data=raw, header=hdr).writeto(raw_file)
+
+    spec = load_spectrograph('keck_lris_blue_orig')
+    gains = []
+    for det in [1, 2]:
+        detpar, image, hdul, exptime, rawdatasec_img, oscansec_img \
+                = spec.get_rawimage(str(raw_file), det)
+        expected = spec.get_detector_par(det, hdu=hdul)
+        hdul.close()
+
+        # Detector parameters
+        assert detpar.det == det, f'det = {det} returned the parameters of detector {detpar.det}'
+        assert detpar.name == f'DET{det:02d}'
+        assert np.array_equal(detpar.gain, expected.gain)
+        assert np.array_equal(detpar.ronoise, expected.ronoise)
+        gains += [detpar.gain]
+
+        # Data: amplifiers 1-2 (det 1) or 3-4 (det 2), numbered 1-2
+        assert exptime == 100.
+        assert np.array_equal(np.unique(rawdatasec_img), [0, 1, 2])
+        assert np.array_equal(np.unique(oscansec_img), [0, 1, 2])
+        for amp in [1, 2]:
+            assert np.sum(rawdatasec_img == amp) == nrows * 1024
+            assert np.all(image[rawdatasec_img == amp] == amp + 2*(det-1))
+
+    # The two detectors have different gains
+    assert not np.array_equal(gains[0], gains[1])
+
+
 def test_ifu_get_datacube_bins_wavelength_axis_first():
     """`get_datacube_bins()` must return its three bin-edge arrays in
     `(spec_bins, ybins, xbins)` order -- i.e. wavelength first -- for every
@@ -477,3 +529,96 @@ def test_ldt_rimas(tmp_path, monkeypatch):
     assert list(result['dithpos']) == ['On', 'Off']
     assert list(result['comb_id']) == [0, 1]
     assert list(result['bkg_id']) == [1, 0]
+
+    # Separate calibration and background groups for successive nods, while
+    # assigning a same-exposure dark to every science group.
+    (tmp_path / sidecar_name).unlink()
+    filenames, fitstbl = science_table(8, 'ABBA', list('ABBAABBA'))
+    fitstbl['exptime'] = [60.0] * len(fitstbl)
+    fitstbl['calib'] = np.full(len(fitstbl), 'None', dtype=object)
+    fitstbl.add_row({
+        'filename': 'dark.fits', 'directory': str(raw_dir), 'frametype': 'dark',
+        'setup': 'A', 'target': 'null', 'dithpat': 'None', 'dithpos': 'None',
+        'mjd': 10., 'comb_id': -1, 'bkg_id': -1, 'exptime': 60., 'calib': 'None',
+    })
+    fitstbl.add_row({
+        'filename': 'flat.fits', 'directory': str(raw_dir), 'frametype': 'pixelflat',
+        'setup': 'A', 'target': 'null', 'dithpat': 'None', 'dithpos': 'None',
+        'mjd': 11., 'comb_id': -1, 'bkg_id': -1, 'exptime': 1., 'calib': 'None',
+    })
+    result = rimas.get_comb_group(fitstbl)
+    assert list(result['calib'][:8]) == ['0'] * 4 + ['1'] * 4
+    assert result['calib'][8] == '0,1'
+    assert result['calib'][9] == 'all'
+    assert list(result['comb_id'][:8]) == [0, 1, 1, 0, 4, 5, 5, 4]
+    assert list(result['bkg_id'][:8]) == [1, 0, 0, 1, 5, 4, 4, 5]
+
+    # Explicit sequence IDs take precedence over chronological chunks.
+    write_sidecar(tmp_path, [
+        (filenames[i], 'ABBA', (i % 4) + 1, list('ABBA')[i % 4],
+         1 if i % 2 == 0 else 2, 'observing log')
+        for i in range(8)
+    ])
+    fitstbl['calib'] = np.full(len(fitstbl), 'None', dtype=object)
+    result = rimas.get_comb_group(fitstbl)
+    assert list(result['calib'][:8]) == ['0', '1'] * 4
+    assert result['calib'][8] == '0,1'
+
+    # Header-only OnOff data can arrive as On, On, Off, Off.
+    (tmp_path / sidecar_name).unlink()
+    _, fitstbl = science_table(4, 'OnOff', ['On', 'On', 'Off', 'Off'])
+    fitstbl['exptime'] = [30.] * 4
+    fitstbl['calib'] = np.full(4, 'None', dtype=object)
+    result = rimas.get_comb_group(fitstbl)
+    assert list(result['calib']) == ['0', '1', '0', '1']
+    assert list(result['bkg_id']) == [2, 3, 0, 1]
+
+
+def test_ldt_rimas_sidecar_diagnostics(tmp_path, monkeypatch, caplog):
+    """Report missing, differently named, and loaded dither sidecars."""
+    rimas = load_spectrograph('ldt_rimas_vph')
+    setup_dir, raw_dir = tmp_path / 'setup', tmp_path / 'raw'
+    setup_dir.mkdir()
+    raw_dir.mkdir()
+    monkeypatch.chdir(setup_dir)
+    fitstbl = astropy.table.Table(
+        rows=[('science_1.fits', str(raw_dir)), ('science_2.fits', str(raw_dir))],
+        names=('filename', 'directory'),
+    )
+    caplog.set_level('INFO', logger='pypeit')
+
+    assert rimas._load_dither_corrections(fitstbl) == {}
+    assert 'No RIMAS dither correction sidecar found' in caplog.text
+    assert str(raw_dir / 'rimas_dither_corrections.ecsv') in caplog.text
+
+    other_sidecar = raw_dir / 'rimas_dither_corrections_science.ecsv'
+    astropy.table.Table(
+        rows=[('science_1.fits', 'ABBA', 1, 'A', 1, 'observing log')],
+        names=('filename', 'dithpat', 'dithnum', 'dithpos', 'dithseq', 'source'),
+    ).write(other_sidecar, format='ascii.ecsv')
+    caplog.clear()
+    assert rimas._load_dither_corrections(fitstbl) == {}
+    assert str(other_sidecar) in caplog.text
+    assert 'were not loaded' in caplog.text
+
+    sidecar = raw_dir / 'rimas_dither_corrections.ecsv'
+    other_sidecar.rename(sidecar)
+    caplog.clear()
+    assert rimas._load_dither_corrections(fitstbl) == {
+        'science_1.fits': ('ABBA', 'A', 1)
+    }
+    assert f'Loaded 1 RIMAS dither corrections from {sidecar}' in caplog.text
+    assert '1 matched metadata file(s)' in caplog.text
+
+    fitstbl['frametype'] = ['science', 'science']
+    fitstbl['setup'] = ['A', 'A']
+    fitstbl['target'] = ['target', 'target']
+    fitstbl['dithpat'] = ['ABBA', 'ABBA']
+    fitstbl['dithpos'] = ['A', 'A']
+    fitstbl['mjd'] = [1., 2.]
+    fitstbl['comb_id'] = [0, 1]
+    fitstbl['bkg_id'] = [-1, -1]
+    caplog.clear()
+    rimas.get_comb_group(fitstbl)
+    assert 'sidecar corrections applied to 0 of 1 frames' in caplog.text
+    assert 'sidecar corrections applied to 1 of 1 frames' in caplog.text
