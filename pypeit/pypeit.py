@@ -52,6 +52,8 @@ class PypeIt:
             Over-ride reduction path in PypeIt file (e.g. Notebook usage)
         calib_only: (:obj:`bool`, optional):
             Only generate the calibration files that you can
+        calib_groups (:obj:`list` of :obj:`int`, optional):
+            Run only these calibration groups. If None, run all groups.
         ncpu (:obj:`int`, optional):
             Number of CPUs to use.  If not None, overrides the ``[rdx] ncpu``
             parameter (e.g., set by the ``run_pypeit --ncpu`` command-line
@@ -67,7 +69,7 @@ class PypeIt:
     """
     def __init__(
         self, pypeit_file, overwrite=True, reuse_calibs=False, show=False, redux_path=None,
-        calib_only=False, ncpu=None
+        calib_only=False, ncpu=None, calib_groups=None
     ):
 
         # Set up logging
@@ -124,6 +126,10 @@ class PypeIt:
             self.pypeItFile.frametypes,
             self.pypeItFile.setup_name)
 
+        self.calib_groups = self.select_calib_groups(self.fitstbl.calib_groups, calib_groups)
+        if calib_groups is not None:
+            log.info(f'Selected calibration groups: {", ".join(self.calib_groups)}')
+
         # SlicerIFU reductions do not use the standard spec1d-based flux
         # calibration pathway; flux calibration is instead performed later,
         # during datacube construction (see coadd3d.py). Any frame typed
@@ -160,7 +166,8 @@ class PypeIt:
         # Check for calibrations
         if not self.calib_only:
             calibrations.check_for_calibs(self.par, self.fitstbl,
-                                          raise_error=self.par['calibrations']['raise_chk_error'])
+                                          raise_error=self.par['calibrations']['raise_chk_error'],
+                                          calib_groups=self.calib_groups)
 
         # Check for required calibrations
         self.run_state = calibrations.required_calibs(self.par, self.fitstbl, self.spectrograph, self.run_state)
@@ -187,6 +194,19 @@ class PypeIt:
     def science_path(self) -> Path:
         """Return the path to the science directory."""
         return outputfiles.science_path(self.par)
+
+    @staticmethod
+    def select_calib_groups(available_groups, requested_groups):
+        """Return requested groups in metadata order and reject unknown IDs."""
+        if requested_groups is None:
+            return available_groups
+        selected = {str(group) for group in requested_groups}
+        unknown = selected.difference(available_groups)
+        if unknown:
+            raise PypeItError(f'Calibration group(s) not found: '
+                              f'{", ".join(sorted(unknown, key=int))}. '
+                              f'Available groups: {", ".join(available_groups)}.')
+        return [group for group in available_groups if group in selected]
 
     @property
     def qa_path(self) -> str:
@@ -224,7 +244,7 @@ class PypeIt:
         self.tstart = time.perf_counter()
 
         # Frame indices
-        for calib_ID in self.fitstbl.calib_groups:
+        for calib_ID in self.calib_groups:
             # Find all the frames in this calibration group
 
             in_grp = self.fitstbl.find_calib_group(calib_ID)
@@ -275,7 +295,7 @@ class PypeIt:
         # Standard Star(s) Loop
         # ############################################################################
         # Iterate over each calibration group and reduce the standards
-        for calib_ID in self.fitstbl.calib_groups:
+        for calib_ID in self.calib_groups:
 
             reduce_calibID(self.spectrograph, self.par, self.fitstbl,
                            calib_ID, self.calibrations_path,
@@ -288,7 +308,7 @@ class PypeIt:
         # Science Frame(s) Loop
         # ############################################################################
         # Iterate over each calibration group again and reduce the science frames
-        for calib_ID in self.fitstbl.calib_groups:
+        for calib_ID in self.calib_groups:
             reduce_calibID(self.spectrograph, self.par, self.fitstbl,
                                         calib_ID, self.calibrations_path,
                                         reduce_standard=False, overwrite=self.overwrite,
