@@ -313,7 +313,8 @@ class PypeIt:
                                         calib_ID, self.calibrations_path,
                                         reduce_standard=False, overwrite=self.overwrite,
                                         show=self.show, run_state=self.run_state,
-                                        reuse_calibs=self.reuse_calibs)
+                                        reuse_calibs=self.reuse_calibs,
+                                        standard_groups=self.calib_groups)
             log.info(f'Finished calibration group {calib_ID}')
 
         # Finish
@@ -333,12 +334,23 @@ class PypeIt:
         return '<{:s}: pypeit_file={}>'.format(self.__class__.__name__, self.pypeit_file)
 
 
-def reduce_calibID(spectrograph, par, fitstbl, calib_ID:str, 
+def standard_frames_in_groups(fitstbl, calib_groups=None):
+    """Return indices of standard frames in the selected calibration groups."""
+    is_standard = fitstbl.find_frames('standard')
+    if calib_groups is not None:
+        in_selected = np.zeros(len(fitstbl), dtype=bool)
+        for group in calib_groups:
+            in_selected |= fitstbl.find_calib_group(group)
+        is_standard = is_standard & in_selected
+    return np.flatnonzero(is_standard)
+
+
+def reduce_calibID(spectrograph, par, fitstbl, calib_ID:str,
                    calibrations_path:str,
                    reduce_standard:bool=False, overwrite:bool=False,
                    show:bool=False,
                    run_state=None,
-                   reuse_calibs:bool=True):
+                   reuse_calibs:bool=True, standard_groups=None):
 
     """
     Reduce all the frames in a given calibration group
@@ -374,6 +386,9 @@ def reduce_calibID(spectrograph, par, fitstbl, calib_ID:str,
             The current state of the reduction.
         reuse_calibs (:obj:`bool`, optional):
             Reuse any pre-existing calibration files
+        standard_groups (:obj:`list`, optional):
+            Calibration groups whose standard frames can supply a trace
+            for science reduction. If None, consider all groups.
     """
 
     if reduce_standard:
@@ -398,8 +413,12 @@ def reduce_calibID(spectrograph, par, fitstbl, calib_ID:str,
 
     # Associate standards (previously reduced above) for this setup
     if not reduce_standard:
-        is_standard = fitstbl.find_frames('standard')
-        std_outfile = outputfiles.get_std_outfile(fitstbl, par, frame_indx[is_standard])
+        standard_frames = standard_frames_in_groups(fitstbl, standard_groups)
+        if len(standard_frames) == 0 and par['reduce']['findobj']['use_std_trace'] \
+                and par['reduce']['findobj']['std_spec1d'] is None:
+            log.warning('No standard frames in the selected calibration groups; '
+                        'object finding will proceed without a standard trace.')
+        std_outfile = outputfiles.get_std_outfile(fitstbl, par, standard_frames)
     else:
         std_outfile = None
 

@@ -7,6 +7,7 @@ import pytest
 
 from pypeit import PypeItError
 from pypeit import calibrations
+from pypeit import outputfiles
 from pypeit import pypeit
 from pypeit.scripts.run_pypeit import RunPypeIt
 
@@ -67,6 +68,23 @@ def test_selected_groups_used_by_both_reduction_modes(monkeypatch, tmp_path):
     runner.reduce_all()
     assert [call.args[3] for call in reduce_calibID.call_args_list] == [
         8, 9, 10, 8, 9, 10]
+    assert all(call.kwargs['standard_groups'] == [8, 9, 10]
+               for call in reduce_calibID.call_args_list[3:])
+
+
+def test_standard_trace_stays_within_selected_groups():
+    fitstbl = MagicMock()
+    fitstbl.__len__.return_value = 2
+    fitstbl.find_frames.return_value = np.array([True, False])
+    fitstbl.find_calib_group.side_effect = lambda group: np.array(
+        [group == 0, group == 20])
+
+    assert pypeit.standard_frames_in_groups(fitstbl).tolist() == [0]
+    assert pypeit.standard_frames_in_groups(fitstbl, [20]).tolist() == []
+    assert pypeit.standard_frames_in_groups(fitstbl, [0, 20]).tolist() == [0]
+    par = {'reduce': {'findobj': {'std_spec1d': None, 'use_std_trace': True}}}
+    assert outputfiles.get_std_outfile(
+        fitstbl, par, pypeit.standard_frames_in_groups(fitstbl, [20])) is None
 
 
 def test_preflight_checks_only_selected_groups():

@@ -76,3 +76,8 @@
 For example, run calibrations only for groups 8, 9, and 10 with::
 
     run_pypeit -c --calib_groups 8-10 setup.pypeit
+
+In a full reduction, only standard frames from the selected groups are
+considered for object tracing. If no selected group contains a standard,
+science frames are reduced without a standard trace unless ``std_spec1d``
+explicitly names one.
