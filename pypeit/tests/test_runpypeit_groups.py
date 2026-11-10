@@ -33,16 +33,16 @@ def test_calib_groups_argument_rejects_invalid(selection):
 
 
 def test_select_calib_groups():
-    available = ['0', '8', '9', '10', '13']
+    available = [0, 8, 9, 10, 13]
     assert pypeit.PypeIt.select_calib_groups(available, None) == available
-    assert pypeit.PypeIt.select_calib_groups(available, [10, 8, 9]) == ['8', '9', '10']
+    assert pypeit.PypeIt.select_calib_groups(available, [10, 8, 9]) == [8, 9, 10]
     with pytest.raises(PypeItError, match='11.*Available groups'):
         pypeit.PypeIt.select_calib_groups(available, [8, 11])
 
 
 def test_selected_groups_used_by_both_reduction_modes(monkeypatch, tmp_path):
     runner = object.__new__(pypeit.PypeIt)
-    runner.calib_groups = ['8', '9', '10']
+    runner.calib_groups = [8, 9, 10]
     runner.fitstbl = Mock()
     runner.fitstbl.find_calib_group.return_value = [True]
     runner.spectrograph = Mock()
@@ -59,27 +59,27 @@ def test_selected_groups_used_by_both_reduction_modes(monkeypatch, tmp_path):
     calib_one = Mock()
     monkeypatch.setattr(pypeit.pypeit_steps, 'calib_one', calib_one)
     runner.calib_all()
-    assert [call.args[4] for call in calib_one.call_args_list] == ['8', '9', '10']
+    assert [call.args[4] for call in calib_one.call_args_list] == [8, 9, 10]
 
     runner.par = Mock()
     reduce_calibID = Mock()
     monkeypatch.setattr(pypeit, 'reduce_calibID', reduce_calibID)
     runner.reduce_all()
     assert [call.args[3] for call in reduce_calibID.call_args_list] == [
-        '8', '9', '10', '8', '9', '10']
+        8, 9, 10, 8, 9, 10]
 
 
 def test_preflight_checks_only_selected_groups():
     fitstbl = MagicMock()
     fitstbl.__len__.return_value = 2
-    fitstbl.calib_groups = ['8', '9']
-    fitstbl.find_calib_group.side_effect = lambda group: np.array([group == '8', group == '9'])
+    fitstbl.calib_groups = [8, 9]
+    fitstbl.find_calib_group.side_effect = lambda group: np.array([group == 8, group == 9])
     fitstbl.find_frames.side_effect = lambda frame_type, calib_ID=None, index=False: (
         np.array([True, True]) if calib_ID is None else
-        np.array([0]) if calib_ID == '8' else np.array([], dtype=int))
+        np.array([0]) if calib_ID == 8 else np.array([], dtype=int))
     par = {'scienceframe': {'process': {key: False for key in (
         'use_biasimage', 'use_darkimage', 'use_pixelflat', 'use_illumflat')}}}
 
-    assert calibrations.check_for_calibs(par, fitstbl, calib_groups=['8'])
+    assert calibrations.check_for_calibs(par, fitstbl, calib_groups=[8])
     with pytest.raises(PypeItError, match='No frames of type=arc'):
         calibrations.check_for_calibs(par, fitstbl)

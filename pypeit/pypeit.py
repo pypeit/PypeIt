@@ -128,7 +128,7 @@ class PypeIt:
 
         self.calib_groups = self.select_calib_groups(self.fitstbl.calib_groups, calib_groups)
         if calib_groups is not None:
-            log.info(f'Selected calibration groups: {", ".join(self.calib_groups)}')
+            log.info(f'Selected calibration groups: {", ".join(map(str, self.calib_groups))}')
 
         # SlicerIFU reductions do not use the standard spec1d-based flux
         # calibration pathway; flux calibration is instead performed later,
@@ -200,13 +200,13 @@ class PypeIt:
         """Return requested groups in metadata order and reject unknown IDs."""
         if requested_groups is None:
             return available_groups
-        selected = {str(group) for group in requested_groups}
-        unknown = selected.difference(available_groups)
+        selected = {int(group) for group in requested_groups}
+        unknown = selected.difference(int(group) for group in available_groups)
         if unknown:
             raise PypeItError(f'Calibration group(s) not found: '
-                              f'{", ".join(sorted(unknown, key=int))}. '
-                              f'Available groups: {", ".join(available_groups)}.')
-        return [group for group in available_groups if group in selected]
+                              f'{", ".join(map(str, sorted(unknown)))}. '
+                              f'Available groups: {", ".join(map(str, available_groups))}.')
+        return [group for group in available_groups if int(group) in selected]
 
     @property
     def qa_path(self) -> str:
