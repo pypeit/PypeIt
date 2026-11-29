@@ -255,7 +255,7 @@ class MMTBINOSPECSpectrograph(spectrograph.Spectrograph):
         ----------
         row_fitstbl : dict-like
             Row of the metadata table, or a header with the same keys.
-        raw_header : `astropy.io.fits.Header`_
+        raw_header : :class:`astropy.io.fits.Header`
             Primary header of the raw file, or of a PypeIt output file.
         extra_header_cards : :obj:`list`, optional
             Additional header cards from ``raw_header`` to include.
@@ -275,7 +275,7 @@ class MMTBINOSPECSpectrograph(spectrograph.Spectrograph):
             posang = row_fitstbl['posang']
         except KeyError:
             posang = None
-        if posang is not None and not np.ma.is_masked(posang):
+        if posang is not None and not np.ma.is_masked(posang) and np.isfinite(float(posang)):
             subheader['POSANG'] = (float(posang), 'Position angle of the observation [deg]')
         return subheader
 
@@ -1670,7 +1670,7 @@ class MMTBINOSPECIFUSpectrograph(MMTBINOSPECSpectrograph):
 
         Returns
         -------
-        `astropy.table.Table`_
+        :class:`astropy.table.Table`
             Table with one row per extracted science fiber: the name of the
             spectrum (``NAME``), the fiber ID (``FIBER_ID``) and name
             (``TARGET_NAME``), and the offsets from the IFU center in the
@@ -1688,6 +1688,8 @@ class MMTBINOSPECIFUSpectrograph(MMTBINOSPECSpectrograph):
                 if s.DET == det_name and s.MASKDEF_ID is not None
                 and s.MASKDEF_OBJNAME is not None
             ]
+            if len(_sobjs) == 0:
+                continue
             fiber_types = np.array([
                 'SKY' if s.MASKDEF_OBJNAME.startswith('SKY') else 'SCI' for s in _sobjs
             ])
@@ -1753,7 +1755,7 @@ class MMTBINOSPECIFUSpectrograph(MMTBINOSPECSpectrograph):
 
         Encapsulates the single TAN/POSANG sign convention shared by the
         datacube builder and the 1D fiber extractor so the two stay in sync.
-        The returned 2x2 CD matrix maps a (+x east, +y north) instrument
+        The returned 2x2 CD matrix maps a (+x west, +y north) instrument
         offset of ``scale_arcsec`` arcsec per unit step to RA/Dec degrees.
 
         Parameters

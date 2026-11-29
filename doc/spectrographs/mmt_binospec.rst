@@ -302,9 +302,9 @@ field center (e.g. for a bright extended target):
 Position angle and fiber offsets
 ++++++++++++++++++++++++++++++++
 
-The primary headers of the spec1d, spec2d, and datacube files include the
-position angle of the observation, ``POSANG`` (in degrees), read from the raw
-frames.
+The primary headers of the spec1d and spec2d files, and the ``FLUX`` and
+``VAR`` extension headers of the datacube files, include the position angle of
+the observation, ``POSANG`` (in degrees), read from the raw frames.
 
 The IFU spec1d files also include a binary table extension named
 ``FIBER_OFFSETS`` with the offset of each extracted science fiber from the
