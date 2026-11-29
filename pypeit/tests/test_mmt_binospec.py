@@ -751,10 +751,12 @@ def test_posang_in_subheader():
         'POSANG must reach the spec1d/spec2d headers although the raw primary header lacks it'
 
 
-@pytest.mark.parametrize('kwargs', [{}, {'posang': None}])
+@pytest.mark.parametrize(
+    'kwargs', [{}, {'posang': None}, {'posang': np.ma.masked}, {'posang': np.nan}]
+)
 def test_posang_missing_not_in_subheader(kwargs):
     assert 'POSANG' not in _subheader(**kwargs), \
-        'an unknown position angle must not be written to the output headers'
+        'an unknown or non-finite position angle must not be written to the output headers'
 
 
 # ---------------------------------------------------------------------------
@@ -794,8 +796,9 @@ def _fiber_sobjs(det=1):
     return sobjs
 
 
-def test_fiber_offsets_table():
-    sobjs = _fiber_sobjs()
+@pytest.mark.parametrize('det', [1, 2])
+def test_fiber_offsets_table(det):
+    sobjs = _fiber_sobjs(det=det)
     tab = _IFU_SPEC.get_fiber_offsets(sobjs)
     is_sky = np.array([name.startswith('SKY') for name in sobjs.MASKDEF_OBJNAME])
     assert list(tab['NAME']) == list(sobjs.NAME[np.logical_not(is_sky)]), \
@@ -811,6 +814,16 @@ def test_fiber_offsets_table():
         tab['TARGETY_ASEC'], y[indx], err_msg='y offsets must follow the fiber names'
     )
     assert tab['TARGETX_ASEC'].unit == 'arcsec', 'offsets must carry their unit'
+    assert tab['TARGETY_ASEC'].unit == 'arcsec', 'offsets must carry their unit'
+
+
+def test_fiber_offsets_unidentified_returns_none():
+    sobj = specobj.SpecObj('Fiber', 'DET01', SLITID=10)
+    sobj.SPAT_PIXPOS = 10.
+    sobj.BOX_WAVE = np.linspace(5000., 5100., num=5)
+    sobj.set_name()
+    assert _IFU_SPEC.get_fiber_offsets(specobjs.SpecObjs([sobj])) is None, \
+        'unidentified fibers must not produce an offsets table'
 
 
 def test_fiber_offsets_default_is_none():

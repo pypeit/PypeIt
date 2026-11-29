@@ -10,6 +10,7 @@ import pytest
 
 import numpy as np
 
+from astropy import units
 from astropy.io import fits
 from astropy.table import Table
 
@@ -143,9 +144,12 @@ def _sobjs_with_offsets(dets, first=0):
         sobj.BOX_WAVE = np.arange(10).astype(float)
         sobj.NAME = f'SPAT{first+i:04d}-{det}'
         sobjs.add_sobj(sobj)
-    sobjs.fiber_offsets = Table(dict(
-        NAME=[sobj.NAME for sobj in sobjs], TARGETX_ASEC=np.arange(len(dets)) + 0.1 + first
-    ))
+    sobjs.fiber_offsets = Table(
+        dict(
+            NAME=[sobj.NAME for sobj in sobjs], TARGETX_ASEC=np.arange(len(dets)) + 0.1 + first
+        ),
+        units=dict(TARGETX_ASEC=units.arcsec)
+    )
     return sobjs
 
 
@@ -167,6 +171,8 @@ def test_fiber_offsets_io(tmp_path):
             _sobjs.fiber_offsets['TARGETX_ASEC'], sobjs.fiber_offsets['TARGETX_ASEC'],
             err_msg='offsets must be unchanged after reading'
         )
+        assert _sobjs.fiber_offsets['TARGETX_ASEC'].unit == units.arcsec, \
+            'offset units must survive a FITS round-trip'
         _sobjs.write_to_fits(hdr, str(ofile))
 
 
@@ -196,8 +202,25 @@ def test_fiber_offsets_release_file(tmp_path):
 
 def test_fiber_offsets_kept_by_slice_and_copy():
     sobjs = _sobjs_with_offsets(['DET01', 'DET02'])
-    for new in [sobjs[sobjs.DET == 'DET01'], sobjs.copy()]:
-        assert new.fiber_offsets is not None, 'slices and copies must keep the fiber offsets'
+    det2 = sobjs[sobjs.DET == 'DET02']
+    assert list(det2.fiber_offsets['NAME']) == ['SPAT0001-DET02'], \
+        'slices must filter fiber offsets to the selected spectra'
+    assert sobjs[sobjs.DET == 'DET99'].fiber_offsets is None, \
+        'an empty slice must have no fiber offsets'
+    copied = sobjs.copy()
+    assert list(copied.fiber_offsets['NAME']) == list(sobjs.NAME), \
+        'copies must keep all fiber offsets'
+
+
+def test_fiber_offsets_from_fitsfile_det(tmp_path):
+    ofile = tmp_path / 'spec1d.fits'
+    _sobjs_with_offsets(['DET01', 'DET02']).write_to_fits(fits.Header(), str(ofile))
+    det2 = specobjs.SpecObjs.from_fitsfile(ofile, det='DET02')
+    assert list(det2.fiber_offsets['NAME']) == ['SPAT0001-DET02'], \
+        'loading a single detector must filter fiber offsets to that detector'
+    spec = det2[det2.NAME == det2.fiber_offsets['NAME'][0]][0]
+    assert spec.DET == 'DET02', \
+        'looking up the first fiber offset row must resolve to a loaded spectrum'
 
 
 def test_fiber_offsets_only_written_for_spectra(tmp_path):

@@ -957,7 +957,7 @@ class Spectrograph:
 
         Returns
         -------
-        `astropy.table.Table`_
+        :class:`astropy.table.Table`
             Table with one row per science fiber.  The ``NAME`` column must
             match the name of the spectrum.  None, the default, if the
             spectrograph has no fiber offsets.

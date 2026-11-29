@@ -33,14 +33,14 @@ def _select_fiber_offsets(fiber_offsets, sobjs):
 
     Parameters
     ----------
-    fiber_offsets : `astropy.table.Table`_
+    fiber_offsets : :class:`astropy.table.Table`
         Table with the fiber offsets; see :class:`SpecObjs`.  Can be None.
     sobjs : :class:`SpecObjs`
         Spectra to select.
 
     Returns
     -------
-    `astropy.table.Table`_
+    :class:`astropy.table.Table`
         The rows with a ``NAME`` that matches one of the spectra.  None if
         there are no such rows or the input table is None.
     """
@@ -157,6 +157,9 @@ class SpecObjs:
                     sobj.DETECTOR = detector_hdus[sobj.DET]
                 # Append
                 slf.add_sobj(sobj)
+
+            if det is not None:
+                slf.fiber_offsets = _select_fiber_offsets(slf.fiber_offsets, slf)
 
         # Return
         return slf
@@ -798,7 +801,7 @@ class SpecObjs:
             # is produced by np.where, as in t[np.where(t['a'] > 2)]
             # For all, a new table is constructed with slice of all columns
             new = SpecObjs(specobjs=self.specobjs[item], header=self.header)
-            new.fiber_offsets = self.fiber_offsets
+            new.fiber_offsets = _select_fiber_offsets(self.fiber_offsets, new)
             return new
 
     def __getattr__(self, attr):
