@@ -155,13 +155,17 @@ def spat_flexure_shift(sciimg, slits, method="detector", bpm=None, maxlag=20, si
     by the detector boundary), the detector-level spatial flexure is biased,
     so it is replaced by the shifts of the refined traced edges (see below),
     for all methods.  If the peaks of the left- and right-edge
-    cross-correlations differ by more than 2.5 pixels, at least one of them is
-    spurious (e.g. because the edges of one side are poorly detected), and the
-    peak of the cross-correlation of all edges (left and right edges together,
-    penalising the matches of left with right edges) is used instead.  The
-    peak of each cross-correlation, and the fraction of the traced edge pixels
-    of each side that it matches (see :func:`spat_flexure_edge_match`), are
-    logged.
+    cross-correlations differ by more than 2.5 pixels, and fewer than
+    ``fallback_match_frac`` of the traced edge pixels of at least one side are
+    matched at its peak (see :func:`spat_flexure_edge_match`), at least one of
+    the peaks is spurious (e.g. because the edges of one side are poorly
+    detected), and the peak of the cross-correlation of all edges (left and
+    right edges together, penalizing the matches of left with right edges) is
+    used instead.  If both sides are clearly detected, the slits in the image
+    are narrower or wider than the traced slits, and the average of the two
+    peaks (the shift of the slit centers) is used, with a warning.  The peak
+    of each cross-correlation, and the fraction of the traced edge pixels of
+    each side that it matches, are logged.
 
     Args:
         sciimg (`numpy.ndarray`_):
@@ -230,7 +234,12 @@ def spat_flexure_shift(sciimg, slits, method="detector", bpm=None, maxlag=20, si
             :func:`spat_flexure_edge_match`), the slit edges are clearly
             visible (but too faint, or too irregular, to refine each edge),
             so the detector-level spatial flexure is adopted for all slit
-            edges, instead of no flexure.
+            edges, instead of no flexure.  Also used if the peaks of the left-
+            and right-edge cross-correlations are inconsistent (they differ by
+            more than 2.5 pixels): if at least this fraction of the traced
+            edge pixels of each side are matched at its peak, both peaks are
+            genuine, and their average is used; otherwise, the peak of the
+            cross-correlation of all edges is used.
         refine_max_rows (:obj:`int`, optional):
             Maximum number of spectral rows used to refine each slit edge;
             see :func:`~pypeit.core.trace.refine_edge`.  The rows are evenly
@@ -408,12 +417,32 @@ def spat_flexure_shift(sciimg, slits, method="detector", bpm=None, maxlag=20, si
                              'matched)' for i in np.where(measured)[0]])
     # The biases of the left- and right-edge peaks are at most about a pixel
     # each (in opposite directions), so peaks that differ by more than this (in
-    # pixels) are inconsistent: at least one of them is spurious (e.g. because
-    # the edges of one side are poorly detected)
+    # pixels) are inconsistent
     max_side_diff = 2.5
-    inconsistent = np.all(measured) \
-                    and np.absolute(side_flexure[0] - side_flexure[1]) > max_side_diff
-    if inconsistent:
+    side_diff = side_flexure[1] - side_flexure[0] if np.all(measured) else 0.
+    inconsistent = np.absolute(side_diff) > max_side_diff
+    # If one of the sides is poorly detected (fewer than fallback_match_frac of
+    # its traced edge pixels are matched at its peak), its peak is likely
+    # spurious, and the cross-correlation of all edges is used instead.  If
+    # both sides are clearly detected, neither peak is spurious: the edges of
+    # the slits in the image are shifted in opposite directions relative to
+    # the traced edges (i.e. the slits in the image are narrower or wider than
+    # the traced slits), and the mean of the two peaks (the shift of the slit
+    # centers) is used, as for consistent peaks.  The peak of the
+    # cross-correlation of all edges would then follow whichever side has the
+    # larger peak.
+    use_all_edges = inconsistent and np.any(side_match_frac < fallback_match_frac)
+    if inconsistent and not use_all_edges:
+        log.warning(
+            f'The peaks of the cross-correlations of the {side_msg} slit edges differ by more '
+            f'than {max_side_diff} pixels.  Both sides are clearly detected (at least '
+            f'{100*fallback_match_frac:.0f}% of their edge pixels are matched), so the slits in '
+            f'the image are about {np.absolute(side_diff):.2f} pixels '
+            f'{"narrower" if side_diff < 0 else "wider"} than the traced slits.  The '
+            'detector-level spatial flexure is the mean of the two peaks (the shift of the slit '
+            'centers).'
+        )
+    if use_all_edges:
         # Use the peak of the cross-correlation of all edges (left and right)
         # instead: matching left with right edges is penalised
         # NOTE: The cross-correlation counts coinciding edge pixels, so it is
@@ -424,9 +453,10 @@ def spat_flexure_shift(sciimg, slits, method="detector", bpm=None, maxlag=20, si
         all_flexure, all_beyond_maxlag = _xcorr_peak(xcorr_all)
         log.warning(
             f'The peaks of the cross-correlations of the {side_msg} slit edges differ by more '
-            f'than {max_side_diff} pixels, so at least one of them is spurious.  The '
-            'detector-level spatial flexure is measured from the cross-correlation of all slit '
-            'edges instead.'
+            f'than {max_side_diff} pixels, and fewer than {100*fallback_match_frac:.0f}% of the '
+            'edge pixels of at least one side are matched, so at least one of the peaks is '
+            'spurious.  The detector-level spatial flexure is measured from the '
+            'cross-correlation of all slit edges instead.'
         )
         # The peak(s) used for the detector-level flexure
         peaks = np.atleast_1d(all_flexure)
@@ -437,7 +467,7 @@ def spat_flexure_shift(sciimg, slits, method="detector", bpm=None, maxlag=20, si
     peak_found = np.any(np.isfinite(peaks))
     if peak_found:
         det_spat_flexure = round(float(np.mean(peaks)), 3)
-        if not one_sided and not np.all(measured) and not inconsistent:
+        if not one_sided and not np.all(measured):
             log.warning(
                 f'No peak was found in the cross-correlation of the '
                 f'{side_names[int(np.where(~measured)[0][0])]} slit edges, so the detector-level '
@@ -485,7 +515,7 @@ def spat_flexure_shift(sciimg, slits, method="detector", bpm=None, maxlag=20, si
         det_measured = True
         msg = f'Detector spatial flexure measured: {det_spat_flexure:5.3f} pixels ' \
               f'({100*match_frac:.1f}% of the traced slit-edge pixels are matched)'
-        if inconsistent:
+        if use_all_edges:
             msg += '; peak of the cross-correlation of all slit edges'
         elif np.all(measured):
             msg += f'; mean of the {side_msg} cross-correlation peaks'

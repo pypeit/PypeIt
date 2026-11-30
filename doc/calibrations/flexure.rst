@@ -74,11 +74,17 @@ The algorithm proceeds as follows:
        of the traced left (right) edge pixels that coincide with a detected
        left (right) edge at that peak (see the next step), are printed in the
        log.  If the peaks of the two cross-correlations differ by more than
-       2.5 pixels, at least one of them is spurious (e.g., because the edges
-       of one side are poorly detected), and the peak of the
-       cross-correlation of all edges (left and right edges together, where
-       a match of a left with a right edge counts negatively) is used
-       instead, with a warning.  If no peak is found in either
+       2.5 pixels, and fewer than 50% of the traced edge pixels of at least
+       one side coincide with a detected edge at its peak, at least one of
+       the peaks is spurious (e.g., because the edges of one side are poorly
+       detected), and the peak of the cross-correlation of all edges (left
+       and right edges together, where a match of a left with a right edge
+       counts negatively) is used instead, with a warning.  If at least 50%
+       of the edge pixels of both sides are matched, both peaks are genuine:
+       the slits in the frame are narrower or wider than the traced slits,
+       and the average of the two peaks (the shift of the slit centers) is
+       used, with a warning that gives the difference in width.  If no peak
+       is found in either
        cross-correlation, or if the peaks are beyond the maximum shift, the
        code assumes there is no spatial flexure and prints a warning.
 

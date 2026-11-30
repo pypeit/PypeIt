@@ -102,10 +102,13 @@ Functionality/Performance Improvements and Additions
   detected).  If none of the slit edges were traced (e.g., if the slits were
   placed at the detector boundaries with ``bound_detector = True``), no
   spatial flexure is applied.  If the left- and right-edge peaks differ by
-  more than 2.5 pixels (e.g., because the edges of one side are poorly
-  detected), the peak of the single cross-correlation of all edges is used
-  instead.  Each peak, and the fraction of the traced edge pixels of its side
-  that it matches, are printed in the log.
+  more than 2.5 pixels, and the edges of at least one side are poorly
+  detected (fewer than 50% of its traced edge pixels are matched at its
+  peak), the peak of the single cross-correlation of all edges is used
+  instead; if the edges of both sides are clearly detected (i.e., the slits
+  in the frame are narrower or wider than the traced slits), the average of
+  the two peaks is used, with a warning.  Each peak, and the fraction of the
+  traced edge pixels of its side that it matches, are printed in the log.
 - The spatial flexure of each frame is accounted for when constructing
   datacubes (``pypeit_coadd_datacube``): the RA and Dec of each detector pixel,
   and the astrometric alignment traces, are now evaluated using the spatial
@@ -147,6 +150,12 @@ Instrument-specific Updates
   to the steepest flux gradient (``refine_edges = True``), since the spatial
   flexure of such frames (with one slit edge on each detector) is measured
   from the refined slit edge; see :ref:`flexure-spatial`.
+- Keck/LRIS red (Mark4 detector): the slit-edge detection threshold
+  (``edge_thresh``) of long-slit observations is now 300 (previously 20).  The
+  trace flats are brighter just inside the slit ends, and the rise of this
+  bright rim was detected as a slit edge, so that the real end of the slit was
+  replaced by an edge inserted 7--9 pixels inside the slit.  See
+  :ref:`keck-lris-red`.
 - Keck/KCWI and Keck/KCRM: the spatial flexure is now determined by default
   for the arc, tilt, pixel-flat and illumination-flat frames (``edge``
   method) and for the science frames (``detector`` method, with
@@ -253,7 +262,14 @@ Bug Fixes
   profile of their slit was extrapolated there), and the gap between two
   slits whose padded footprints overlap is split at its midpoint (it was
   assigned to the second slit).  See the new ``split_overlap`` option of
-  :func:`~pypeit.slittrace.SlitTraceSet.slit_img`.
+  :func:`~pypeit.slittrace.SlitTraceSet.slit_img`.  As a result, the right
+  edges of such slits are now tweaked (``tweak_slits`` of
+  :ref:`flatfieldpar`) like their left edges and the edges of isolated slits:
+  they were rarely tweaked before, because the illumination profile near them
+  was extrapolated and never fell below ``tweak_slits_thresh``.  This narrows
+  many closely packed slits and echelle orders by 1--3 pixels, so it changes
+  the reductions of most multi-slit and echelle data (e.g., the objects found
+  near the slit edges, and the size of the ``pypeit_coadd_2dspec`` images).
 - ``pypeit_coadd_datacube``: dedicated sky frames (``skysub_frame``) and
   relative scale-correction frames (``scale_corr``) are now remapped to the
   slits of each science frame, accounting for the spatial flexure of both
@@ -286,6 +302,10 @@ Bug Fixes
   when ``skysub_frame = default`` is given for a frame in the ``spec2d`` block
   of the ``coadd3d`` file; the relative scale was multiplied by the exposure
   time of the science frame.
+- ``pypeit_rectify_2dspec``: fix the world coordinate system of the rectified
+  images.  The reference pixel (``CRPIX1`` and ``CRPIX2``) was set to 0,
+  whereas FITS pixel numbers start at 1, so the wavelengths given by the
+  header were one pixel too red (and the spatial pixel numbers started at 1).
 - Spectral flexure was not previously included when generating a wavelength
   image for a spec2d file during ``global_skysub``. This caused a multiple
   correction to the spectral flexure, and only affected IFU data reduction.
