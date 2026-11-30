@@ -11,6 +11,7 @@ import numpy as np
 from pypeit.core.wavecal import wv_fitting
 from pypeit.core import fitting
 from pypeit import wavecalib
+from pypeit import PypeItError
 from pypeit import slittrace
 from pypeit.tests.tstutils import data_output_path
 from pypeit.core.wavecal import autoid, waveio
@@ -28,7 +29,12 @@ def test_load_template():
     assert np.amax(flux) > 1e5, 'Bad flux read'
 
 
-def test_map_fwhm_without_arc_lines_uses_configured_values(monkeypatch):
+@pytest.mark.parametrize('sigdetect, expected', [
+    (5., [5., 5., 5., 5.]),
+    ([3., 8.], [3., 3., 8., 8.]),
+    (np.array([3., 8.]), [3., 3., 8., 8.]),
+])
+def test_map_fwhm_without_arc_lines_uses_configured_values(monkeypatch, sigdetect, expected):
     nspec = 20
     image = np.zeros((nspec, 12))
     edges_left = np.tile([1., 7.], (nspec, 1))
@@ -48,10 +54,25 @@ def test_map_fwhm_without_arc_lines_uses_configured_values(monkeypatch):
 
     fwhm_map = autoid.map_fwhm(
         image, np.ones_like(image, dtype=bool), edges_left, edges_right,
-        np.zeros_like(image, dtype=int), nsample=2, sigdetect=[3., 8.], fwhm=4.)
+        np.zeros_like(image, dtype=int), nsample=2, sigdetect=sigdetect, fwhm=4.)
 
-    assert thresholds == [3., 3., 8., 8.]
+    assert thresholds == expected
     assert np.allclose([fit.eval(nspec//2, 0.5) for fit in fwhm_map], 4.)
+
+
+@pytest.mark.parametrize('sigdetect', [
+    [3.], [3., 8., 9.], np.array([3.]), np.array([[3., 8.]]), np.array(5.)
+])
+def test_map_fwhm_rejects_wrong_sigdetect_shape(sigdetect):
+    image = np.zeros((20, 12))
+    edges_left = np.tile([1., 7.], (20, 1))
+    edges_right = edges_left + 4.
+
+    # Check before iterating, even when the final slit would be skipped.
+    with pytest.raises(PypeItError, match=r'Per-slit sigdetect must have shape \(2,\)'):
+        autoid.map_fwhm(image, np.ones_like(image, dtype=bool), edges_left, edges_right,
+                        np.zeros_like(image, dtype=int), slit_bpm=np.array([False, True]),
+                        sigdetect=sigdetect)
 
 
 def test_map_fwhm_with_blank_arc():

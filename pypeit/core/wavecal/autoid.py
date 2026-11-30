@@ -901,6 +901,9 @@ def map_fwhm(image, gpm, slits_left, slits_right, slitmask, npixel=None, nsample
         direction)
     """
     nslits = slits_left.shape[1]
+    if isinstance(sigdetect, (list, np.ndarray)) and np.shape(sigdetect) != (nslits,):
+        raise PypeItError(f'Per-slit sigdetect must have shape ({nslits},); '
+                          f'received {np.shape(sigdetect)}.')
     scale = 2 * np.sqrt(2 * np.log(2))
     _npixel = 10 if npixel is None else npixel  # Sample every 10 pixels unless the argument is set (Note: this is only used if nsample is not set)
     _ord = (specord, spatord)  # The 2D polynomial orders to fit to the resolution map.
