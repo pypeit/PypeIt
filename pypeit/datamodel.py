@@ -458,6 +458,7 @@ With this implementation:
 
 """
 from pathlib import Path
+import warnings
 
 from IPython import embed
 
@@ -472,6 +473,14 @@ from pypeit import log
 from pypeit import utils
 from pypeit import PypeItDataModelError
 from pypeit.utils import eval_tuple
+
+# Accessing np.char.chararray emits a DeprecationWarning in numpy >= 2.5, and
+# the class may eventually be removed.  Look it up once, without the warning,
+# so that DataContainer._parse can still convert any chararray columns (e.g.,
+# string columns read by astropy.io.fits) into normal arrays.
+with warnings.catch_warnings():
+    warnings.simplefilter('ignore', DeprecationWarning)
+    _chararray = getattr(np.char, 'chararray', None)
 
 # TODO: There are methods in, e.g., doc/scripts/build_specobj_rst.py that output
 # datamodels for specific datacontainers.  It would be useful if we had
@@ -1100,7 +1109,7 @@ class DataContainer:
         #     cause trouble.
         #   - Hack to force native byte ordering
         for key in _d:
-            if isinstance(_d[key], np.char.chararray):
+            if _chararray is not None and isinstance(_d[key], _chararray):
                 _d[key] = np.asarray(_d[key])
             elif isinstance(_d[key], np.ndarray) and _d[key].dtype.byteorder not in ['=', '|']:
                 _d[key] = _d[key].astype(_d[key].dtype.type)

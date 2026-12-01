@@ -5,6 +5,7 @@ import sys
 import io
 import os
 import inspect
+import warnings
 
 from IPython import embed
 
@@ -96,6 +97,20 @@ class GoodTableContainer(DataContainer):
         # Bundle so there's only one Table per extension
         return [{'tab1len': self.tab1len, 'tab1': self.tab1},
                 {'tab2len': self.tab2len, 'tab2': self.tab2}]
+
+
+class StringArrayContainer(DataContainer):
+    version = '1.0.0'
+    datamodel = {'names': dict(otype=np.ndarray, atype=np.str_, descr='Test'),
+                 'vals': dict(otype=np.ndarray, atype=np.floating, descr='test')}
+
+    def __init__(self, names, vals):
+        args, _, _, values = inspect.getargvalues(inspect.currentframe())
+        super(StringArrayContainer, self).__init__({k: values[k] for k in args[1:]})
+
+    def _bundle(self):
+        # Write both arrays as columns of a single binary table
+        return super(StringArrayContainer, self)._bundle(ext='strarr')
 
 
 class BadTableContainer(GoodTableContainer):
@@ -521,3 +536,18 @@ def test_init():
     _data = ComplexInitContainer.from_hdu(data.to_hdu(add_primary=True))
     assert data.func == _data.func, 'Bad read'
 
+
+def test_string_column_no_chararray_warning():
+    data = StringArrayContainer(np.array(['ab', 'cde', 'f']), np.arange(3.))
+    hdu = data.to_hdu(add_primary=True)
+    # String columns read by astropy.io.fits are chararrays.  They are
+    # converted to normal arrays when parsed, and the check must not trigger
+    # the numpy (>= 2.5) deprecation warning for np.char.chararray.
+    with warnings.catch_warnings(record=True) as w:
+        warnings.simplefilter('always')
+        _data = StringArrayContainer.from_hdu(hdu)
+    assert not [_w for _w in w if 'chararray' in str(_w.message)], \
+        'Parsing a string column should not emit a chararray deprecation warning'
+    assert type(_data.names) is np.ndarray, 'String column should be a normal array'
+    assert np.array_equal(_data.names, data.names), 'Bad string column read'
+    assert np.array_equal(_data.vals, data.vals), 'Bad float column read'
