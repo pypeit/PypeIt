@@ -29,10 +29,9 @@ Functionality/Performance Improvements and Additions
 Instrument-specific Updates
 ---------------------------
 
-- MMT/Binospec IFU: ``spec1d`` files now include a ``FIBER_OFFSETS`` table
-  extension with the offset of each science fiber from the center of the IFU.
-  IFU ``spec1d`` files with this extension cannot be read by previous versions
-  of PypeIt; files written by previous versions can still be read.
+- MMT/Binospec IFU: The ``RA`` and ``DEC`` of each science fiber in the
+  ``spec1d`` files are now set to the position of the fiber on the sky.
+  ``pypeit_binospec_ifu_extract`` uses them to place the fibers.
 
 
 Script Changes

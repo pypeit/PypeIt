@@ -299,46 +299,51 @@ field center (e.g. for a bright extended target):
             joint_fit_use_sci = True
             sci_exclude_radius = 3.0
 
-Position angle and fiber offsets
-++++++++++++++++++++++++++++++++
+Position angle and fiber coordinates
+++++++++++++++++++++++++++++++++++++
 
 The primary headers of the spec1d and spec2d files, and the ``FLUX`` and
 ``VAR`` extension headers of the datacube files, include the position angle of
 the observation, ``POSANG`` (in degrees), read from the raw frames.
 
-The IFU spec1d files also include a binary table extension named
-``FIBER_OFFSETS`` with the offset of each extracted science fiber from the
-center of the IFU.  Sky fibers have no offsets and are not listed.  The columns
-are:
-
-- ``NAME``: name of the spec1d extension with the spectrum of the fiber
-- ``FIBER_ID``: fiber ID (``MASKDEF_ID`` of the spectrum)
-- ``TARGET_NAME``: fiber name (``MASKDEF_OBJNAME`` of the spectrum)
-- ``TARGETX_ASEC``, ``TARGETY_ASEC``: offsets from the IFU center in arcsec, in
-  the instrument frame, i.e. before the rotation by ``POSANG``
-
-The last three columns have the same names as in the fiber table written by the
-IDL pipeline.  For example, to read the table and the spectrum of its first
-fiber:
+In the IFU spec1d files, the ``RA`` and ``DEC`` of each science fiber (in
+decimal degrees) give its position on the sky, and ``MASKDEF_ID`` and
+``MASKDEF_OBJNAME`` give its fiber ID and name.  The positions are computed
+from the offset of the fiber from the center of the IFU, rotated by
+``POSANG``, about the catalog coordinates of the observation (``RA`` and
+``DEC`` in the primary header), which are referenced to the center of the IFU.
+They use the same projection as the WCS of the datacubes.  The sky fibers are
+outside the science field, so their ``RA`` and ``DEC`` are not set.  For
+example, to list the fibers within 1 arcsec of a position:
 
 .. code-block:: python
 
+   import numpy as np
+   from astropy.coordinates import SkyCoord
    from pypeit.specobjs import SpecObjs
 
    sobjs = SpecObjs.from_fitsfile('spec1d_obj.fits')
-   offsets = sobjs.fiber_offsets
-   spec = sobjs[sobjs.NAME == offsets['NAME'][0]][0]
+   sci = sobjs[np.array([s.RA is not None for s in sobjs])]
+   fibers = SkyCoord(sci.RA.astype(float), sci.DEC.astype(float), unit='deg')
+   target = SkyCoord('12h36m11.9s', '+62d16m34s')
+   print(sci.NAME[fibers.separation(target).arcsec < 1.])
 
-For ``POSANG = 0``, +y is north and +x is west; for other position angles, the
-field is rotated by ``POSANG`` from north through east.
+For ``POSANG = 0``, +y is north and +x is west in the instrument frame; for
+other position angles, the field is rotated by ``POSANG`` from north through
+east.  The absolute accuracy of the coordinates is set by the accuracy of the
+pointing, which is referenced to the IFU center with guide stars.
 
 .. note::
 
-   Spec1d files with this extension cannot be read by PypeIt 3.0 or earlier.
-   Files reduced with those versions can be read, but they do not include
-   ``POSANG`` or the fiber offsets.  Datacubes built from them are not rotated
-   to the position angle, and a warning is issued; re-reduce the data to
-   include it.
+   Adjacent fibers are 0.6 arcsec apart, so matching spectra by ``RA`` and
+   ``DEC`` with :ref:`pypeit_collate_1d` groups neighboring fibers together
+   unless the ``tolerance`` is well below 0.6 arcsec.
+
+.. note::
+
+   Files reduced with PypeIt 3.0 or earlier do not include ``POSANG`` or the
+   fiber coordinates.  Datacubes built from them are not rotated to the
+   position angle, and a warning is issued; re-reduce the data to include it.
 
 Producing datacubes
 +++++++++++++++++++
@@ -469,7 +474,9 @@ Basic usage
 By default the script uses optimal (``OPT_*``) extraction columns; pass
 ``--boxcar`` to use boxcar (``BOX_*``) instead.  The output filename
 defaults to the input basename with ``spec1d_`` replaced by
-``extract1d_`` (e.g. ``spec1d_obj.fits`` → ``extract1d_obj.fits``).
+``extract1d_`` (e.g. ``spec1d_obj.fits`` → ``extract1d_obj.fits``).  The fibers
+are placed on the sky using their ``RA`` and ``DEC`` in the spec1d file (see
+`Position angle and fiber coordinates`_).
 
 Command-line options
 ^^^^^^^^^^^^^^^^^^^^
