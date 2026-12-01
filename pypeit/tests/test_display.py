@@ -1,8 +1,8 @@
 """
 Module to run tests on the ginga display tools
 """
-import json
 import socket
+import threading
 
 from IPython import embed
 
@@ -12,7 +12,10 @@ import pytest
 from astropy.io import fits
 from astropy.table import Table
 
+from pypeit import __version__
 from pypeit.display import plugins_available
+from pypeit.display import display
+from pypeit.display import remote
 from pypeit.display import spec2d_data
 from pypeit.display import viewer
 from pypeit.display.spec2d_data import wave_rms_image
@@ -129,68 +132,6 @@ def test_marker_overlay():
     assert len(np.unique(cells, axis=0)) == indx.size
 
 
-class MockShell:
-    """Minimal stand-in for the ginga shell used to test the command server."""
-    class ds:
-        toplevels = []
-
-    def __init__(self):
-        self.errors = []
-
-    def show_error(self, msg):
-        self.errors.append(msg)
-
-
-def _request(pv, payload):
-    """Send a request to a viewer's command handler and return the reply."""
-    client, server = socket.socketpair()
-    with client:
-        client.sendall(payload)
-        client.shutdown(socket.SHUT_WR)
-        # NOTE: As in PypeItViewer._poll_server, the connection is closed
-        # after it is handled.
-        with server:
-            pv._handle_connection(server)
-        reply = client.recv(4096)
-    return json.loads(reply.decode()) if len(reply) > 0 else None
-
-
-def test_command_protocol():
-    # NOTE: Bypass __init__, which would create the ginga GUI
-    pv = viewer.PypeItViewer.__new__(viewer.PypeItViewer)
-    pv.shell = MockShell()
-    pv._commands = {}
-    received = {}
-    pv.register_command('test', lambda **kwargs: received.update(kwargs))
-
-    msg = json.dumps(dict(cmd='test', kwargs=dict(file='spec2d.fits', det=1))) + '\n'
-    assert _request(pv, msg.encode()) == dict(status='ok')
-    assert received == dict(file='spec2d.fits', det=1)
-
-    # Unknown commands and malformed requests are rejected
-    msg = json.dumps(dict(cmd='not_a_command', kwargs={})) + '\n'
-    assert _request(pv, msg.encode())['status'] == 'error'
-    assert _request(pv, b'not json\n')['status'] == 'error'
-
-    # Errors executing a command are reported by the viewer
-    pv.register_command('fail', lambda **kwargs: 1/0)
-    msg = json.dumps(dict(cmd='fail', kwargs={})) + '\n'
-    assert _request(pv, msg.encode()) == dict(status='ok')
-    assert len(pv.shell.errors) == 1
-
-    # Connections that only check if the viewer is listening get no reply
-    assert _request(pv, b'') is None
-
-
-def test_send_command_no_viewer():
-    # Find a free port
-    with socket.socket() as s:
-        s.bind(('127.0.0.1', 0))
-        port = s.getsockname()[1]
-    assert not viewer.is_listening(port=port)
-    assert not viewer.send_command('spec2d', port=port, file='spec2d.fits')
-
-
 def test_parse_detname(tmp_path):
     ofile = tmp_path / 'spec2d_test.fits'
     hdr = fits.Header()
@@ -229,11 +170,6 @@ def test_spec1d_channel_name(tmp_path):
     assert spec1d_channel_name(other, channels) == 'spec1d_b27 (2)'
 
 
-def test_spec1d_command():
-    from pypeit.display.display import show_1dspec
-    assert viewer._builtin_command('spec1d') is show_1dspec
-
-
 def test_show_1dspec_parser():
     from pypeit.scripts.show_1dspec import Show1DSpec
     args = Show1DSpec.parse_args(['spec1d.fits'])
@@ -268,13 +204,14 @@ def test_viewer_headless():
     # Smoke test of the in-process viewer.  Under pytest (and without a
     # display), show() must not wait for the window to be closed.
     import time
-    from pypeit.display import display
     rng = np.random.default_rng(42)
     img = rng.normal(size=(200, 100))
     waveimg = np.tile(np.linspace(4000., 5000., 200)[:, None], (1, 100))
     left = np.column_stack([np.full(200, 10.), np.full(200, 50.)])
     right = left + 30.
+    pv = viewer.get_viewer()
     vwr, ch = display.show_image(img, chname='test', waveimg=waveimg, cuts=(-1., 1.), clear=True)
+    assert vwr is pv, 'The viewer of this process should be used when it exists'
     display.show_slits(vwr, ch, left, right, slit_ids=np.array([1, 2]))
     display.show_trace(vwr, ch, left + 15., np.array(['obj1', 'obj2']))
     vwr2, ch2 = display.show_image(img, chname='test2', wcs_match=True)
@@ -292,6 +229,117 @@ def test_viewer_headless():
     from qtpy import QtWidgets
     optray = vwr.shell.gpmon.get_plugin('Operations').w.optray.get_widget()
     assert optray.sizePolicy().horizontalPolicy() == QtWidgets.QSizePolicy.Policy.Ignored
+
+
+def test_continue_button():
+    pv = viewer.get_viewer()
+    assert pv._continue_btn is not None, 'The viewer should have a Continue button'
+    pv.set_waiting(['check the sky'])
+    assert pv._continue_btn.get_widget().isEnabled(), \
+        'The Continue button should be enabled while a display waits for the user'
+    assert 'check the sky' in pv.shell.w.root.get_widget().windowTitle(), \
+        'The window title should say what the user is asked to check'
+    pv.set_waiting([])
+    assert not pv._continue_btn.get_widget().isEnabled(), \
+        'The Continue button should be disabled when nothing waits'
+
+
+def test_linked_groups():
+    pv = viewer.get_viewer()
+    img = np.zeros((100, 50))
+    for name in ['a1', 'a2', 'b1', 'b2']:
+        display.show_image(img, chname=name, viewer=pv)
+    pv.set_wcs_match('a1', chnames=['a1', 'a2'])
+    pv.set_wcs_match('b1', chnames=['b1', 'b2'])
+    pv.channel('a1').fitsimage.set_pan(10., 20.)
+    pv.channel('b1').fitsimage.set_pan(30., 40.)
+    assert np.allclose(pv.channel('a2').fitsimage.get_pan()[:2], (10., 20.)), \
+        'Channels linked together should pan together'
+    assert np.allclose(pv.channel('b2').fitsimage.get_pan()[:2], (30., 40.)), \
+        'Channels of another display should not follow the first display'
+
+
+def _tilt_table():
+    return Table({'goodpix_spat': [np.array([10., 11.])], 'goodpix_tilt': [np.array([5., 6.])],
+                  'good2dfit_lid': [np.array([0, 0, 1, 1])],
+                  'good2dfit_spat': [np.array([1., 2., 3., 4.])],
+                  'good2dfit_tilt': [np.array([1., 1., 2., 2.])]})
+
+
+def test_record_and_replay(tmp_path):
+    rng = np.random.default_rng(42)
+    img = rng.normal(size=(100, 60))
+    left = np.column_stack([np.full(100, 5.), np.full(100, 35.)])
+    rec = display.RecordingViewer()
+    vwr, ch = display.show_image(img, chname='rec1', cuts=(-1, 1), clear=True, viewer=rec)
+    assert vwr is rec and isinstance(ch, display.RecordedChannel), \
+        'Without a viewer, show_image should only record the display'
+    display.show_slits(vwr, ch, left, left + 20., slit_ids=np.array([1, 2]),
+                       maskdef_ids=np.array([None, 4], dtype=object))
+    display.show_trace(vwr, ch, left + 10., np.array(['obj1', 'obj2']))
+    display.show_points(vwr, ch, [10, 20], [15, 25], legend='pts')
+    display.show_text(vwr, ch, 10., 10., 'hello')
+    display.show_tilts(vwr, ch, _tilt_table())
+    vwr2, ch2 = display.show_image(img, chname='rec2', wcs_match=True, viewer=rec)
+    assert len(rec.ops) == 7, 'Each display call should be recorded'
+
+    manifest = display.write_recorded(rec.ops, tmp_path)
+    pv = viewer.get_viewer()
+    chnames = display.replay_recorded(pv, manifest)
+    assert chnames == ['rec1', 'rec2'], 'The recorded channels should be shown'
+    canvas = pv.channel('rec1').fitsimage.get_canvas()
+    # Left edges, right edges, slit IDs, mask IDs, traces, points, text, and
+    # the tilt markers, lines, and legend
+    assert len(canvas.get_tags_by_tag_pfx(display.TAG_PREFIX)) == 10, \
+        'All recorded overlays should be drawn'
+    assert np.allclose(pv.channel('rec1').fitsimage.get_image().get_data(), img), \
+        'The recorded image should be shown'
+
+
+def test_viewer_round_trip(tmp_path):
+    # Serve requests from the viewer of this process, as pypeit_ginga does
+    pv = viewer.get_viewer()
+    plugin = pv.get_global_plugin('PypeItRemote')
+    plugin.jobs.waiting_callback = pv.set_waiting
+    sock = socket.socket()
+    sock.bind(('127.0.0.1', 0))
+    sock.listen(4)
+    port = sock.getsockname()[1]
+    plugin.serve(sock)
+    try:
+        assert remote.ping(port=port)['version'] == __version__, \
+            'The viewer should answer requests'
+
+        rec = display.RecordingViewer()
+        vwr, ch = display.show_image(np.ones((40, 30)), chname='sent', clear=True, viewer=rec)
+        display.show_slits(vwr, ch, np.full(40, 5.), np.full(40, 20.))
+        manifest = display.write_recorded(rec.ops, tmp_path)
+
+        # The client blocks while the viewer works, so it runs on a thread,
+        # and the GUI events are processed here.
+        result = {}
+        thread = threading.Thread(target=lambda: result.update(status=remote.send_command(
+            'debug', dict(manifest=str(manifest), message='check', wait=True), replace=False,
+            timeout=60., poll_interval=0.02, port=port, start=False)))
+        thread.start()
+        for i in range(1000):
+            pv._update(0.01)
+            if len(plugin.jobs.waiting_jobs()) > 0:
+                break
+        # The viewer is told about the waiting display through the GUI queue
+        pv._update(0.05)
+        assert 'sent' in pv.channel_names(), 'The display sent to the viewer should be shown'
+        assert thread.is_alive(), 'The client should wait for the user to press Continue'
+        assert pv._continue_btn.get_widget().isEnabled(), \
+            'The Continue button should be enabled while the client waits'
+        pv.continue_()
+        while thread.is_alive():
+            pv._update(0.01)
+        assert result['status']['state'] == 'done', \
+            'The client should continue after the user presses Continue'
+    finally:
+        plugin.stop_serving()
+        plugin._thread = None
 
 
 def test_is_onespec_file(tmp_path):
@@ -366,3 +414,122 @@ def test_wave_rms_image():
 
     # The image follows the slits when they are shifted for flexure
     assert wave_rms_image(slits, wavesol, flexure=5.)[spec, 43] == 0.2, 'Bad flexure shift'
+
+
+def test_slit_table_selection():
+    pv = viewer.get_viewer()
+    # The plugin modules need the viewer (and its GUI toolkit) to exist
+    import argparse
+    from pypeit.display import remote_handlers
+    display.show_image(np.zeros((200, 600)), chname='slit_table', viewer=pv)
+    ch = pv.channel('slit_table')
+    fi = ch.fitsimage
+    # Slits of different widths: 100 pixels centered at 100, 20 at 310
+    left = np.column_stack([np.full(200, 50.), np.full(200, 300.)])
+    right = left + np.array([100., 20.])
+    state = remote_handlers.ViewState('view_fits', argparse.Namespace(), '/a/file.fits')
+    state.chnames = ['slit_table']
+    state.slits = remote_handlers.SlitTable(left, right, slit_ids=[200, 1000])
+    # Start the plugin as a display does
+    remote_handlers.finish_display(pv.shell, state, plugin_name='FileView', link=False)
+    pv._update(0.05)
+    plugin = ch.opmon.get_plugin('FileView')
+    tv = plugin.w['slits'].get_widget()
+    assert [tv.topLevelItem(i).text(0) for i in range(2)] == ['200', '1000'], \
+        'The slit IDs should be sorted numerically'
+
+    # Zoomed out: the first slit zooms in to the level of the widest slit
+    fi.zoom_fit()
+    fi.set_pan(10., 123.4)
+    fit_scale = fi.get_scale()
+    # Click the row: a new selection, and then the click itself
+    tv.setCurrentItem(tv.topLevelItem(1))
+    tv.itemClicked.emit(tv.topLevelItem(1), 0)
+    pv._update(0.05)
+    assert np.allclose(fi.get_pan()[:2], (310., 123.4)), \
+        'Clicking a slit should pan across to its center, at the same spectral position'
+    scale = fi.get_scale()
+    assert scale > fit_scale, 'Clicking a slit when zoomed out should zoom in'
+
+    tv.setCurrentItem(tv.topLevelItem(0))
+    tv.itemClicked.emit(tv.topLevelItem(0), 0)
+    pv._update(0.05)
+    assert np.allclose(fi.get_pan()[:2], (100., 123.4)), 'Clicking another slit should pan to it'
+    assert np.isclose(fi.get_scale(), scale), 'The zoom should be the same for all slits'
+
+    fi.scale_to(2*scale, 2*scale)
+    fi.set_pan(0., 50.)
+    tv.itemClicked.emit(tv.topLevelItem(0), 0)
+    pv._update(0.05)
+    assert np.allclose(fi.get_pan()[:2], (100., 50.)), \
+        'Clicking the selected slit should pan back to it'
+    assert np.isclose(fi.get_scale(), 2*scale), 'A closer zoom set by the user should be kept'
+
+
+def test_panel_sizing():
+    pv = viewer.get_viewer()
+    from qtpy import QtWidgets
+    pane = pv.shell.ds.get_ws('right').get_widget()
+    while not isinstance(pane.parentWidget(), QtWidgets.QSplitter):
+        pane = pane.parentWidget()
+    splitter = pane.parentWidget()
+    pv.shell.w.root.resize(1400, 800)
+    pv._update(0.1)
+    left, main, _ = splitter.sizes()
+    splitter.setSizes([left, sum(splitter.sizes()) - left - 100, 100])
+    pv._update(0.1)
+    assert splitter.sizes()[2] == 100, \
+        'The right panel should be as narrow as the user likes, whatever its tabs hold'
+    sizes = splitter.sizes()
+    pv.shell.w.root.resize(1600, 800)
+    pv._update(0.1)
+    assert splitter.sizes()[0] == sizes[0] and splitter.sizes()[2] == sizes[2], \
+        'Resizing the window should only change the width of the images'
+
+
+def test_align_channels():
+    pv = viewer.get_viewer()
+    pv.clear_all()
+    for name in ['al_a1', 'al_a2', 'al_b1', 'al_b2']:
+        display.show_image(np.zeros((100, 50)), chname=name, viewer=pv)
+    display.show_image(np.zeros((300, 80)), chname='al_c', viewer=pv)
+    # Two displays, each with its channels linked
+    pv.set_wcs_match('al_a1', chnames=['al_a1', 'al_a2'])
+    pv.set_wcs_match('al_b1', chnames=['al_b1', 'al_b2'])
+    ref = pv.channel('al_a1').fitsimage
+    ref.transform(False, False, True)
+    ref.scale_to(3., 3.)
+    ref.set_pan(20., 70.)
+    c_pan = pv.channel('al_c').fitsimage.get_pan()[:2]
+    aligned = pv.align_channels('al_a1')
+    pv._update(0.05)
+    assert sorted(aligned) == ['al_a2', 'al_b1', 'al_b2'], \
+        'All channels with an image of the same shape should be aligned'
+    assert pv._align_btn is not None, 'The channel toolbar should have an Align channels button'
+    for name in ['al_b1', 'al_b2']:
+        fi = pv.channel(name).fitsimage
+        assert np.allclose(fi.get_pan()[:2], (20., 70.)) and np.isclose(fi.get_scale(), 3.) \
+                and fi.get_transforms()[2], \
+            'The pan, zoom, and orientation of the channel in view should be copied'
+    assert np.allclose(pv.channel('al_c').fitsimage.get_pan()[:2], c_pan), \
+        'A channel with an image of another shape should not be changed'
+    ref.set_pan(5., 5.)
+    assert np.allclose(pv.channel('al_b1').fitsimage.get_pan()[:2], (20., 70.)), \
+        'Aligning should not link the channels of different displays'
+    pv.channel('al_b1').fitsimage.set_pan(30., 40.)
+    assert np.allclose(pv.channel('al_b2').fitsimage.get_pan()[:2], (30., 40.)), \
+        'The channels of a display should stay linked after aligning'
+    assert np.allclose(pv.channel('al_a1').fitsimage.get_pan()[:2], (5., 5.)), \
+        'Moving an aligned display should not move the reference'
+
+    # The key aligns all channels with the channel in view
+    from qtpy import QtCore
+    from qtpy.QtTest import QTest
+    pv.shell.change_channel('al_a1')
+    pv._update(0.05)
+    QTest.keyClick(ref.get_widget(), QtCore.Qt.Key.Key_A,
+                   QtCore.Qt.KeyboardModifier.ControlModifier
+                   | QtCore.Qt.KeyboardModifier.ShiftModifier)
+    pv._update(0.05)
+    assert np.allclose(pv.channel('al_b1').fitsimage.get_pan()[:2], (5., 5.)), \
+        f'{pv.align_key} should align the channels'

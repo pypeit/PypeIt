@@ -3,7 +3,7 @@
     $ pypeit_chk_tilts -h
     usage: pypeit_chk_tilts [-h] [-v VERBOSITY] [--log_file LOG_FILE]
                             [--log_level LOG_LEVEL] [--mpl] [--show_traces]
-                            [--try_old]
+                            [--try_old] [--no_clear] [--timeout TIMEOUT]
                             file
     
     Display Tiltimg image and 2D fitted tilts in Ginga viewer or Matplotlib window.
@@ -34,4 +34,14 @@
                             False)
       --try_old             Attempt to load old datamodel versions. A crash may
                             ensue.. (default: False)
+      --no_clear            Do *not* clear the existing channels of the PypeIt
+                            viewer; the data are shown in addition to what the
+                            viewer already shows. Showing the same file again reuses
+                            its channels. If channels with the same names show
+                            another file, a suffix is added to the new channel
+                            names. (default: True)
+      --timeout TIMEOUT     Number of seconds to wait for the PypeIt viewer to
+                            display the data. If the display is not done by then,
+                            the script stops waiting, but the viewer finishes the
+                            display. (default: 120.0)
     

@@ -4,13 +4,13 @@
     usage: pypeit_show_2dspec [-h] [-v VERBOSITY] [--log_file LOG_FILE]
                               [--log_level LOG_LEVEL] [--list] [--det DET]
                               [--spat_id SPAT_ID] [--maskID MASKID]
-                              [--showmask [SHOWMASK ...]] [--removetrace] [--embed]
+                              [--showmask [SHOWMASK ...]] [--removetrace]
                               [--ignore_extract_mask] [--show_wave_rms]
                               [--channels CHANNELS] [--prefix PREFIX] [--no_clear]
-                              [--try_old]
+                              [--try_old] [--timeout TIMEOUT]
                               file
     
-    Display sky subtracted, spec2d image in a ginga viewer.
+    Display sky subtracted, spec2d image in the PypeIt viewer (see pypeit_ginga).
     
     positional arguments:
       file                  Path to a PypeIt spec2d file
@@ -51,7 +51,6 @@
                             for the list of flags. (default: None)
       --removetrace         Do not overplot traces in the skysub, sky_resid, and
                             resid channels (default: False)
-      --embed               Upon completion embed in ipython shell (default: False)
       --ignore_extract_mask
                             Ignore the extraction mask (default: False)
       --show_wave_rms       Show the RMS (in pixels) of the wavelength solution for
@@ -62,12 +61,16 @@
                             (default: None)
       --prefix PREFIX       Channel name prefix [lets you display more than one set]
                             (default: )
-      --no_clear            Do *not* clear all existing tabs. If a PypeIt viewer is
-                            already open (e.g., from a previous call to this
-                            script), the file is shown in that viewer, in addition
-                            to what it already shows, and this script returns
-                            immediately. Use --prefix to avoid replacing channels
-                            with the same name. (default: True)
+      --no_clear            Do *not* clear the existing channels of the PypeIt
+                            viewer; the data are shown in addition to what the
+                            viewer already shows. Showing the same file again reuses
+                            its channels. If channels with the same names show
+                            another file, a suffix is added to the new channel
+                            names. (default: True)
       --try_old             Attempt to load old datamodel versions. A crash may
                             ensue.. (default: False)
+      --timeout TIMEOUT     Number of seconds to wait for the PypeIt viewer to
+                            display the data. If the display is not done by then,
+                            the script stops waiting, but the viewer finishes the
+                            display. (default: 120.0)
     

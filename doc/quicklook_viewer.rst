@@ -204,12 +204,11 @@ The following describes a typical workflow for using the GUI.
 Launching the Viewer
 ====================
 
-The viewer can be launched with ``pypeit_qlview``.  If a PypeIt viewer window is
-already open (e.g., one opened by a previous ``pypeit_qlview``, or by
-``pypeit_show_2dspec``, ``pypeit_view_fits``, or ``pypeit_show_1dspec``), the
-plugin is opened in that window; otherwise, a new window is opened (see
-:ref:`pypeit_ginga_viewer`).  In either case, the command returns to the prompt
-immediately; the viewer exits when its window is closed.
+The viewer can be launched with ``pypeit_qlview``, which always opens the
+plugin in a new window of its own.  The command returns to the prompt
+immediately; the viewer exits when its window is closed.  The other PypeIt
+display scripts (e.g., :ref:`pypeit_show_2dspec`) do not use this window: they
+show their data in the PypeIt viewer (see :ref:`pypeit_ginga_viewer`).
 
 .. _qlview-config:
 

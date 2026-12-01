@@ -901,7 +901,7 @@ def fitGaussian2D(image, ivar=None, gpm=None, init_obj_position=None,
         if sources is None:
             display.show_image((objfind_image*np.logical_not(totmask)*np.sqrt(ivar_objfind)),
                             chname='S/N objfind_image', cuts=(-2.0, 5.0))
-            display.show(message='no sources found; close the window to continue')
+            display.show(message='no sources found; press Continue to continue')
             raise PypeItError(
                 "No sources found in the image. Try lowering the significance threshold, "
                 f"nsigma = {nsigma:.1f} or adjust the DAOStarFinder parameters."

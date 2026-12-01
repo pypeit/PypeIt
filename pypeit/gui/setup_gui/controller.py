@@ -28,7 +28,7 @@ from pypeit.gui.setup_gui.text_viewer import TextViewerWindow
 from pypeit.gui.setup_gui.dialog_helpers import prompt_to_save, display_error, FileDialog, FileType
 from pypeit.gui.setup_gui.model import PypeItSetupGUIModel, ModelState, PypeItFileModel
 from pypeit import log
-from pypeit.display import viewer
+from pypeit.display import remote
 from pypeit import io as pypeit_io
 
 
@@ -450,12 +450,13 @@ class PypeItMetadataController(QObject):
                 display_error(self._main_controller.main_window, f"Could not start pypeit_view_fits to view {file.name}: {e}")
                 log.warning(f"Failed to start pypeit_view_fits:\n" + traceback.format_exc())
                 return
-            if i == 0 and len(files) > 1 and not viewer.is_listening():
-                # Wait for the new viewer to accept files before sending it
-                # the others, so that they are all shown in the same window.
+            if i == 0 and len(files) > 1 and remote.ping() is None:
+                # Wait for the PypeIt viewer started by the first script to
+                # accept files before sending it the others, so that a
+                # single viewer is started.
                 for _ in range(600):
                     QApplication.processEvents()
-                    if viewer.is_listening():
+                    if remote.ping() is not None:
                         break
                     QThread.msleep(100)
 

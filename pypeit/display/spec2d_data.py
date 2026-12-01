@@ -100,6 +100,11 @@ class Spec2DDisplay:
         Flags for manually extracted objects.
     prefix : :obj:`str`
         Prefix for the channel names.
+    suffix : :obj:`str`
+        Suffix for the channel names; see :meth:`set_suffix`.
+    id_name : :obj:`str`
+        What the slit IDs are: ``'Order'`` for echelle data, ``'Slit'``
+        otherwise.
     removetrace : :obj:`bool`
         Do not overplot the object traces in the skysub, sky_resid, and resid
         channels.
@@ -130,6 +135,8 @@ class Spec2DDisplay:
     maskdef_extract: np.ndarray = None
     manual_extract: np.ndarray = None
     prefix: str = ''
+    suffix: str = ''
+    id_name: str = 'Slit'
     removetrace: bool = False
     showmask: list = None
     sciimg: np.ndarray = None
@@ -155,8 +162,22 @@ class Spec2DDisplay:
             Channel name.
         """
         if key == 'mask':
-            return f'{self.prefix}MASK'
-        return f'{self.prefix}{CHANNEL_NAMES[key]}-{self.detname}'
+            return f'{self.prefix}MASK{self.suffix}'
+        return f'{self.prefix}{CHANNEL_NAMES[key]}-{self.detname}{self.suffix}'
+
+    def set_suffix(self, suffix):
+        """
+        Set the suffix of the channel names, e.g. to avoid replacing channels
+        that show another file.
+
+        Parameters
+        ----------
+        suffix : :obj:`str`
+            The suffix, e.g. ``' (2)'``.
+        """
+        self.suffix = suffix
+        for chan in self.channels:
+            chan.name = self.channel_name(chan.key)
 
     def make_channel(self, key):
         """
@@ -375,9 +396,10 @@ def _read_old_datamodel(file, detname):
 
     Returns the images, the image and model good-pixel masks, the bitmask
     image, the wavelength image, and the slit data (edges, mask, spat_id,
-    maskdef_id, and slit/order IDs).
+    maskdef_id, slit/order IDs, and the pypeline).
     """
     slit_left = slit_right = slit_mask = slit_spat_id = slit_mask_id = slit_slid_IDs = None
+    pypeline = None
     with io.fits_open(file) as hdu:
         names = [h.name for h in hdu]
         if not any([detname in n for n in names]):
@@ -416,14 +438,18 @@ def _read_old_datamodel(file, detname):
                 slit_left = slit_left + sci_spat_flexure
                 slit_right = slit_right + sci_spat_flexure
                 log.info(f'Offseting slits by {sci_spat_flexure} pixels.')
-            pypeline = hdr['PYPELINE'] if 'PYPELINE' in hdr else None
+            # The pypeline is recorded with the slits
+            slits_hdr = hdu[_ext].header
+            pypeline = slits_hdr['PYPELINE'] if 'PYPELINE' in slits_hdr \
+                            else hdr.get('PYPELINE')
             if pypeline in ['MultiSlit', 'SlicerIFU', 'Fiber']:
                 slit_slid_IDs = slit_spat_id
             elif pypeline == 'Echelle':
                 slit_slid_IDs = data['ech_order'] if 'ech_order' in columns else None
 
     return (sciimg, skymodel, objmodel, ivarmodel, img_gpm, img_gpm.copy(), bpmmask, waveimg,
-            (slit_left, slit_right, slit_mask, slit_spat_id, slit_mask_id, slit_slid_IDs))
+            (slit_left, slit_right, slit_mask, slit_spat_id, slit_mask_id, slit_slid_IDs,
+             pypeline))
 
 
 def load_spec2d_display(file, det=None, channels=None, prefix='', showmask=None,
@@ -482,9 +508,13 @@ def load_spec2d_display(file, det=None, channels=None, prefix='', showmask=None,
 
     # Try to read the Spec2DObj using the current datamodel, but allowing
     # for the datamodel version to be different
+    # NOTE: Without version checking, files with an older datamodel can fail
+    # to parse in other ways; they are then read component by component below.
+    errors = (PypeItDataModelError, PypeItBitMaskError) if chk_version \
+                else (PypeItDataModelError, PypeItBitMaskError, TypeError, ValueError, KeyError)
     try:
         spec2DObj = spec2dobj.Spec2DObj.from_file(_file, detname, chk_version=chk_version)
-    except (PypeItDataModelError, PypeItBitMaskError):
+    except errors:
         message = _old_datamodel_message(_file, chk_version)
         if chk_version:
             raise PypeItError(message)
@@ -495,7 +525,8 @@ def load_spec2d_display(file, det=None, channels=None, prefix='', showmask=None,
     if spec2DObj is None:
         sciimg, skymodel, objmodel, ivarmodel, img_gpm, model_gpm, bpmmask, waveimg, slits \
                 = _read_old_datamodel(_file, detname)
-        slit_left, slit_right, slit_mask, slit_spat_id, slit_mask_id, slit_slid_IDs = slits
+        slit_left, slit_right, slit_mask, slit_spat_id, slit_mask_id, slit_slid_IDs, \
+                pypeline = slits
         rms_img = None
         if show_wave_rms:
             log.warning('Cannot show the wavelength RMS when the spec2d file cannot be '
@@ -533,6 +564,7 @@ def load_spec2d_display(file, det=None, channels=None, prefix='', showmask=None,
         slit_spat_id = spec2DObj.slits.spat_id
         slit_mask_id = spec2DObj.slits.maskdef_id
         slit_slid_IDs = spec2DObj.slits.slitord_id
+        pypeline = spec2DObj.slits.pypeline
 
         # Object traces from spec1d file
         spec1d_file = _file.with_name(_file.name.replace('spec2d', 'spec1d'))
@@ -546,6 +578,7 @@ def load_spec2d_display(file, det=None, channels=None, prefix='', showmask=None,
     out = Spec2DDisplay(file=_file, detname=detname, detnames=detnames, pyp_spec=pyp_spec,
                         waveimg=waveimg, rms_img=rms_img, prefix=prefix,
                         removetrace=removetrace,
+                        id_name='Order' if pypeline == 'Echelle' else 'Slit',
                         showmask=showmask, sciimg=sciimg, skymodel=skymodel,
                         objmodel=objmodel, ivarmodel=ivarmodel, img_gpm=img_gpm,
                         model_gpm=model_gpm, bpmmask=bpmmask)

@@ -70,7 +70,7 @@ Required Arguments
 Optional Arguments
 ~~~~~~~~~~~~~~~~~~
 
-- ``--show``: Show reduction steps via plots and PypeIt's ginga viewer (see :ref:`pypeit_ginga_viewer`); the reduction waits until you close the plot or viewer window
+- ``--show``: Show reduction steps via plots and PypeIt's ginga viewer (see :ref:`pypeit_ginga_viewer`); the reduction waits until you close the plot window, or press Continue in the viewer
 
 Detectors
 ---------

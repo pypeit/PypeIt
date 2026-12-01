@@ -4,7 +4,7 @@
     usage: pypeit_show_1dspec [-h] [-v VERBOSITY] [--log_file LOG_FILE]
                               [--log_level LOG_LEVEL] [--list] [--exten EXTEN |
                               --obj OBJ] [--extract {BOX,OPT}] [--flux] [-m]
-                              [--chname CHNAME] [--no_clear]
+                              [--chname CHNAME] [--no_clear] [--timeout TIMEOUT]
                               file
     
     Show a 1D spectrum
@@ -41,8 +41,12 @@
       --chname CHNAME       Name of the ginga channel (tab). By default, the name of
                             the file is used, and showing the same file again reuses
                             its channel. (default: None)
-      --no_clear            If a PypeIt viewer is already open (e.g., from a
-                            previous call to this script or pypeit_show_2dspec),
-                            show the spectrum in a new channel of that viewer and
-                            return immediately. (default: True)
+      --no_clear            Do *not* clear all existing channels of the PypeIt
+                            viewer; the spectrum is shown in a new channel, in
+                            addition to what the viewer already shows. (default:
+                            True)
+      --timeout TIMEOUT     Number of seconds to wait for the PypeIt viewer to
+                            display the data. If the display is not done by then,
+                            the script stops waiting, but the viewer finishes the
+                            display. (default: 120.0)
     

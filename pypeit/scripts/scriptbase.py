@@ -17,6 +17,48 @@ from IPython import embed
 from pypeit import log
 from pypeit import PypeItError
 
+
+def add_ginga_timeout_argument(parser):
+    """
+    Add the ``--timeout`` option shared by the scripts that display their
+    results in the PypeIt viewer with
+    :func:`pypeit.display.remote.send_command`.
+
+    Parameters
+    ----------
+    parser : `argparse.ArgumentParser`_
+        Parser to add the option to.
+    """
+    parser.add_argument(
+        '--timeout', type=float, default=120.,
+        help='Number of seconds to wait for the PypeIt viewer to display the data.  If the '
+             'display is not done by then, the script stops waiting, but the viewer finishes '
+             'the display.'
+    )
+
+
+def add_ginga_no_clear_argument(parser):
+    """
+    Add the ``--no_clear`` option shared by the scripts that display their
+    results in the PypeIt viewer with
+    :func:`pypeit.display.remote.send_command`.
+
+    The option sets ``args.clear`` to False.
+
+    Parameters
+    ----------
+    parser : `argparse.ArgumentParser`_
+        Parser to add the option to.
+    """
+    parser.add_argument(
+        '--no_clear', dest='clear', default=True, action='store_false',
+        help='Do *not* clear the existing channels of the PypeIt viewer; the data are shown in '
+             'addition to what the viewer already shows.  Showing the same file again reuses '
+             'its channels.  If channels with the same names show another file, a suffix is '
+             'added to the new channel names.'
+    )
+
+
 class SmartFormatter(argparse.HelpFormatter):
     r"""
     Enable a combination of both fixed-format and wrappable lines to be

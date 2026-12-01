@@ -258,25 +258,43 @@ for it.  Do not reformat or restyle code that you are not otherwise changing.
 
 ### Ginga Displays
 
-- All displays use a ginga reference viewer that runs *in the PypeIt process*
-  (`pypeit.display.viewer.get_viewer()`); there is no remote-control (RC)
-  connection.  `display.show_*` functions add images/overlays; call
-  `display.show()` to wait for the user to close the window (it is only
-  hidden and reused by the next display).  New display code must call
+- All displays go to the *PypeIt viewer*: a long-lived ginga reference viewer
+  in its own process (`pypeit_ginga`; `pypeit.display.viewer.run_server()`),
+  started automatically by the first script that needs it.  There is no
+  remote-control (RC) connection.  Scripts and viewer talk over a localhost
+  port (`PYPEIT_GINGA_PORT`, default 9919) with one-line JSON requests
+  (`pypeit.display.remote`), served by the hidden `PypeItRemote` plugin; only
+  paths and options are sent, and the viewer reads the files itself.
+
+- Display scripts are thin clients: they call `remote.send_command(<command>,
+  args, ...)` and the viewer runs the handler of the same name in
+  `pypeit.display.remote_handlers` (on a worker thread; every viewer change
+  through `fv.gui_call`).  A new display script needs a handler there and,
+  usually, a view plugin in `pypeit.display.views`.  `--no_clear` jobs queue
+  behind earlier jobs; other jobs cancel them ("last command wins").
+
+- Library code uses `display.show_*`; in a process without a viewer they only
+  record the calls (`display.RecordingViewer`), and `display.show()` sends
+  them to the viewer (arrays through temporary `.npy` files) and waits until
+  the user presses **Continue** (or Ctrl+Return).  New display code must call
   `display.show()` (or rely on a `show()` method that does), otherwise the
-  display appears only at exit.  `show()` never waits in headless/automated
+  display appears only at exit.  Displays never wait in headless/automated
   runs (`QT_QPA_PLATFORM=offscreen`, under pytest, or
-  `PYPEIT_VIEWER_NOWAIT=1`; see `viewer.wait_for_user()`), so tests and CI
-  do not hang on displays.
+  `PYPEIT_VIEWER_NOWAIT=1`; see `viewer.wait_for_user()`), and under pytest
+  recorded displays are dropped, so tests and CI do not hang on displays.
+  Tests that need a viewer create one in-process with `viewer.get_viewer()`.
 
 - Never import ginga GUI/canvas modules (e.g. `get_canvas_types()`,
-  `ginga.canvas.types.basic`) at module import time: ginga must choose its Qt toolkit first.  Import `pypeit.display.overlays` lazily, after the viewer exists.
+  `ginga.canvas.types.basic`, `ginga.GingaPlugin`) at module import time:
+  ginga must choose its Qt toolkit first.  Import `pypeit.display.overlays`
+  lazily, after the viewer exists; plugin modules (`views`, `pypeit_remote`)
+  are only imported by the viewer.
 
 - Slit edges and traces are drawn with `overlays.TraceOverlay`, which only
-  draws what is in view (≤100 vertices per curve) and switches to a "zoom in" note for >200 curves; this keeps ginga redraws fast.  Batch channel setup inside `fitsimage.suppress_redraw`.
-
-- `pypeit_show_2dspec`/`pypeit_view_fits --no_clear` send a JSON command to
-   an open viewer on a localhost port (`PYPEIT_GINGA_PORT`, default 9919); the viewer reads the file itself.
+  draws what is in view (≤100 vertices per curve) and switches to a "zoom in"
+  note for >200 curves; this keeps ginga redraws fast.  Batch channel setup
+  inside `fitsimage.suppress_redraw`.  Link only the channels of one display
+  (`viewer.set_wcs_match(ref, chnames=...)`).
 
 ## Testing
 

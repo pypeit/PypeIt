@@ -1,15 +1,29 @@
 """
 Module for ginga routines.  Mainly for debugging
 
-All displays use a ginga viewer that runs in the same python process (see
-:mod:`pypeit.display.viewer`).  The ``show_*`` functions add images and
-overlays to the viewer; call :func:`show` to raise the viewer window and wait
-for the user to close it before continuing.
+All displays are shown in the PypeIt viewer (see :mod:`pypeit.display.viewer`).
+The ``show_*`` functions add images and overlays to the viewer; call
+:func:`show` to raise the viewer window and wait for the user to press
+**Continue** before continuing.
+
+The PypeIt viewer usually runs in its own process.  In any other process, the
+``show_*`` functions only record what is to be displayed, returning stand-ins
+for the viewer and its channels (:class:`RecordingViewer` and
+:class:`RecordedChannel`) that can be passed to the other ``show_*``
+functions as usual.  :func:`show` then sends the recorded displays to the
+viewer (starting it if needed): the images and overlays are written to
+temporary files that the viewer reads (see :func:`write_recorded` and
+:func:`replay_recorded`).
 
 .. include:: ../include/links.rst
 
 """
+import atexit
+import json
+import os
 from pathlib import Path
+import sys
+import tempfile
 
 import numpy as np
 from IPython import embed
@@ -25,10 +39,260 @@ from IPython import embed
 from pypeit import log
 from pypeit import PypeItError
 from pypeit import io
-from pypeit.display.viewer import get_viewer, show
+import pypeit.display.viewer
+from pypeit.display.viewer import get_viewer, viewer_exists, wait_for_user
+from pypeit.display import remote
 
 #: Prefix for the tags of all canvas objects added by PypeIt
 TAG_PREFIX = 'pypeit'
+
+_recorder = None
+
+
+class RecordedChannel:
+    """
+    Stand-in for a ginga channel in a process without a PypeIt viewer.
+
+    Parameters
+    ----------
+    name : :obj:`str`
+        Channel name.
+    """
+    def __init__(self, name):
+        self.name = name
+
+
+class RecordingViewer:
+    """
+    Stand-in for the PypeIt viewer in a process without one.
+
+    The display functions record their calls instead of drawing; see
+    :func:`show`.  Use :func:`get_recording_viewer` to get the instance of
+    this process.
+    """
+    def __init__(self):
+        #: The recorded calls, as ``(function name, channel name, keyword
+        #: arguments)`` tuples
+        self.ops = []
+
+    @property
+    def pending(self):
+        """True if there are recorded displays not yet sent to the viewer."""
+        return len(self.ops) > 0
+
+    def record(self, func, ch=None, **kwargs):
+        """
+        Record a call of a display function.
+
+        Parameters
+        ----------
+        func : :obj:`str`
+            Name of the function in this module.
+        ch : :class:`RecordedChannel`, optional
+            The channel passed to the function, if any.
+        **kwargs
+            The other arguments of the function.
+        """
+        self.ops.append((func, None if ch is None else ch.name, kwargs))
+
+
+def get_recording_viewer():
+    """
+    Return the :class:`RecordingViewer` of this process, creating it if
+    necessary.
+
+    Returns
+    -------
+    :class:`RecordingViewer`
+        The recording viewer.
+    """
+    global _recorder
+    if _recorder is None:
+        _recorder = RecordingViewer()
+        atexit.register(_send_at_exit)
+    return _recorder
+
+
+def _default_viewer():
+    """
+    Return the viewer used when none is provided: the PypeIt viewer of this
+    process, if there is one, or the :class:`RecordingViewer`.
+    """
+    return get_viewer() if viewer_exists() else get_recording_viewer()
+
+
+def _encode(value, directory, arrays):
+    """
+    Encode an argument of a recorded call for :func:`write_recorded`.
+
+    Arrays are saved to ``.npy`` files in ``directory``; everything else must
+    be JSON serializable.
+    """
+    if isinstance(value, np.ndarray):
+        if value.dtype == object:
+            return [_encode(v, directory, arrays) for v in value.tolist()]
+        name = f'array{len(arrays):04d}.npy'
+        np.save(Path(directory) / name, np.ascontiguousarray(value), allow_pickle=False)
+        arrays.append(name)
+        return {'__npy__': name}
+    if isinstance(value, np.generic):
+        return value.item()
+    if isinstance(value, Path):
+        return str(value)
+    if isinstance(value, (list, tuple)):
+        return [_encode(v, directory, arrays) for v in value]
+    if isinstance(value, dict):
+        return {'__dict__': {str(k): _encode(v, directory, arrays) for k, v in value.items()}}
+    return value
+
+
+def _decode(value, directory):
+    """Decode an argument encoded by :func:`_encode`."""
+    if isinstance(value, list):
+        return [_decode(v, directory) for v in value]
+    if isinstance(value, dict):
+        if '__npy__' in value:
+            return np.load(Path(directory) / value['__npy__'], allow_pickle=False)
+        if '__dict__' in value:
+            return {k: _decode(v, directory) for k, v in value['__dict__'].items()}
+    return value
+
+
+def write_recorded(ops, directory):
+    """
+    Write recorded display calls to a directory, to be read by
+    :func:`replay_recorded`.
+
+    Parameters
+    ----------
+    ops : :obj:`list`
+        The calls recorded by a :class:`RecordingViewer`.
+    directory : :obj:`str`, `Path`_
+        Directory for the files; must exist.
+
+    Returns
+    -------
+    `Path`_
+        The file listing the calls (``display.json``); the arrays are saved
+        in ``.npy`` files next to it.
+    """
+    arrays = []
+    calls = [dict(func=func, chname=chname,
+                  kwargs={k: _encode(v, directory, arrays) for k, v in kwargs.items()})
+             for func, chname, kwargs in ops]
+    manifest = Path(directory) / 'display.json'
+    with open(manifest, 'w') as f:
+        json.dump(calls, f)
+    return manifest
+
+
+def replay_recorded(viewer, manifest):
+    """
+    Display the calls recorded in another process.
+
+    Must be called on the ginga GUI thread.
+
+    Parameters
+    ----------
+    viewer : :class:`~pypeit.display.viewer.GingaShellViewer`
+        The viewer to draw in.
+    manifest : :obj:`str`, `Path`_
+        The file written by :func:`write_recorded`.
+
+    Returns
+    -------
+    :obj:`list`
+        The names of the channels shown.
+    """
+    directory = Path(manifest).parent
+    with open(manifest) as f:
+        calls = json.load(f)
+    chnames = []
+    for call in calls:
+        func = call['func']
+        kwargs = {k: _decode(v, directory) for k, v in call['kwargs'].items()}
+        if func == 'show_image':
+            mask_rgba = kwargs.pop('mask_rgba', None)
+            _, ch = show_image(viewer=viewer, **kwargs)
+            if mask_rgba is not None:
+                show_mask_rgba(viewer, ch, mask_rgba)
+            if kwargs['chname'] not in chnames:
+                chnames.append(kwargs['chname'])
+            continue
+        if func == 'clear_all':
+            viewer.clear_all()
+            chnames = []
+            continue
+        if func == 'clear_canvas':
+            if kwargs['cname'] in viewer.channel_names():
+                _clear_channel(viewer.channel(kwargs['cname']))
+            continue
+        if func == 'show_tilts':
+            # Restore the table-like access, tilt_traces[key][0]
+            kwargs['tilt_traces'] = {k: [v] for k, v in kwargs['tilt_traces'].items()}
+        if not viewer.shell.has_channel(call['chname']):
+            log.warning(f'Cannot draw {func}: channel {call["chname"]} does not exist.')
+            continue
+        globals()[func](viewer, viewer.channel(call['chname']), **kwargs)
+    return [chname for chname in chnames if viewer.shell.has_channel(chname)]
+
+
+def _send_recorded(message=None, block=True):
+    """
+    Send the recorded displays to the PypeIt viewer and, if ``block`` is
+    True, wait for the user to press **Continue**.
+
+    Problems reaching the viewer are logged as warnings; they never stop the
+    calling code.
+    """
+    if _recorder is None or not _recorder.pending:
+        return
+    ops, _recorder.ops = _recorder.ops, []
+    if 'PYTEST_CURRENT_TEST' in os.environ:
+        log.info('Not sending displays to the PypeIt viewer while running tests.')
+        return
+    wait = block and wait_for_user()
+    with tempfile.TemporaryDirectory(prefix='pypeit_display_') as tmpdir:
+        manifest = write_recorded(ops, tmpdir)
+        try:
+            # NOTE: A new viewer is only started if someone can use it
+            remote.send_command('debug', dict(manifest=str(manifest), message=message,
+                                              wait=wait),
+                                replace=False, timeout=None, start=wait_for_user())
+        except PypeItError as e:
+            log.warning(f'Could not show the display in the PypeIt viewer: {e}')
+
+
+def _send_at_exit():
+    """At exit, send any recorded displays that were never shown."""
+    # NOTE: sys.last_value is set if the program is ending because of an
+    # uncaught exception; never wait for the user in that case.
+    if _recorder is not None and _recorder.pending and not hasattr(sys, 'last_value'):
+        _send_recorded(message='press Continue to exit')
+
+
+def show(block=True, message=None):
+    """
+    Show what has been displayed and, by default, wait for the user to press
+    **Continue** in the PypeIt viewer.
+
+    In a process without a PypeIt viewer, this sends the recorded displays
+    to the viewer (see :class:`RecordingViewer`).
+
+    Parameters
+    ----------
+    block : :obj:`bool`, optional
+        Wait for the user.  If False, the displays are shown with the next
+        call that waits (or when the program ends).
+    message : :obj:`str`, optional
+        What the user is asked to check, shown in the window title while
+        waiting.
+    """
+    if viewer_exists():
+        pypeit.display.viewer.show(block=block, message=message)
+        return
+    if block:
+        _send_recorded(message=message)
 
 
 def connect_to_ginga(host=None, port=None, raise_err=False, allow_new=False,
@@ -37,16 +301,16 @@ def connect_to_ginga(host=None, port=None, raise_err=False, allow_new=False,
     Return the PypeIt ginga viewer.
 
     .. deprecated::
-        PypeIt no longer connects to a separate ginga process.  This function
-        is kept for backwards compatibility and simply returns the viewer from
-        :func:`pypeit.display.viewer.get_viewer`; all arguments are ignored.
+        This function is kept for backwards compatibility; all arguments are
+        ignored.  Use the ``show_*`` functions directly.
 
     Returns
     -------
-    :class:`~pypeit.display.viewer.PypeItViewer`
-        The in-process ginga viewer.
+    :class:`~pypeit.display.viewer.PypeItViewer`, :class:`RecordingViewer`
+        The PypeIt viewer of this process, or the recording stand-in if this
+        process has none.
     """
-    return get_viewer()
+    return _default_viewer()
 
 
 def _canvas(ch):
@@ -112,13 +376,15 @@ def show_image(inp, chname='Image', waveimg=None, rms_img=None, mask=None, exten
             Use this as a reference image for the WCS and match all
             image in other channels to it.
         viewer (:class:`~pypeit.display.viewer.GingaShellViewer`, optional):
-            Viewer to use.  If None, use PypeIt's in-process viewer (see
-            :func:`~pypeit.display.viewer.get_viewer`).
+            Viewer to use.  If None, use the PypeIt viewer of this process, if
+            there is one; otherwise, the display is recorded and sent to the
+            PypeIt viewer by :func:`show`.
 
     Returns:
         :obj:`tuple`: The viewer (:class:`~pypeit.display.viewer.PypeItViewer`)
         and the ginga channel (``ginga.rv.Channel.Channel``) with the displayed
-        image.
+        image, or their stand-ins (:class:`RecordingViewer` and
+        :class:`RecordedChannel`), to pass to the other display functions.
 
     Raises:
         ValueError:
@@ -129,13 +395,20 @@ def show_image(inp, chname='Image', waveimg=None, rms_img=None, mask=None, exten
         raise ValueError('Input cuts must only have two elements, the lower and upper cut.')
 
     if viewer is None:
-        viewer = get_viewer()
+        viewer = _default_viewer()
     # Read or set the image data.  This will fail if the input is a
     # string and astropy.io.fits cannot read the image.
     img = io.fits_open(inp)[exten].data if isinstance(inp, (str, Path)) else inp
     img = np.asarray(img)
     if img.dtype == bool:
         img = img.astype(np.uint8)
+
+    if isinstance(viewer, RecordingViewer):
+        viewer.record('show_image', inp=img, chname=chname, waveimg=waveimg, rms_img=rms_img,
+                      cuts=None if cuts is None else [float(c) for c in cuts], clear=clear,
+                      wcs_match=wcs_match,
+                      mask_rgba=None if mask is None else mask_flags_rgba(mask))
+        return viewer, RecordedChannel(chname)
 
     if clear:
         viewer.clear_all()
@@ -174,13 +447,68 @@ def show_image(inp, chname='Image', waveimg=None, rms_img=None, mask=None, exten
     return viewer, ch
 
 
-def show_mask_flags(viewer, ch, mask):
+def mask_flags_rgba(mask):
     """
-    Overlay the pixels flagged by an image bitmask, colored by the reason.
+    Construct the image that colors the pixels flagged by an image bitmask by
+    the reason they are flagged.
 
     Pixels flagged as bad pixels are magenta, cosmic rays are cyan, pixels
     masked during extraction are red, and pixels masked for any other reason
-    are yellow.  Pixels off all slits are not marked.
+    are yellow.  Pixels off all slits, or not flagged, are transparent.
+
+    Args:
+        mask (:class:`~pypeit.images.ImageBitMaskArray`):
+            Bitmask array with the reasons pixels are masked.
+
+    Returns:
+        `numpy.ndarray`_: RGBA image, with shape ``mask.shape + (4,)`` and
+        type ``uint8``.
+    """
+    # Select pixels on any slit
+    onslit = mask.flagged('OFFSLITS', invert=True)
+    other_flags = list(mask.bit_keys())
+    for flag in ['OFFSLITS', 'BPM', 'CR', 'EXTRACT']:
+        other_flags.remove(flag)
+
+    # Later flags take precedence where pixels have more than one flag
+    rgba = np.zeros(onslit.shape + (4,), dtype=np.uint8)
+    layers = [(mask.flagged(flag=other_flags), (255, 255, 0)),
+              (mask.extract, (255, 0, 0)),
+              (mask.cr, (0, 255, 255)),
+              (mask.bpm, (255, 0, 255))]
+    for flagged, rgb in layers:
+        rgba[flagged & onslit] = rgb + (255,)
+    return rgba
+
+
+def show_mask_rgba(viewer, ch, rgba):
+    """
+    Overlay the image constructed by :func:`mask_flags_rgba`, with a legend.
+
+    Args:
+        viewer (:class:`~pypeit.display.viewer.PypeItViewer`):
+            PypeIt ginga viewer
+        ch (``ginga.rv.Channel.Channel``):
+            Ginga channel
+        rgba (`numpy.ndarray`_):
+            The RGBA image.
+    """
+    from ginga.RGBImage import RGBImage
+    dc = viewer.canvas_types()
+    _add(viewer, ch, dc.Image(0, 0, RGBImage(data_np=rgba), flipy=False))
+
+    # Legend
+    legend = [('BPM', 'magenta'), ('CR', 'cyan'), ('EXTRACT', 'red'), ('OTHER', 'yellow')]
+    labels = [dc.Text(10, 20 + 20*i, label, color=color, fontsize=14, coord='window',
+                      bgcolor='black', bgalpha=0.6)
+              for i, (label, color) in enumerate(legend)]
+    _add(viewer, ch, dc.CompoundObject(*labels))
+
+
+def show_mask_flags(viewer, ch, mask):
+    """
+    Overlay the pixels flagged by an image bitmask, colored by the reason;
+    see :func:`mask_flags_rgba`.
 
     Args:
         viewer (:class:`~pypeit.display.viewer.PypeItViewer`):
@@ -190,30 +518,10 @@ def show_mask_flags(viewer, ch, mask):
         mask (:class:`~pypeit.images.ImageBitMaskArray`):
             Bitmask array with the reasons pixels are masked.
     """
-    from ginga.RGBImage import RGBImage
-    dc = viewer.canvas_types()
-
-    # Select pixels on any slit
-    onslit = mask.flagged('OFFSLITS', invert=True)
-    other_flags = list(mask.bit_keys())
-    for flag in ['OFFSLITS', 'BPM', 'CR', 'EXTRACT']:
-        other_flags.remove(flag)
-
-    # Later flags take precedence where pixels have more than one flag
-    rgba = np.zeros(onslit.shape + (4,), dtype=np.uint8)
-    layers = [(mask.flagged(flag=other_flags), (255, 255, 0), 'OTHER', 'yellow'),
-              (mask.extract, (255, 0, 0), 'EXTRACT', 'red'),
-              (mask.cr, (0, 255, 255), 'CR', 'cyan'),
-              (mask.bpm, (255, 0, 255), 'BPM', 'magenta')]
-    for flagged, rgb, _, _ in layers:
-        rgba[flagged & onslit] = rgb + (255,)
-    _add(viewer, ch, dc.Image(0, 0, RGBImage(data_np=rgba), flipy=False))
-
-    # Legend
-    labels = [dc.Text(10, 20 + 20*i, label, color=color, fontsize=14, coord='window',
-                      bgcolor='black', bgalpha=0.6)
-              for i, (_, _, label, color) in enumerate(layers[::-1])]
-    _add(viewer, ch, dc.CompoundObject(*labels))
+    if isinstance(viewer, RecordingViewer):
+        viewer.record('show_mask_rgba', ch, rgba=mask_flags_rgba(mask))
+        return
+    show_mask_rgba(viewer, ch, mask_flags_rgba(mask))
 
 
 def show_points(viewer, ch, spec, spat, color='cyan', legend=None, legend_spec=None, legend_spat=None):
@@ -240,6 +548,11 @@ def show_points(viewer, ch, spec, spat, color='cyan', legend=None, legend_spec=N
         Pixel location for legend
 
     """
+    if isinstance(viewer, RecordingViewer):
+        viewer.record('show_points', ch, spec=np.asarray(spec), spat=np.asarray(spat),
+                      color=color, legend=legend, legend_spec=legend_spec,
+                      legend_spat=legend_spat)
+        return
     dc = viewer.canvas_types()
     objs = [dc.Point(float(_spat), float(_spec), 2, style='plus', color=color)
             for _spat, _spec in zip(spat, spec)]
@@ -270,6 +583,10 @@ def show_text(viewer, ch, spat, spec, text, color='cyan', fontsize=20):
     fontsize : :obj:`float`, optional
         Font size.
     """
+    if isinstance(viewer, RecordingViewer):
+        viewer.record('show_text', ch, spat=float(spat), spec=float(spec), text=text,
+                      color=color, fontsize=fontsize)
+        return
     dc = viewer.canvas_types()
     _add(viewer, ch, dc.Text(float(spat), float(spec), text, color=color, fontsize=fontsize))
 
@@ -335,6 +652,12 @@ def show_slits(viewer, ch, left, right, slit_ids=None, left_ids=None, right_ids=
             Prefix for the tags of the canvas objects; see
             :func:`clear_overlays`.  Must start with ``'pypeit'``.
     """
+    if isinstance(viewer, RecordingViewer):
+        viewer.record('show_slits', ch, left=left, right=right, slit_ids=slit_ids,
+                      left_ids=left_ids, right_ids=right_ids, maskdef_ids=maskdef_ids,
+                      spec_vals=spec_vals, rotate=rotate, pstep=pstep, clear=clear,
+                      synced=synced, tagpfx=tagpfx)
+        return
     # Only redraw the channel once all the overlays have been added
     with ch.fitsimage.suppress_redraw:
         _show_slits(viewer, ch, left, right, slit_ids=slit_ids, left_ids=left_ids,
@@ -378,7 +701,8 @@ def _show_slits(viewer, ch, left, right, slit_ids=None, left_ids=None, right_ids
         if len(_slit_ids) != nslits:
             raise PypeItError('Incorrect number of slit IDs provided.')
         _maskdef_ids = np.atleast_1d(maskdef_ids) \
-                            if maskdef_ids is not None and maskdef_ids.size == nslits else None
+                            if maskdef_ids is not None and np.asarray(maskdef_ids).size == nslits \
+                                else None
     else:
         _left_ids = -np.arange(nleft) if left_ids is None else np.atleast_1d(left_ids)
         if len(_left_ids) != nleft:
@@ -464,6 +788,15 @@ def show_trace(viewer, ch, trace, trc_name=None, maskdef_extr=None, manual_extr=
             :func:`clear_overlays`.  Must start with ``'pypeit'``.
 
     """
+    if isinstance(viewer, RecordingViewer):
+        viewer.record('show_trace', ch, trace=np.asarray(trace),
+                      trc_name=None if trc_name is None else np.asarray(trc_name),
+                      maskdef_extr=None if maskdef_extr is None else np.asarray(maskdef_extr),
+                      manual_extr=None if manual_extr is None else np.asarray(manual_extr),
+                      clear=clear, rotate=rotate, pstep=pstep, yval=yval, color=color,
+                      tagpfx=tagpfx)
+        return
+
     from pypeit.display.overlays import TraceOverlay
 
     if clear:
@@ -516,6 +849,9 @@ def clear_overlays(ch, tagpfx):
         tagpfx (:obj:`str`):
             Tag prefix of the overlays to remove.
     """
+    if isinstance(ch, RecordedChannel):
+        get_recording_viewer().record('clear_overlays', ch, tagpfx=tagpfx)
+        return
     _clear_channel(ch, tagpfx=tagpfx)
 
 
@@ -527,7 +863,10 @@ def clear_canvas(cname):
         cname (str):  Channel name
 
     """
-    viewer = get_viewer()
+    viewer = _default_viewer()
+    if isinstance(viewer, RecordingViewer):
+        viewer.record('clear_canvas', cname=cname)
+        return
     if cname in viewer.channel_names():
         _clear_channel(viewer.channel(cname))
 
@@ -540,10 +879,17 @@ def clear_all(allow_new=False):
         allow_new (:obj:`bool`, optional):
             Ignored; kept for backwards compatibility.
     """
-    get_viewer().clear_all()
+    viewer = _default_viewer()
+    if isinstance(viewer, RecordingViewer):
+        viewer.record('clear_all')
+        return
+    viewer.clear_all()
 
 
-def show_tilts(viewer, ch, tilt_traces, yoff=0., xoff=0., points=True, nspec=None, pstep=3, clear_canvas=False):
+def show_tilts(
+    viewer, ch, tilt_traces, yoff=0., xoff=0., points=True, nspec=None, pstep=3,
+    clear_canvas=False, tagpfx=TAG_PREFIX
+):
     """
     Show the arc tilts on the input channel
 
@@ -567,21 +913,30 @@ def show_tilts(viewer, ch, tilt_traces, yoff=0., xoff=0., points=True, nspec=Non
             point, recommended for speed.
         clear_canvas (bool, optional):
             Clear the canvas first?
+        tagpfx (:obj:`str`, optional):
+            Prefix for the tags of the canvas objects; see
+            :func:`clear_overlays`.  Must start with ``'pypeit'``.
 
     """
-    from pypeit.display.overlays import MarkerOverlay, PolylineOverlay
-
     if tilt_traces is None:
         raise PypeItError('No tilts have been traced or fitted')
+
+    if isinstance(viewer, RecordingViewer):
+        # Only the first row of the table is used
+        viewer.record('show_tilts', ch,
+                      tilt_traces={k: np.asarray(tilt_traces[k][0]) for k in tilt_traces.keys()},
+                      yoff=yoff, xoff=xoff, points=points, pstep=pstep,
+                      clear_canvas=clear_canvas, tagpfx=tagpfx)
+        return
 
     # Only redraw the channel once all the overlays have been added
     with ch.fitsimage.suppress_redraw:
         _show_tilts(viewer, ch, tilt_traces, yoff=yoff, xoff=xoff, points=points, pstep=pstep,
-                    clear_canvas=clear_canvas)
+                    clear_canvas=clear_canvas, tagpfx=tagpfx)
 
 
 def _show_tilts(viewer, ch, tilt_traces, yoff=0., xoff=0., points=True, pstep=3,
-                clear_canvas=False):
+                clear_canvas=False, tagpfx=TAG_PREFIX):
     """Add the tilt overlays to a channel; see :func:`show_tilts`."""
     from pypeit.display.overlays import MarkerOverlay, PolylineOverlay
 
@@ -593,7 +948,8 @@ def _show_tilts(viewer, ch, tilt_traces, yoff=0., xoff=0., points=True, pstep=3,
     # Plot traced tilts
     if 'goodpix_tilt' in tilt_traces.keys() and tilt_traces['goodpix_tilt'][0].size > 0 and points:
         _add(viewer, ch, MarkerOverlay(tilt_traces['goodpix_spat'][0] + xoff,
-                                       tilt_traces['goodpix_tilt'][0] + yoff, color='cyan', owner=ch.fitsimage))
+                                       tilt_traces['goodpix_tilt'][0] + yoff, color='cyan', owner=ch.fitsimage),
+             tagpfx=tagpfx)
 
     # Plot the 2D fitted tilts
     # loop over each line, this allows to use type='path' and therefore a faster plotting
@@ -608,17 +964,20 @@ def _show_tilts(viewer, ch, tilt_traces, yoff=0., xoff=0., points=True, pstep=3,
                  for x, y in zip(np.split(spat[srt], start[1:]), np.split(tilt[srt], start[1:]))]
         if len(lines) > 0:
             _add(viewer, ch, PolylineOverlay(lines, color='blue', linewidth=1,
-                                             owner=ch.fitsimage))
+                                             owner=ch.fitsimage),
+                 tagpfx=tagpfx)
 
     # Now plot the masked traces and the rejected 2D fits
     # masked traces
     if 'badpix_tilt' in tilt_traces.keys() and tilt_traces['badpix_tilt'][0].size > 0:
         _add(viewer, ch, MarkerOverlay(tilt_traces['badpix_spat'][0] + xoff,
-                                       tilt_traces['badpix_tilt'][0] + yoff, color='red', owner=ch.fitsimage))
+                                       tilt_traces['badpix_tilt'][0] + yoff, color='red', owner=ch.fitsimage),
+             tagpfx=tagpfx)
     # rejected fit
     if 'bad2dfit_tilt' in tilt_traces.keys() and tilt_traces['bad2dfit_tilt'][0].size > 0:
         _add(viewer, ch, MarkerOverlay(tilt_traces['bad2dfit_spat'][0] + xoff,
-                                       tilt_traces['bad2dfit_tilt'][0] + yoff, color='yellow', owner=ch.fitsimage))
+                                       tilt_traces['bad2dfit_tilt'][0] + yoff, color='yellow', owner=ch.fitsimage),
+             tagpfx=tagpfx)
 
     # Add text
     text_str = ['Masked pixel', 'Rejected in fit', 'Good tilt fit']
@@ -628,7 +987,8 @@ def _show_tilts(viewer, ch, tilt_traces, yoff=0., xoff=0., points=True, pstep=3,
         text_color += ['cyan']
     _add(viewer, ch, dc.CompoundObject(*[dc.Text(10, 20 + 20*i, s, color=c, fontsize=14,
                                                  coord='window', bgcolor='black', bgalpha=0.6)
-                                         for i, (s, c) in enumerate(zip(text_str, text_color))]))
+                                         for i, (s, c) in enumerate(zip(text_str, text_color))]),
+         tagpfx=tagpfx)
 
 
 def show_scattered_light(image_list, slits=None, wcs_match=True):
@@ -697,54 +1057,6 @@ def spec1d_channel_name(filename, channels):
         i += 1
 
 
-def show_1dspec(filename, ext=0, masked=True, fluxed=False, extraction='OPT', chname=None):
-    """
-    Interface to ginga to show a 1dspec and manipulate with Spec1dView plugin.
-
-    Parameters
-    ----------
-    filename : str
-        spec1d FITS file to show in the viewer
-    ext : int
-        extension to show (which spectrum)
-    masked : bool, optional
-        Only show the unmasked data.
-    fluxed : bool, optional
-        Show the flux-calibrated spectrum (if available).
-    extraction : str, optional
-        Extraction method of the spectrum to show (``'OPT'`` or ``'BOX'``).
-    chname : str, optional
-        Name of the channel.  If the channel exists, the file replaces what it
-        shows.  If None, the name is selected by :func:`spec1d_channel_name`,
-        so that each file is shown in its own channel.
-    """
-    viewer = get_viewer()
-    shell = viewer.shell
-
-    plname = "Spec1dView"
-    if chname is None:
-        channels = {}
-        for name in viewer.channel_names():
-            try:
-                plugin = shell.get_channel(name).opmon.get_plugin(plname)
-            except KeyError:
-                plugin = None
-            channels[name] = getattr(plugin, 'filepath', None)
-        chname = spec1d_channel_name(filename, channels)
-    viewer.channel(chname)
-    # start the plugin
-    shell.start_local_plugin(chname, plname)
-    viewer._update(0.2)
-    # set up the options as passed
-    shell.call_local_plugin_method(chname, plname, 'set_params', [],
-                                   dict(ext=int(ext), extraction=extraction, masked=masked,
-                                        fluxed=fluxed))
-    # load the file
-    shell.load_file(str(filename), chname=chname, wait=False)
-    shell.change_channel(chname)
-    viewer.pending = True
-
-
 def launch_qlview(viewer=None):
     """
     Open the PypeIt quicklook viewer (QLView) in the PypeIt ginga viewer.
@@ -760,12 +1072,13 @@ def launch_qlview(viewer=None):
     See ``pypeit_qlview --help`` and the QLView plugin documentation for
     details.
 
-    This function does not wait for the user; call :func:`show` to do so.
+    Must be called on the GUI thread of the viewer; ``pypeit_qlview`` calls
+    it in a viewer of its own (see :func:`~pypeit.display.viewer.run_window`).
 
     Parameters
     ----------
     viewer : :class:`~pypeit.display.viewer.GingaShellViewer`, optional
-        Viewer to use.  If None, use PypeIt's in-process viewer (see
+        Viewer to use.  If None, use the PypeIt viewer of this process (see
         :func:`~pypeit.display.viewer.get_viewer`).
     """
     if viewer is None:
@@ -777,5 +1090,3 @@ def launch_qlview(viewer=None):
     if not channel.opmon.is_active(plname):
         shell.start_local_plugin(chname, plname)
     shell.change_channel(chname)
-    viewer._update(0.2)
-    viewer.pending = True

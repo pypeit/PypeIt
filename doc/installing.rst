@@ -591,7 +591,7 @@ to have these plugins installed; however, you can check that they're enabled by
 running the following script with the following result::
 
     $ pypeit_chk_plugins
-    [INFO]    :: All required plugins found: Spec1dView, Spec2dView
+    [INFO]    :: All required plugins found: Spec1dView, QLView, PypeItRemote, Spec2dView, EdgesView, FlatsView, CalibView, TiltsView, FileView
 
 If the check is unsuccessful, you will see an error message listing
 the missing plugins. If you have a problem, please `submit an issue
@@ -602,44 +602,51 @@ the missing plugins. If you have a problem, please `submit an issue
 The PypeIt ginga viewer
 -----------------------
 
-You do *not* need to start ``ginga`` yourself.  PypeIt scripts that display
-images (e.g., :ref:`pypeit_show_2dspec`, ``pypeit_view_fits``, the
-``pypeit_chk_*`` scripts), and the ``--show`` and debugging options of
-``run_pypeit``, open a ``ginga`` window that runs inside the PypeIt process.
-The images and overlays are passed to ``ginga`` directly, which is much faster
-than the remote connection used by previous versions of PypeIt.
+PypeIt shows all of its displays in a single, long-lived `ginga`_ window, the
+*PypeIt viewer*.  You do *not* need to start it yourself: the first PypeIt
+script that displays something (e.g., :ref:`pypeit_show_2dspec`,
+:ref:`pypeit_view_fits`, the ``pypeit_chk_*`` scripts, or ``run_pypeit
+--show``) starts it in the background, and the following ones reuse it.  The
+viewer keeps running until you close its window.  You can also start it by
+hand with ``pypeit_ginga``, e.g. to see its output in a terminal:
 
-Displays pause the code that opens them:
+.. code-block:: console
 
-    - Scripts that only display data (e.g., :ref:`pypeit_show_2dspec`) exit
-      when you close the window.
+    pypeit_ginga &
+    pypeit_show_2dspec Science/spec2d_file1.fits
+    pypeit_show_2dspec Science/spec2d_file2.fits --no_clear
 
-    - During a reduction (e.g., ``run_pypeit --show``), the reduction waits
-      until you close the window; the next display opens it again, with the
-      same tabs.
+The display scripts do not read the data themselves: they send their options
+to the viewer, which reads the files and shows them, and they return once the
+display is done, reporting any warnings or errors in the terminal.  This is
+much faster than the remote connection to ``ginga`` used by previous versions
+of PypeIt.  See :ref:`ginga_viewer_workflow` for the control panel of each
+display.
 
-The window title says what closing the window does (e.g., "PypeIt: close the
-window to continue").
-
-Displays do *not* wait for the window to be closed when nobody can close it:
+The debugging displays of a reduction (e.g., ``run_pypeit --show``) pause the
+reduction until you press **Continue**, at the bottom right of the viewer
+window (or Ctrl+Return; Cmd+Return on macOS).  The window title says what you
+are asked to check.  Displays do *not* wait when nobody can press the button:
 when Qt runs without a display (e.g., with ``QT_QPA_PLATFORM=offscreen``, as
 used for headless test runs), when running under ``pytest``, or when the
-``PYPEIT_VIEWER_NOWAIT`` environment variable is set to ``1``.  This allows
-automated runs (e.g., on remote or cloud machines) to proceed without user
-interaction.
+``PYPEIT_VIEWER_NOWAIT`` environment variable is set to ``1``.  In these
+cases, a new viewer is not started either.  This allows automated runs (e.g.,
+on remote or cloud machines) to proceed without user interaction.
+
+The scripts find the viewer through a local network port (9919 by default;
+set the ``PYPEIT_GINGA_PORT`` environment variable, or use ``pypeit_ginga
+--port``, to change it); only connections from your own computer are
+accepted, and only file names and options are sent.  The viewer must run in
+the same environment as the scripts; if you update PypeIt while it is
+running, the scripts warn that the versions differ, and you should close the
+viewer so that a new one is started.  The output of a viewer started by a
+script goes to the terminal of that script.
 
 The viewer keeps its ``ginga`` preferences (window layout, etc.) separate from
 those of a standalone ``ginga`` session.  They are saved in the ``ginga``
 directory of PypeIt's configuration directory (e.g.,
 ``~/.config/pypeit/ginga``), or in the directory set by the
 ``PYPEIT_GINGA_HOME`` environment variable.
-
-The windows opened by :ref:`pypeit_show_2dspec`, :ref:`pypeit_show_1dspec`,
-and ``pypeit_view_fits`` accept files sent by other calls to these scripts
-using their ``--no_clear`` option.
-The file name and options are sent through a local network port (9919 by
-default; set the ``PYPEIT_GINGA_PORT`` environment variable to change it);
-only connections from your own computer are accepted.
 
 ----
 
