@@ -10,6 +10,7 @@ from astropy.io import fits
 from astropy.table import Table
 from astropy.coordinates import SkyCoord
 from astropy import units
+from astropy import wcs
 from astropy.time import Time
 import matplotlib.pyplot as plt
 from matplotlib import patches
@@ -1657,31 +1658,32 @@ class MMTBINOSPECIFUSpectrograph(MMTBINOSPECSpectrograph):
             targety = data['TARGETY_ASEC'] / 3
         return targetx, targety
 
-    def get_fiber_offsets(self, sobjs):
+    def set_fiber_coordinates(self, sobjs, header):
         """
-        Construct the table with the offsets of the science fibers from the
-        center of the IFU.
+        Set the sky coordinates (``RA`` and ``DEC``) of the extracted science
+        fibers.
+
+        The offset of each science fiber from the IFU center
+        (:meth:`load_sky_layout`) is projected to the sky about the catalog
+        coordinates of the observation, which are referenced to the IFU center,
+        and rotated by the position angle (:meth:`fiber_sky_coords`).  The
+        coordinates of the sky fibers, and of any fiber that is not identified,
+        are left unset.
 
         Parameters
         ----------
         sobjs : :class:`~pypeit.specobjs.SpecObjs`
             Extracted fiber spectra with ``MASKDEF_ID`` and
-            ``MASKDEF_OBJNAME`` set.
-
-        Returns
-        -------
-        :class:`astropy.table.Table`
-            Table with one row per extracted science fiber: the name of the
-            spectrum (``NAME``), the fiber ID (``FIBER_ID``) and name
-            (``TARGET_NAME``), and the offsets from the IFU center in the
-            instrument frame (``TARGETX_ASEC`` and ``TARGETY_ASEC``).  The
-            object is None if there are no science fibers.  Sky fibers have no
-            offsets and are omitted.
+            ``MASKDEF_OBJNAME`` set, modified in place.
+        header : :class:`astropy.io.fits.Header`
+            Primary header of the output spec1d file, providing ``RA``,
+            ``DEC`` and ``POSANG``.
         """
         if sobjs.nobj == 0:
-            return None
+            return
         targetx, targety = self.load_sky_layout()
-        rows = []
+        fibers = []
+        indx = []
         for det_name in np.unique(sobjs.DET):
             _sobjs = [
                 s for s in sobjs
@@ -1693,20 +1695,18 @@ class MMTBINOSPECIFUSpectrograph(MMTBINOSPECSpectrograph):
             fiber_types = np.array([
                 'SKY' if s.MASKDEF_OBJNAME.startswith('SKY') else 'SCI' for s in _sobjs
             ])
-            indx = self.get_science_fiber_layout_indices(
+            _indx = self.get_science_fiber_layout_indices(
                 int(det_name.replace('DET', '')), np.array([s.MASKDEF_ID for s in _sobjs]),
                 fiber_types
             )
-            rows += [
-                (s.NAME, int(s.MASKDEF_ID), s.MASKDEF_OBJNAME, targetx[i], targety[i])
-                for s, i in zip(_sobjs, indx) if i >= 0
-            ]
-        if len(rows) == 0:
-            return None
-        return Table(
-            rows=rows, names=['NAME', 'FIBER_ID', 'TARGET_NAME', 'TARGETX_ASEC', 'TARGETY_ASEC'],
-            units=dict(TARGETX_ASEC=units.arcsec, TARGETY_ASEC=units.arcsec)
-        )
+            fibers += [s for s, i in zip(_sobjs, _indx) if i >= 0]
+            indx += [i for i in _indx if i >= 0]
+        if len(fibers) == 0:
+            return
+        ra, dec = self.fiber_sky_coords(targetx[indx], targety[indx], header)
+        for sobj, _ra, _dec in zip(fibers, ra, dec):
+            sobj.RA = float(_ra)
+            sobj.DEC = float(_dec)
 
     def load_fiber_illumination(self, det: int) -> np.ndarray:
         """
@@ -1794,6 +1794,45 @@ class MMTBINOSPECIFUSpectrograph(MMTBINOSPECSpectrograph):
         cd21 = -abs(cdelt1) * np.sign(cdelt2) * np.sin(crota)
         cd22 = cdelt2 * np.cos(crota)
         return coord, np.array([[cd11, cd12], [cd21, cd22]])
+
+    def fiber_sky_coords(self, x_arcsec, y_arcsec, raw_hdr):
+        """
+        Project fiber offsets from the IFU center to sky coordinates.
+
+        Uses the TAN projection and position-angle convention of
+        :meth:`ifu_sky_wcs`, which is shared with the datacube WCS.
+
+        Parameters
+        ----------
+        x_arcsec, y_arcsec : `numpy.ndarray`_
+            Fiber offsets from the IFU center in the instrument frame, in
+            arcsec.
+        raw_hdr : `astropy.io.fits.Header`_
+            Primary header of a PypeIt spec1d/spec2d file, providing ``RA``,
+            ``DEC`` and (optionally) ``POSANG``.
+
+        Returns
+        -------
+        ra, dec : `numpy.ndarray`_
+            Fiber RA and Dec in degrees, with the same shape as the inputs.
+        """
+        # The offsets are used directly as the WCS pixel coordinates, so the
+        # scale is 1 arcsec per unit step.  This is a units identity, not the
+        # output sampling (cf. pypeit.core.datacube.build_cube_common).
+        coord, cd = self.ifu_sky_wcs(raw_hdr, 1.)
+        w = wcs.WCS(naxis=2)
+        w.wcs.ctype = ['RA---TAN', 'DEC--TAN']
+        w.wcs.crval = [coord.ra.degree, coord.dec.degree]
+        # crpix is 1-indexed and pixel_to_world is 0-indexed, so pixel (0, 0)
+        # is the reference pixel, i.e. the IFU center.
+        w.wcs.crpix = [1., 1.]
+        w.wcs.cd = cd
+        w.wcs.lonpole = 180.
+        w.wcs.latpole = 0.
+        sky = w.pixel_to_world(
+            np.asarray(x_arcsec, dtype=float), np.asarray(y_arcsec, dtype=float)
+        )
+        return np.atleast_1d(sky.ra.degree), np.atleast_1d(sky.dec.degree)
 
     def get_block_slit_edges(self, traceimg, det):
         """

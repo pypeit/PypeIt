@@ -524,9 +524,10 @@ def build_cube_common(det_fiber_data, spectrograph, targetx, targety,
 def project_to_sky(x_arcsec, y_arcsec, raw_hdr, spectrograph):
     """Project instrument-frame fiber offsets to sky coordinates.
 
-    Uses the spectrograph's shared TAN/POSANG WCS convention
-    (:meth:`~pypeit.spectrographs.spectrograph.Spectrograph.ifu_sky_wcs`) so
-    that the extracted hex view aligns with the matching datacube.
+    Uses the spectrograph's projection (e.g.
+    :meth:`~pypeit.spectrographs.mmt_binospec.MMTBINOSPECIFUSpectrograph.fiber_sky_coords`),
+    which shares its TAN/POSANG convention with the datacube WCS, so that the
+    extracted hex view aligns with the matching datacube.
 
     Parameters
     ----------
@@ -536,33 +537,14 @@ def project_to_sky(x_arcsec, y_arcsec, raw_hdr, spectrograph):
         Primary header from the spec1d file, providing ``RA``, ``DEC``,
         and (optionally) ``POSANG``.
     spectrograph : :class:`~pypeit.spectrographs.spectrograph.Spectrograph`
-        Provides the ``ifu_sky_wcs`` reference-coordinate/CD-matrix helper.
+        Provides the ``fiber_sky_coords`` projection.
 
     Returns
     -------
     ra, dec : `numpy.ndarray`_
         Fiber RA/Dec in degrees, same shape as the inputs.
     """
-    # The inputs are already in arcsec and are fed directly to pixel_to_world
-    # below as the WCS pixel coordinates, so the WCS scale is fixed at 1 arcsec
-    # per unit step: a fiber offset of N arcsec maps to N arcsec on sky.  This
-    # is a units identity, not the output sampling (cf. build_cube_common, which
-    # passes the real spatial_scale).
-    coord, cd = spectrograph.ifu_sky_wcs(raw_hdr, 1.0)
-
-    w = wcs.WCS(naxis=2)
-    w.wcs.ctype = ['RA---TAN', 'DEC--TAN']
-    w.wcs.crval = [coord.ra.degree, coord.dec.degree]
-    # crpix is FITS 1-indexed; pixel_to_world is 0-indexed.  Setting crpix=1
-    # makes pixel (0, 0) == reference pixel == crval.
-    w.wcs.crpix = [1.0, 1.0]
-    w.wcs.cd = cd
-    w.wcs.lonpole = 180.0
-    w.wcs.latpole = 0.0
-
-    sky = w.pixel_to_world(np.asarray(x_arcsec, dtype=float),
-                           np.asarray(y_arcsec, dtype=float))
-    return np.atleast_1d(sky.ra.degree), np.atleast_1d(sky.dec.degree)
+    return spectrograph.fiber_sky_coords(x_arcsec, y_arcsec, raw_hdr)
 
 
 def resample_and_combine(waves, fluxes, ivars):
@@ -660,7 +642,11 @@ def load_fibers(sobjs, spectrograph, targetx, targety, prefix='OPT'):
     -------
     :obj:`list` of :obj:`dict`
         One record per surviving science fiber, with keys ``wave``, ``flux``,
-        ``ivar``, ``x``, ``y``, ``fiber_id``, ``fiber_type``, ``det``.
+        ``ivar``, ``x``, ``y``, ``ra``, ``dec``, ``fiber_id``, ``fiber_type``,
+        ``det``.  ``ra`` and ``dec`` are the sky coordinates of the fiber in
+        degrees from the spec1d file (``RA`` and ``DEC``); they are None if
+        the file does not have them, i.e. it was written by PypeIt 3.0 or
+        earlier.
 
     Raises
     ------
@@ -700,6 +686,8 @@ def load_fibers(sobjs, spectrograph, targetx, targety, prefix='OPT'):
                 'ivar': np.asarray(getattr(sobj, ivar_key), dtype=float),
                 'x': float(targetx[layout[i]]),
                 'y': float(targety[layout[i]]),
+                'ra': None if sobj.RA is None else float(sobj.RA),
+                'dec': None if sobj.DEC is None else float(sobj.DEC),
                 'fiber_id': int(fiber_ids[i]),
                 'fiber_type': str(fiber_types[i]),
                 'det': det_name,

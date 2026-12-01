@@ -760,7 +760,7 @@ def test_posang_missing_not_in_subheader(kwargs):
 
 
 # ---------------------------------------------------------------------------
-# IFU sky layout, fiber offsets and cube WCS
+# IFU sky layout, fiber coordinates and cube WCS
 # ---------------------------------------------------------------------------
 
 def test_sky_layout_is_in_sky_arcsec():
@@ -797,39 +797,66 @@ def _fiber_sobjs(det=1):
 
 
 @pytest.mark.parametrize('det', [1, 2])
-def test_fiber_offsets_table(det):
+def test_fiber_coordinates(det):
     sobjs = _fiber_sobjs(det=det)
-    tab = _IFU_SPEC.get_fiber_offsets(sobjs)
+    hdr = _fake_header(ra=189.04, dec=62.275, posang=150.05)
+    _IFU_SPEC.set_fiber_coordinates(sobjs, hdr)
     is_sky = np.array([name.startswith('SKY') for name in sobjs.MASKDEF_OBJNAME])
-    assert list(tab['NAME']) == list(sobjs.NAME[np.logical_not(is_sky)]), \
-        'the table must list the science fibers, and only those, by extension name'
+    assert all(s.RA is None and s.DEC is None for s in sobjs[is_sky]), \
+        'sky fibers have no known position and must have no coordinates'
+    sci = sobjs[np.logical_not(is_sky)]
     with fits.open(_IFU_SPEC._ifu_calib_path() / 'bino_IFU_sky_layout.fits') as hdu:
         names = [n.strip() for n in hdu[1].data[0]['TARGET_NAME']]
     x, y = _IFU_SPEC.load_sky_layout()
-    indx = [names.index(n) for n in tab['TARGET_NAME']]
+    indx = [names.index(n) for n in sci.MASKDEF_OBJNAME]
+    ra, dec = _IFU_SPEC.fiber_sky_coords(x[indx], y[indx], hdr)
     np.testing.assert_allclose(
-        tab['TARGETX_ASEC'], x[indx], err_msg='x offsets must follow the fiber names'
+        sci.RA.astype(float), ra, rtol=0, atol=1e-10,
+        err_msg='the RA of each science fiber must follow from its layout position'
     )
     np.testing.assert_allclose(
-        tab['TARGETY_ASEC'], y[indx], err_msg='y offsets must follow the fiber names'
+        sci.DEC.astype(float), dec, rtol=0, atol=1e-10,
+        err_msg='the Dec of each science fiber must follow from its layout position'
     )
-    assert tab['TARGETX_ASEC'].unit == 'arcsec', 'offsets must carry their unit'
-    assert tab['TARGETY_ASEC'].unit == 'arcsec', 'offsets must carry their unit'
+    sep = SkyCoord(sci.RA.astype(float), sci.DEC.astype(float), unit='deg').separation(
+        SkyCoord(189.04, 62.275, unit='deg')
+    ).arcsec
+    assert np.max(sep) < 10.5, 'all science fibers must be within the 12x16 arcsec field'
 
 
-def test_fiber_offsets_unidentified_returns_none():
+def test_fiber_coordinates_written_to_spec1d(tmp_path):
+    sobjs = _fiber_sobjs(det=1)
+    hdr = _fake_header(ra=189.04, dec=62.275, posang=-40.)
+    _IFU_SPEC.set_fiber_coordinates(sobjs, hdr)
+    ofile = tmp_path / 'spec1d_test.fits'
+    sobjs.write_to_fits({}, str(ofile))
+    _sobjs = specobjs.SpecObjs.from_fitsfile(str(ofile))
+    for name, ra, dec in zip(sobjs.NAME, sobjs.RA, sobjs.DEC):
+        _sobj = _sobjs[_sobjs.NAME == name][0]
+        if ra is None:
+            assert _sobj.RA is None, f'{name} must have no RA after reading the file'
+            continue
+        assert np.isclose(_sobj.RA, ra, rtol=0, atol=1e-10) \
+            and np.isclose(_sobj.DEC, dec, rtol=0, atol=1e-10), \
+            f'the coordinates of {name} must be preserved in the spec1d file'
+
+
+def test_fiber_coordinates_unidentified_not_set():
     sobj = specobj.SpecObj('Fiber', 'DET01', SLITID=10)
     sobj.SPAT_PIXPOS = 10.
     sobj.BOX_WAVE = np.linspace(5000., 5100., num=5)
     sobj.set_name()
-    assert _IFU_SPEC.get_fiber_offsets(specobjs.SpecObjs([sobj])) is None, \
-        'unidentified fibers must not produce an offsets table'
+    sobjs = specobjs.SpecObjs([sobj])
+    _IFU_SPEC.set_fiber_coordinates(sobjs, _fake_header())
+    assert sobjs[0].RA is None and sobjs[0].DEC is None, \
+        'unidentified fibers must have no coordinates'
 
 
-def test_fiber_offsets_default_is_none():
-    spec = load_spectrograph('keck_kcwi')
-    assert spec.get_fiber_offsets(specobjs.SpecObjs()) is None, \
-        'spectrographs without fiber offsets must write no table'
+def test_fiber_coordinates_default_does_nothing():
+    sobjs = _fiber_sobjs(det=1)
+    load_spectrograph('keck_kcwi').set_fiber_coordinates(sobjs, _fake_header())
+    assert all(s.RA is None and s.DEC is None for s in sobjs), \
+        'spectrographs without a fiber layout must not set coordinates'
 
 
 def _cube_input(x0, y0, sigma=1.):
@@ -1031,10 +1058,11 @@ class _FakeSpecObjs(list):
         return super().__getitem__(key)
 
 
-def _make_spec(det, slitid, spat, wave, flux, ivar):
+def _make_spec(det, slitid, spat, wave, flux, ivar, ra=None, dec=None):
     return _FakeSpec(DET=det, SLITID=slitid, SPAT_PIXPOS=spat,
                      OPT_WAVE=wave, OPT_COUNTS=flux, OPT_COUNTS_IVAR=ivar,
-                     BOX_WAVE=wave, BOX_COUNTS=flux, BOX_COUNTS_IVAR=ivar)
+                     BOX_WAVE=wave, BOX_COUNTS=flux, BOX_COUNTS_IVAR=ivar,
+                     RA=ra, DEC=dec)
 
 
 class _FakeSpectrograph:
@@ -1091,6 +1119,17 @@ def test_load_fibers_drops_sky_and_returns_native_arrays():
     xs = sorted(f['x'] for f in fibers)
     assert xs == [0.0, 1.0], \
         f"spatial x coords should be picked up from the layout, got {xs}"
+
+
+@pytest.mark.parametrize('ra, dec', [(None, None), (189.04, 62.275)])
+def test_load_fibers_carries_coordinates(ra, dec):
+    wave = np.linspace(4000.0, 5000.0, 11)
+    flux = np.ones_like(wave)
+    sobjs = _FakeSpecObjs([_make_spec('DET01', 1, 100.0, wave, flux, flux, ra=ra, dec=dec)])
+    spec = _FakeSpectrograph(fiber_types_by_det={1: ['SCI']})
+    fibers = load_fibers(sobjs, spec, np.zeros(200), np.zeros(200))
+    assert fibers[0]['ra'] == ra and fibers[0]['dec'] == dec, \
+        'the fiber coordinates must be those in the spec1d file, or None if it has none'
 
 
 def test_load_fibers_boxcar_prefix():
