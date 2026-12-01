@@ -212,11 +212,12 @@ Bug Fixes
 
 - Wavelength solutions that pass exactly through the identified arc lines
   (i.e., with zero degrees of freedom and an RMS of zero) are no longer
-  accepted.  If there are too few lines for the requested ``n_final``, the
-  order of the final fit is reduced so that at least two degrees of freedom
-  remain (with a warning), and the fit fails if fewer than four lines are
-  available.  Previously, a handful of misidentified lines could produce an
-  apparently perfect, but incorrect, wavelength solution.
+  accepted.  If there are too few lines for the order of the final fit
+  (``n_final``, or ``n_first`` if this is larger), the order is reduced so
+  that at least two degrees of freedom remain (with a warning), and the fit
+  fails if fewer than four lines are available.  Previously, a handful of
+  misidentified lines could produce an apparently perfect, but incorrect,
+  wavelength solution.
 - Fixed a crash (``AttributeError``) in the wavelength calibration when the
   slit given by ``reference_slit`` could not be calibrated; a clear error
   message is now raised instead.  Also fixed a crash in the echelle wavelength
