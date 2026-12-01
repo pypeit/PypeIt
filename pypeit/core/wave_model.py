@@ -19,6 +19,7 @@ from astropy.table import Table
 from astropy import units
 from astropy import constants
 
+from pypeit import log
 from pypeit.core import arc
 from pypeit.core.plot import pyplot_rcparams, pyplot_rcparams_default
 from pypeit.core.wave import airtovac

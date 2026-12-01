@@ -28,7 +28,7 @@ from pypeit.core import fitting
 from pypeit.core.bspline import Knots
 from pypeit.core.fitting import iterative_bspline_fit
 from pypeit.core.wavecal import wvutils
-from pypeit.wavemodel import conv2res
+from pypeit.core.wave_model import conv2res
 
 
 

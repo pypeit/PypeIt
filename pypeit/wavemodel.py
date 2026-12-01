@@ -25,6 +25,7 @@ from pypeit import io
 from pypeit.core import arc
 from pypeit.core.plot import pyplot_rcparams, pyplot_rcparams_default
 from pypeit.core.wave import airtovac
+from pypeit.core.wave_model import blackbody, addlines2spec, conv2res, create_linelist
 
 
 from IPython import embed
