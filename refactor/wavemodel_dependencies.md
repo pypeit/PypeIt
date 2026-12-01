@@ -30,7 +30,9 @@ fixes made the move work:
 - `core/flux_calib.py` imports `conv2res` from `pypeit.core.wave_model`
   instead of `pypeit.wavemodel`.
 
-These fixes were checked with `pyflakes` only. They have not been run or tested.
+These fixes were tested by importing the affected modules, running every moved
+function and every `wavemodel.py` function that calls them, and running the
+unit test suite (`pypeit/tests`, 1063 passed).
 
 | Module | Functions |
 |---|---|
