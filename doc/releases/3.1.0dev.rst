@@ -7,7 +7,7 @@ Breaking Changes
 
 - The :class:`~pypeit.wavecalib.WaveCalib` and
   :class:`~pypeit.wavetilts.WaveTilts` datamodels are updated (see
-  `Under-the-hood Improvements`_); calibration files made with previous
+  *Under-the-hood Improvements* below); calibration files made with previous
   versions must be recreated.
 - The call signature of :func:`~pypeit.outputfiles.construct_basename` has
   changed to ``construct_basename(filename, camera, allowed_extensions,
@@ -71,7 +71,7 @@ Instrument-specific Updates
 
 - JWST/NIRSpec: new ``NIRSpecSlit`` pypeline to reduce fixed-slit and MSA
   spectroscopy, starting from the products of the first two stages of the JWST
-  pipeline (see ``pypeit_preprocess_jwst`` in `Script Changes`_).  Each slit
+  pipeline (see ``pypeit_preprocess_jwst`` in *Script Changes* below).  Each slit
   (or MSA slitlet) is reduced independently, using the cutout of that slit
   produced by the JWST pipeline to define the region of the full-frame detector
   image(s) to reduce, including the mosaic of the NRS1 and NRS2 detectors.  The

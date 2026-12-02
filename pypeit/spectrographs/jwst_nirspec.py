@@ -1322,9 +1322,6 @@ def _slit_gwcs_measurements(cal_file, _slit_name, nsamp):
         offset of the source from the center of the slit in pixels (None if
         the source position is not defined).
     """
-    # asdf is a dependency of stdatamodels
-    import asdf
-
     with fits.open(cal_file) as hdul:
         # The slits in the ASDF tree are in the same order as the SCI extensions
         names = [h.header.get('SLTNAME', '').strip() for h in hdul if h.name == 'SCI']
@@ -1335,6 +1332,10 @@ def _slit_gwcs_measurements(cal_file, _slit_name, nsamp):
         except KeyError:
             raise PypeItError(f'No ASDF extension found in {cal_file}.')
     islit = names.index(_slit_name)
+
+    # asdf is a dependency of stdatamodels.  It is imported only here, after
+    # the checks of the file above, which do not need it.
+    import asdf
 
     # NOTE: Lazy loading is required because the data arrays referenced by the
     # ASDF tree are stored in the other FITS extensions, not in the ASDF one.
