@@ -266,25 +266,25 @@ def fetch_remote_file(
         ):
             err_msg = (
                 f"The file {filename}\n"
-                f"is not hosted in the cloud.  Please download this file from"
-                f"the PypeIt Google Drive and install it using the script"
-                f"pypeit_install_telluric --local.  See instructions at"
+                f"is not hosted in the cloud.  Please download this file from "
+                f"the PypeIt Google Drive and install it using the script "
+                f"pypeit_install_telluric --local.  See instructions at "
                 "https://pypeit.readthedocs.io/en/latest/installing.html#additional-data"
             )
 
         elif filetype == "arc_lines/lists":
             err_msg = (
                 f"Cannot find local arc line list {filename}\n"
-                f"Use the script `pypeit_install_linelist` to install"
-                f"your custom line list into the cache.  See instructions at"
+                f"Use the script `pypeit_install_linelist` to install "
+                f"your custom line list into the cache.  See instructions at "
                 "https://pypeit.readthedocs.io/en/latest/wave_calib.html#line-lists"
             )
 
         elif filetype == "extinction":
             err_msg = (
                 f"Cannot find local extinction file {filename}\n"
-                f"Use the script `pypeit_install_extinctfile` to install"
-                f"your custom extinction file into the cache.  See instructions at"
+                f"Use the script `pypeit_install_extinctfile` to install "
+                f"your custom extinction file into the cache.  See instructions at "
                 "https://pypeit.readthedocs.io/en/latest/fluxing.html#extinction-correction"
             )
 
@@ -295,9 +295,9 @@ def fetch_remote_file(
             err_msg = (
                 f"Error downloading {filename}: {error}\n"
                 f"URL attempted: {remote_url}\n"
-                f"If the error relates to the server not being found,"
-                f"check your internet connection.  If the remote server"
-                f"name has changed, please contact the PypeIt development"
+                f"If the error relates to the server not being found, "
+                f"check your internet connection.  If the remote server "
+                f"name has changed, please contact the PypeIt development "
                 "team."
             )
 
@@ -448,8 +448,13 @@ def parse_cache_url(url):
         root_tuple = _path.parts[:3] if _path.is_absolute() else ('/', *_path.parts[:2])
         fork = pathlib.PurePosixPath(*root_tuple)
         sub_path = pathlib.PurePosixPath(url_parts.path).relative_to(fork)
-        branch = sub_path.parts[0]
-        f_type = str(sub_path.parent.relative_to(pathlib.PurePosixPath(f'{branch}/pypeit/data')))
+        parts = sub_path.parts
+        data_index = next((i for i in range(1, len(parts) - 2)
+                           if parts[i:i+2] == ('pypeit', 'data')), None)
+        if data_index is None:
+            raise ValueError(f'GitHub cache URL has no pypeit/data path: {url}')
+        branch = '/'.join(parts[:data_index])
+        f_type = str(pathlib.PurePosixPath(*parts[data_index+2:-1]))
         return 'github', str(fork), branch, f_type, sub_path.name
 
     elif 's3.cloud' in url_parts.netloc:
