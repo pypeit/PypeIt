@@ -4984,33 +4984,43 @@ class EdgeTraceSet(calibframe.CalibFrame):
     def _fixed_format_missed_width(self, reference_row, missed_cen):
         """
         Predict the width of missed orders for a fixed-format echelle using
-        the orders that were matched by :func:`match_order`.
+        the orders that were matched by
+        :meth:`~pypeit.edgetrace.EdgeTraceSet.match_order`.
 
-        Args:
-            reference_row (:obj:`int`):
-                The spectral row at which to measure the order widths.
-            missed_cen (`numpy.ndarray`_):
-                Spatial centers of the missed orders as a fraction of the
-                detector spatial size.
+        Parameters
+        ----------
+        reference_row : int
+            The spectral row at which to measure the order widths.
+        missed_cen : :class:`numpy.ndarray`
+            Spatial centers of the missed orders as a fraction of the detector
+            spatial size.
 
-        Returns:
-            `numpy.ndarray`_: The predicted widths of the missed orders as a
-            fraction of the detector spatial size.
+        Returns
+        -------
+        :class:`numpy.ndarray`
+            The predicted widths of the missed orders as a fraction of the
+            detector spatial size.
+
+        Raises
+        ------
+        :class:`~pypeit.PypeItError`
+            Raised if no orders were matched.
         """
         matched = self.orderid[1::2] > 0
         if not np.any(matched):
-            raise PypeItError('Cannot predict the width of missed orders without any matched '
-                              'orders.')
+            raise PypeItError(
+                'Cannot predict the width of missed orders without any matched orders.'
+            )
         left = self.edge_fit[reference_row,0::2][matched] / self.nspat
         right = self.edge_fit[reference_row,1::2][matched] / self.nspat
         cen = (left + right)/2
         width = right - left
         if width.size == 1:
             return np.full(missed_cen.size, width[0], dtype=float)
-        width_fit = fitting.robust_fit(cen, width,
-                                       min(self.par['order_width_poly'], width.size-1),
-                                       function='legendre', lower=self.par['order_fitrej'],
-                                       upper=self.par['order_fitrej'], maxiter=5, sticky=True)
+        width_fit = fitting.robust_fit(
+            cen, width, min(self.par['order_width_poly'], width.size-1), function='legendre',
+            lower=self.par['order_fitrej'], upper=self.par['order_fitrej'], maxiter=5, sticky=True
+        )
         return width_fit.eval(missed_cen)
 
     # NOTE: combined_order_tol is effectively hard-coded; i.e., the current code
@@ -5619,11 +5629,13 @@ class EdgeTraceSet(calibframe.CalibFrame):
         # Boolean array selecting found orders
         fnd = slit_indx > -1
         if not np.any(fnd):
-            raise PypeItError('No traced slits could be matched to the expected echelle orders '
-                              f'within the order_match tolerance ({self.par["order_match"]}).  '
-                              'If the orders are shifted relative to their archived positions, '
-                              'set calibrations.slitedges.order_offset or increase '
-                              'calibrations.slitedges.order_match.')
+            raise PypeItError(
+                'No traced slits could be matched to the expected echelle orders '
+                f'within the order_match tolerance ({self.par["order_match"]}).  '
+                'If the orders are shifted relative to their archived positions, '
+                'set calibrations.slitedges.order_offset or increase '
+                'calibrations.slitedges.order_match.'
+            )
         missed_orders = self.spectrograph.orders[np.logical_not(fnd)]
         if not np.all(fnd):
             log.warning(f'Did not find all orders!  Missing orders: {missed_orders}')
