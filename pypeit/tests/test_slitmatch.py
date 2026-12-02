@@ -73,7 +73,8 @@ def test_match_positions_shifted():
     spacing = 0.015 - 0.0001*np.arange(54)
     nominal = 0.1 + np.append(0., np.cumsum(spacing))
     measured = np.append(nominal[2:], nominal[-1] + np.cumsum(spacing[-2:]))
-    assert measured.size == nominal.size
+    assert measured.size == nominal.size, \
+        'Test setup should give the same number of measured and nominal positions'
 
     # No tolerance: forced match of all elements (not necessarily monotonic)
     match = slitdesign_matching.match_positions_1D(measured, nominal)
