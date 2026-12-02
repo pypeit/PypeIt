@@ -32,7 +32,7 @@ fixes made the move work:
 
 These fixes were tested by importing the affected modules, running every moved
 function and every `wavemodel.py` function that calls them, and running the
-unit test suite (`pypeit/tests`, 1063 passed).
+unit test suite (`pypeit/tests`, 1106 passed, 0 failed).
 
 | Module | Functions |
 |---|---|
