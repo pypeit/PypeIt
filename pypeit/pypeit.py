@@ -16,11 +16,13 @@ import numpy as np
 
 from pypeit import inputfiles
 from pypeit import qa
+from pypeit import qaWriter
 from pypeit import log
 from pypeit import PypeItError
 from pypeit import calibrations
 from pypeit import utils
 from pypeit.history import History
+from pypeit.core import fitting
 from pypeit.metadata import PypeItMetaData
 from pypeit import outputfiles
 from pypeit import exposure
@@ -50,6 +52,10 @@ class PypeIt:
             Over-ride reduction path in PypeIt file (e.g. Notebook usage)
         calib_only: (:obj:`bool`, optional):
             Only generate the calibration files that you can
+        ncpu (:obj:`int`, optional):
+            Number of CPUs to use.  If not None, overrides the ``[rdx] ncpu``
+            parameter (e.g., set by the ``run_pypeit --ncpu`` command-line
+            option).  The parameter default, 1, runs fully serially.
 
     Attributes:
         pypeit_file (:obj:`str`):
@@ -61,7 +67,7 @@ class PypeIt:
     """
     def __init__(
         self, pypeit_file, overwrite=True, reuse_calibs=False, show=False, redux_path=None,
-        calib_only=False
+        calib_only=False, ncpu=None
     ):
 
         # Set up logging
@@ -87,6 +93,16 @@ class PypeIt:
         # Check the output paths are ready
         if redux_path is not None:
             self.par['rdx']['redux_path'] = redux_path
+        # The command-line --ncpu overrides the parameter file.  Item assignment
+        # bypasses the ParSet validation applied at instantiation, so re-run it
+        # to reset, e.g., --ncpu 0 to 1.
+        if ncpu is not None:
+            self.par['rdx']['ncpu'] = ncpu
+            self.par['rdx'].validate()
+        # QA figures are encoded by a thread pool when ncpu > 1
+        qaWriter.init(ncpu=self.par['rdx']['ncpu'])
+        # Chunk size used to limit the memory of large 2D polynomial fits
+        fitting.set_polyfit2d_chunk(self.par['rdx']['fit2d_chunk'])
 
         # Write the full parameter set here
         # --------------------------------------------------------------
@@ -220,6 +236,14 @@ class PypeIt:
             log.info(f'Detectors to work on: {detectors}')
 
             # Loop on Detectors
+            # TODO: This is a second flat per-detector loop that could be run
+            # concurrently with parallel.map_over_detectors and
+            # pypeit_steps.calib_status_one, exactly as the calibration stage of
+            # exposure.reduce_exposure now is.  It was left serial in the first
+            # version of the detector parallelism because, unlike that stage,
+            # this loop keeps the returned Calibrations object and assigns
+            # self.det as a side effect, so converting it requires auditing what
+            # else reads those.
             for self.det in detectors:
                 log.info(f'Working on detector {self.det}')
 
@@ -230,6 +254,7 @@ class PypeIt:
                                        reload_only=reload_only)
 
         # Finish
+        qaWriter.flush()
         self.print_end_time()
 
     def reduce_all(self):
@@ -271,6 +296,7 @@ class PypeIt:
             log.info(f'Finished calibration group {calib_ID}')
 
         # Finish
+        qaWriter.flush()
         self.print_end_time()
 
 

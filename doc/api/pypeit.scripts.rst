@@ -32,6 +32,7 @@ Submodules
    pypeit.scripts.dashboard
    pypeit.scripts.edge_inspector
    pypeit.scripts.extract_datacube
+   pypeit.scripts.fit_ramp
    pypeit.scripts.flux_calib
    pypeit.scripts.flux_setup
    pypeit.scripts.identify
@@ -47,6 +48,7 @@ Submodules
    pypeit.scripts.print_bpm
    pypeit.scripts.qa_html
    pypeit.scripts.ql
+   pypeit.scripts.qlview
    pypeit.scripts.rectify_2dspec
    pypeit.scripts.reduce_by_step
    pypeit.scripts.run_pypeit

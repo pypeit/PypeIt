@@ -9,7 +9,8 @@
                      [--calibs_only] [--overwrite_calibs] [--det DET [DET ...]]
                      [--slitspatnum SLITSPATNUM] [--maskID MASKID]
                      [--boxcar_radius BOXCAR_RADIUS] [--snr_thresh SNR_THRESH]
-                     [--ignore_std] [--skip_display] [--removetrace] [--coadd2d]
+                     [--manual_extract MANUAL_EXTRACT] [--ignore_std]
+                     [--skip_display] [--removetrace] [--coadd2d]
                      [--spec_samp_fact SPEC_SAMP_FACT]
                      [--spat_samp_fact SPAT_SAMP_FACT] [--offsets OFFSETS]
                      [--weights WEIGHTS] [--only_slits ONLY_SLITS [ONLY_SLITS ...]]
@@ -27,10 +28,11 @@
                             gemini_gnirs_echelle, gemini_gnirs_ifu, gtc_maat,
                             gtc_osiris, gtc_osiris_plus, int_ids_eev10,
                             int_ids_redplus2, jwst_nircam, jwst_nirspec,
-                            keck_deimos, keck_esi, keck_hires, keck_kcrm, keck_kcwi,
-                            keck_lris_blue, keck_lris_blue_orig, keck_lris_red,
-                            keck_lris_red_mark4, keck_lris_red_orig, keck_mosfire,
-                            keck_nires, keck_nirspec_high, keck_nirspec_high_old,
+                            keck_deimos, keck_esi, keck_hires, keck_hires_orig,
+                            keck_kcrm, keck_kcwi, keck_lris_blue,
+                            keck_lris_blue_orig, keck_lris_red, keck_lris_red_mark4,
+                            keck_lris_red_orig, keck_mosfire, keck_nires,
+                            keck_nirspec_high, keck_nirspec_high_old,
                             keck_nirspec_low, lbt_luci1, lbt_luci2, lbt_mods1b,
                             lbt_mods1b_proc, lbt_mods1r, lbt_mods1r_proc,
                             lbt_mods2b, lbt_mods2b_proc, lbt_mods2r,
@@ -127,6 +129,11 @@
       --snr_thresh SNR_THRESH
                             Change the default S/N threshold used during source
                             detection (default: None)
+      --manual_extract MANUAL_EXTRACT
+                            Force extraction at a specific spatial position. Format:
+                            det:spat:spec:fwhm[:boxcar_rad]. Multiple entries
+                            separated by semicolons. All values in pixels. (default:
+                            None)
       --ignore_std          If standard star observations are automatically
                             detected, ignore those frames. Otherwise, they are
                             included with the reduction of the science frames.
