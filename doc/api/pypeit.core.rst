@@ -54,6 +54,7 @@ Submodules
    pypeit.core.tracewave
    pypeit.core.transform
    pypeit.core.wave
+   pypeit.core.wave_model
 
 Module contents
 ---------------

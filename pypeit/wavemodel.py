@@ -4,10 +4,6 @@ Module to create models of arc lines.
 .. include:: ../include/links.rst
 
 """
-import os
-
-import astropy
-import re
 import scipy
 
 import numpy as np
@@ -15,20 +11,12 @@ import matplotlib.pyplot as plt
 
 
 from astropy.io import fits
-from astropy.convolution import convolve, Gaussian1DKernel
-from astropy.table import Table
-from astropy import units
 
 from pypeit import log
 from pypeit import dataPaths
 from pypeit import io
-from pypeit.core import arc
 from pypeit.core.plot import pyplot_rcparams, pyplot_rcparams_default
-from pypeit.core.wave import airtovac
 from pypeit.core.wave_model import blackbody, addlines2spec, conv2res, create_linelist
-
-
-from IPython import embed
 
 
 

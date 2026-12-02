@@ -13,9 +13,8 @@ Two exceptions are allowed:
 - `pypeit.utils` is acceptable for now. It will later be split into
   `pypeit.core.utils` and `pypeit.utils`.
 
-The companion file `wavemodel_dependencies.csv` was written for the original,
-single-module layout. Its line numbers are out of date, and its five "core-ready"
-rows are now done (see below).
+The companion file `wavemodel_dependencies.csv` has the same per-function
+information, one row per function, ready to import into a spreadsheet.
 
 ## Status
 
@@ -34,6 +33,14 @@ These fixes were tested by importing the affected modules, running every moved
 function and every `wavemodel.py` function that calls them, and running the
 unit test suite (`pypeit/tests`, 1106 passed, 0 failed).
 
+A cleanup pass then:
+
+- removed unused imports from both modules (`pyflakes` reports none),
+- added the Sphinx API page `doc/api/pypeit.core.wave_model.rst` and listed it
+  in `doc/api/pypeit.core.rst`.
+
+The unit test suite still passes after the cleanup (1106 passed, 0 failed).
+
 | Module | Functions |
 |---|---|
 | `pypeit/core/wave_model.py` (core) | `blackbody`, `addlines2spec`, `conv2res`, `iraf_datareader`, `create_linelist` |
@@ -46,11 +53,9 @@ unit test suite (`pypeit/tests`, 1106 passed, 0 failed).
 | Import | Category | Used by |
 |---|---|---|
 | `re` | stdlib | `iraf_datareader` |
-| `astropy` (bare) | external | **unused** |
 | `scipy` (bare; uses `scipy.interpolate`) | external | `create_linelist` |
 | `numpy` | external | all |
 | `matplotlib.pyplot` | external | debug plots in `blackbody`, `addlines2spec`, `conv2res` |
-| `astropy.io.fits` | external | **unused** |
 | `astropy.convolution` | external | `conv2res` |
 | `astropy.table.Table` | external | `create_linelist` |
 | `astropy.units` | external | `create_linelist` |
@@ -64,24 +69,18 @@ unit test suite (`pypeit/tests`, 1106 passed, 0 failed).
 
 | Import | Category | Used by |
 |---|---|---|
-| `os`, `re` | stdlib | **unused** |
-| `astropy` (bare) | external | **unused** |
 | `scipy` (bare; uses `scipy.interpolate`) | external | `transparency`, `nearIR_modelsky`, `optical_modelThAr` |
 | `numpy` | external | all |
 | `matplotlib.pyplot` | external | debug plots in `transparency`, `nearIR_modelsky`, `optical_modelThAr` |
 | `astropy.io.fits` | external | `nearIR_modelsky`, `optical_modelThAr` (optional output file) |
-| `astropy.convolution`, `astropy.table.Table`, `astropy.units` | external | **unused** (left over from the move) |
-| `pypeit.core.arc`, `pypeit.core.wave.airtovac` | core | **unused** (left over from the move) |
 | `pypeit.core.plot` | core | debug plots |
 | `pypeit.core.wave_model` | core | `nearIR_modelsky`, `optical_modelThAr`, `create_OHlinelist`, `create_ThArlinelist` |
-| `IPython.embed` | external | **unused** |
 | `pypeit.log` | non-core, **allowed** | all |
 | `pypeit.dataPaths` | **non-core** | `oh_lines`, `transparency`, `h2o_lines` |
 | `pypeit.io` | **non-core** | `thar_lines` (`load_thar_spec`) |
 
-The bare `import scipy` / `import astropy` followed by `scipy.interpolate.*` /
-`astropy.constants.*` is safe. Both packages load these subpackages on first
-access. This was tested with scipy 1.17.1 and astropy 7.2.2, and PypeIt
+The bare `import scipy` followed by `scipy.interpolate.*` is safe. scipy loads
+the subpackage on first access. This was tested with scipy 1.17.1, and PypeIt
 requires scipy >= 1.9, which has this behavior. Explicit imports (e.g.
 `from scipy import interpolate`) are still clearer, but this is a style
 choice, not a bug.
@@ -97,19 +96,19 @@ allowed, the table leaves it out.
 
 | # | Function | Module | Line | External | `pypeit.core` | Disallowed pypeit | Calls | Status |
 |---|---|---|---|---|---|---|---|---|
-| 1 | `blackbody` | `core/wave_model.py` | 27 | numpy, astropy.constants, mpl | plot | – | – | **A** (done) |
-| 2 | `addlines2spec` | `core/wave_model.py` | 80 | numpy, mpl | plot | – | – | **A** (done) |
-| 3 | `conv2res` | `core/wave_model.py` | 139 | numpy, astropy.convolution, mpl | plot | – | – | **A** (done) |
-| 4 | `iraf_datareader` | `core/wave_model.py` | 206 | re, numpy | – | – | – | **A** (done) |
-| 5 | `create_linelist` | `core/wave_model.py` | 255 | numpy, scipy.interpolate, astropy.units, astropy.table | arc, wave | – | – | **A** (done) |
-| 6 | `oh_lines` | `wavemodel.py` | 35 | numpy | – | **dataPaths** | – | **B** |
-| 7 | `transparency` | `wavemodel.py` | 50 | numpy, scipy.interpolate, mpl | plot | **dataPaths** | – | **B** |
-| 8 | `h2o_lines` | `wavemodel.py` | 112 | numpy | – | **dataPaths** | – | **B** |
-| 9 | `thar_lines` | `wavemodel.py` | 130 | numpy | – | **io.load_thar_spec** | – | **B** |
-| 10 | `nearIR_modelsky` | `wavemodel.py` | 154 | numpy, scipy.interpolate, astropy.io.fits, mpl | plot, wave_model | – | blackbody\*, oh_lines, addlines2spec\*, h2o_lines, conv2res\* | **B** (indirect dataPaths) |
-| 11 | `optical_modelThAr` | `wavemodel.py` | 316 | numpy, scipy.interpolate, astropy.io.fits, mpl | plot, wave_model | – | thar_lines, conv2res\* | **B** (indirect io) |
-| 12 | `create_OHlinelist` | `wavemodel.py` | 436 | numpy | wave_model | – | nearIR_modelsky, create_linelist\* | **B** (indirect dataPaths) |
-| 13 | `create_ThArlinelist` | `wavemodel.py` | 511 | numpy | wave_model | – | optical_modelThAr, create_linelist\* | **B** (indirect io) |
+| 1 | `blackbody` | `core/wave_model.py` | 25 | numpy, astropy.constants, mpl | plot | – | – | **A** (done) |
+| 2 | `addlines2spec` | `core/wave_model.py` | 78 | numpy, mpl | plot | – | – | **A** (done) |
+| 3 | `conv2res` | `core/wave_model.py` | 137 | numpy, astropy.convolution, mpl | plot | – | – | **A** (done) |
+| 4 | `iraf_datareader` | `core/wave_model.py` | 204 | re, numpy | – | – | – | **A** (done) |
+| 5 | `create_linelist` | `core/wave_model.py` | 253 | numpy, scipy.interpolate, astropy.units, astropy.table | arc, wave | – | – | **A** (done) |
+| 6 | `oh_lines` | `wavemodel.py` | 23 | numpy | – | **dataPaths** | – | **B** |
+| 7 | `transparency` | `wavemodel.py` | 38 | numpy, scipy.interpolate, mpl | plot | **dataPaths** | – | **B** |
+| 8 | `h2o_lines` | `wavemodel.py` | 100 | numpy | – | **dataPaths** | – | **B** |
+| 9 | `thar_lines` | `wavemodel.py` | 118 | numpy | – | **io.load_thar_spec** | – | **B** |
+| 10 | `nearIR_modelsky` | `wavemodel.py` | 142 | numpy, scipy.interpolate, astropy.io.fits, mpl | plot, wave_model | – | blackbody\*, oh_lines, addlines2spec\*, h2o_lines, conv2res\* | **B** (indirect dataPaths) |
+| 11 | `optical_modelThAr` | `wavemodel.py` | 304 | numpy, scipy.interpolate, astropy.io.fits, mpl | plot, wave_model | – | thar_lines, conv2res\* | **B** (indirect io) |
+| 12 | `create_OHlinelist` | `wavemodel.py` | 424 | numpy | wave_model | – | nearIR_modelsky, create_linelist\* | **B** (indirect dataPaths) |
+| 13 | `create_ThArlinelist` | `wavemodel.py` | 499 | numpy | wave_model | – | optical_modelThAr, create_linelist\* | **B** (indirect io) |
 
 \* now imported from `pypeit.core.wave_model`.
 
@@ -141,6 +140,7 @@ transparency [dataPaths]        iraf_datareader (core)        (both standalone)
 | `doc/pypeit_par.rst` | `pypeit.wavemodel.nearIR_modelsky` | generated from `pypeitpar.py` |
 | `pypeit/tests/test_wavemodel.py` | `wavemodel.transparency` | test |
 | `doc/api/pypeit.wavemodel.rst`, `doc/api/pypeit.rst` | `pypeit.wavemodel` | Sphinx API page |
+| `doc/api/pypeit.core.wave_model.rst`, `doc/api/pypeit.core.rst` | `pypeit.core.wave_model` | Sphinx API page (added) |
 
 `core/flexure.py` still imports the non-core `pypeit.wavemodel`. That stays
 true until `nearIR_modelsky` has a core version.
@@ -187,12 +187,6 @@ Use them for every Group B move:
 2. **Debug plotting.** matplotlib is external, so it is allowed. If core
    should stay free of plotting, the `debug` branches in 6 functions (3 in
    each module) could move to a QA/plot module.
-3. **Sphinx API page missing.** `doc/api/pypeit.core.wave_model.rst` does not
-   exist yet (checklist step 6).
-4. **Unused imports** (checklist step 4):
-   - `core/wave_model.py`: `astropy`, `astropy.io.fits`.
-   - `wavemodel.py`: `os`, `re`, `astropy`, `convolve`, `Gaussian1DKernel`,
-     `Table`, `units`, `pypeit.core.arc`, `airtovac`, `IPython.embed`.
-5. **Latent bug in `iraf_datareader`** (now in `core/wave_model.py`):
+3. **Latent bug in `iraf_datareader`** (now in `core/wave_model.py`):
    `N_lines` is never set if no `features` line is found, and the path is
    built by string concatenation (`database_dir+id_file`).

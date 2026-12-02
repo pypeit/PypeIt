@@ -5,7 +5,6 @@ Module to create models of arc lines.
 
 """
 
-import astropy
 import re
 import scipy
 
@@ -13,7 +12,6 @@ import numpy as np
 import matplotlib.pyplot as plt
 
 
-from astropy.io import fits
 from astropy.convolution import convolve, Gaussian1DKernel
 from astropy.table import Table
 from astropy import units
