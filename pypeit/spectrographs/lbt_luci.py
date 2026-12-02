@@ -15,6 +15,7 @@ from astropy.table import Table
 from pypeit import log
 from pypeit import PypeItError
 from pypeit import telescopes
+from pypeit import dataPaths
 from pypeit.core import framematch
 from pypeit.spectrographs import spectrograph
 from pypeit.images import detector_container
@@ -346,7 +347,8 @@ class LBTLUCI1Spectrograph(LBTLUCISpectrograph):
             numamplifiers=1,
             gain=np.atleast_1d(2.21),
             ronoise=ronoise,  # variable populated from readmode meta above
-            datasec=np.atleast_1d('[5:2044,5:2044]'),
+            #datasec=np.atleast_1d('[5:2044,5:2044]'), temporary - use mask
+            datasec=np.atleast_1d('[0:2048,0:2048]'),
             # For Luci the first 4 pixels on each side can
             # technically be used for as a biassec. This is not
             # included here.
@@ -514,6 +516,59 @@ class LBTLUCI1Spectrograph(LBTLUCISpectrograph):
                 'lbt_luci1_g200_HK.fits'
 
         return par
+
+    def bpm(self, filename, det, shape=None, msbias=None):
+        """
+        Generate a default bad-pixel mask.
+
+        Loads a pre-built static BPM from the IDL pipeline calibration data
+        (``badpix_binospec.fits`` + hard-coded bad columns and detector trap
+        regions from ``bino_mosaic.pro``).
+
+        Even though they are both optional, either the precise shape for
+        the image (``shape``) or an example file that can be read to get
+        the shape (``filename`` using :func:`get_image_shape`) *must* be
+        provided.
+
+        Args:
+            filename (:obj:`str` or None):
+                An example file to use to get the image shape.
+            det (:obj:`int`):
+                1-indexed detector number to use when getting the image
+                shape from the example file.
+            shape (tuple, optional):
+                Processed image shape
+                Required if filename is None
+                Ignored if filename is not None
+            msbias (`numpy.ndarray`_, optional):
+                Processed bias frame used to identify bad pixels
+
+        Returns:
+            `numpy.ndarray`_: An integer array with a masked value set
+            to 1 and an unmasked value set to 0.  All values are set to
+            0.
+        """
+        # Call the base-class method to generate the empty bpm
+
+
+        bpm_img = super().bpm(filename, det, shape=shape, msbias=msbias)
+
+        print(f'*** bpm_img has shape {bpm_img.shape}')
+
+
+        # Load and apply the static BPM from IDL pipeline calibration
+        bpm_file = dataPaths.static_calibs.get_file_path(
+            f'lbt_luci/L1_BPM_trim_T.fits')
+        static_bpm = fits.getdata(bpm_file)
+       
+        print(f'*** static_bpm has shape {static_bpm.shape}')
+
+        bpm_img |= static_bpm
+
+
+        return bpm_img
+
+
 
 class LBTLUCI2Spectrograph(LBTLUCISpectrograph):
     """
@@ -743,3 +798,49 @@ class LBTLUCI2Spectrograph(LBTLUCISpectrograph):
                 'lbt_luci2_g200_HK.fits'
 
         return par
+
+    def bpm(self, filename, det, shape=None, msbias=None):
+        """
+        Generate a default bad-pixel mask.
+
+        Loads a pre-built static BPM from the IDL pipeline calibration data
+        (``badpix_binospec.fits`` + hard-coded bad columns and detector trap
+        regions from ``bino_mosaic.pro``).
+
+        Even though they are both optional, either the precise shape for
+        the image (``shape``) or an example file that can be read to get
+        the shape (``filename`` using :func:`get_image_shape`) *must* be
+        provided.
+
+        Args:
+            filename (:obj:`str` or None):
+                An example file to use to get the image shape.
+            det (:obj:`int`):
+                1-indexed detector number to use when getting the image
+                shape from the example file.
+            shape (tuple, optional):
+                Processed image shape
+                Required if filename is None
+                Ignored if filename is not None
+            msbias (`numpy.ndarray`_, optional):
+                Processed bias frame used to identify bad pixels
+
+        Returns:
+            `numpy.ndarray`_: An integer array with a masked value set
+            to 1 and an unmasked value set to 0.  All values are set to
+            0.
+        """
+        # Call the base-class method to generate the empty bpm
+        bpm_img = super().bpm(filename, det, shape=shape, msbias=msbias)
+        print(f'*** bpm_img has shape {bpm_img.shape}')
+
+        # Load and apply the static BPM from IDL pipeline calibration
+        bpm_file = dataPaths.static_calibs.get_file_path(
+            f'lbt_luci/L2_BPM_trim_T.fits')
+        static_bpm = fits.getdata(bpm_file)
+        print(f'*** static_bpm has shape {static_bpm.shape}')
+
+        bpm_img |= static_bpm
+
+        return bpm_img
+
