@@ -19,6 +19,7 @@ from astropy import units
 from astropy import constants
 
 from pypeit import log
+from pypeit import PypeItError
 from pypeit.core import arc
 from pypeit.core.plot import pyplot_rcparams, pyplot_rcparams_default
 from pypeit.core.wave import airtovac
@@ -228,7 +229,7 @@ def iraf_datareader(database_dir, id_file):
 
     Raises
     ------
-    ValueError
+    :class:`~pypeit.PypeItError`
         Raised if the file has no ``features`` line giving the number of lines.
     """
 
@@ -245,7 +246,7 @@ def iraf_datareader(database_dir, id_file):
                 N_lines = int(feat_line.group(1))
 
     if N_lines is None:
-        raise ValueError(f"No 'features' line found in IRAF database file {path}")
+        raise PypeItError(f"No 'features' line found in IRAF database file {path}")
 
     log.info("The number of IDs in the IRAF database {} is {}".format(id_file, N_lines))
 

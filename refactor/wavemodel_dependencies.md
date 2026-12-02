@@ -7,9 +7,11 @@ Goal: identify which functions in `pypeit/wavemodel.py` can move into
 - popular external packages (numpy, scipy, astropy, matplotlib),
 - other `pypeit.core` modules.
 
-Two exceptions are allowed:
+Three exceptions are allowed:
 
 - `pypeit.log` stays as an import in core modules.
+- `pypeit.PypeItError` is allowed. `AGENTS.md` requires raising it for
+  errors.
 - `pypeit.utils` is acceptable for now. It will later be split into
   `pypeit.core.utils` and `pypeit.utils`.
 
@@ -61,6 +63,7 @@ The unit test suite still passes after the cleanup (1106 passed, 0 failed).
 | `astropy.units` | external | `create_linelist` |
 | `astropy.constants` | external | `blackbody` |
 | `pypeit.log` | non-core, **allowed** | all |
+| `pypeit.PypeItError` | non-core, **allowed** | `iraf_datareader` |
 | `pypeit.core.arc` | core | `create_linelist` (`detect_lines`) |
 | `pypeit.core.plot` | core | debug plots (`pyplot_rcparams*`) |
 | `pypeit.core.wave` | core | `create_linelist` (`airtovac`) |
@@ -96,11 +99,11 @@ allowed, the table leaves it out.
 
 | # | Function | Module | Line | External | `pypeit.core` | Disallowed pypeit | Calls | Status |
 |---|---|---|---|---|---|---|---|---|
-| 1 | `blackbody` | `core/wave_model.py` | 26 | numpy, astropy.constants, mpl | plot | – | – | **A** (done) |
-| 2 | `addlines2spec` | `core/wave_model.py` | 79 | numpy, mpl | plot | – | – | **A** (done) |
-| 3 | `conv2res` | `core/wave_model.py` | 138 | numpy, astropy.convolution, mpl | plot | – | – | **A** (done) |
-| 4 | `iraf_datareader` | `core/wave_model.py` | 205 | pathlib, re, numpy | – | – | – | **A** (done) |
-| 5 | `create_linelist` | `core/wave_model.py` | 264 | numpy, scipy.interpolate, astropy.units, astropy.table | arc, wave | – | – | **A** (done) |
+| 1 | `blackbody` | `core/wave_model.py` | 27 | numpy, astropy.constants, mpl | plot | – | – | **A** (done) |
+| 2 | `addlines2spec` | `core/wave_model.py` | 80 | numpy, mpl | plot | – | – | **A** (done) |
+| 3 | `conv2res` | `core/wave_model.py` | 139 | numpy, astropy.convolution, mpl | plot | – | – | **A** (done) |
+| 4 | `iraf_datareader` | `core/wave_model.py` | 206 | pathlib, re, numpy | – | – | – | **A** (done) |
+| 5 | `create_linelist` | `core/wave_model.py` | 265 | numpy, scipy.interpolate, astropy.units, astropy.table | arc, wave | – | – | **A** (done) |
 | 6 | `oh_lines` | `wavemodel.py` | 23 | numpy | – | **dataPaths** | – | **B** |
 | 7 | `transparency` | `wavemodel.py` | 38 | numpy, scipy.interpolate, mpl | plot | **dataPaths** | – | **B** |
 | 8 | `h2o_lines` | `wavemodel.py` | 100 | numpy | – | **dataPaths** | – | **B** |
@@ -151,7 +154,8 @@ The first move broke three modules because these steps were not in the plan.
 Use them for every Group B move:
 
 1. Copy every module-level import the moved code uses, including
-   `from pypeit import log`.
+   `from pypeit import log`. Errors raised in new or changed code use
+   `PypeItError` (`from pypeit import PypeItError`), as `AGENTS.md` requires.
 2. In the old module, import anything its remaining functions still call from
    the new location.
 3. Update every external import (`grep -rn "<function>" pypeit`), including
@@ -164,7 +168,13 @@ Use them for every Group B move:
    `doc/api/pypeit.core.wave_model.rst`) and list it in the matching `toctree`
    (`doc/api/pypeit.core.rst`).
 7. Run the affected tests (`pytest pypeit/tests/test_wavemodel.py`, plus
-   tests for callers such as flexure and flux calibration).
+   tests for callers such as flexure and flux calibration). New test asserts
+   carry a message describing the expected behavior.
+8. Add an entry to the in-development release notes
+   (`doc/releases/3.1.0dev.rst`). Moving a function is a Python API change,
+   which `doc/installing.rst` does not count as breaking unless the function
+   is documented as a public interface, so it goes under "Under-the-hood
+   Improvements".
 
 ## Remaining work (Group B)
 
@@ -181,21 +191,17 @@ Use them for every Group B move:
 
 ## Open questions / cleanup
 
-1. **`pypeit.PypeItError`.** `core.arc` and `core.wave` (both needed by
-   `create_linelist`) import it. It is not yet covered by the allowed
-   exceptions; `core.arc`'s other imports (`pypeit.log`, `pypeit.utils`) are.
-2. **Debug plotting.** matplotlib is external, so it is allowed. If core
+1. **Debug plotting.** matplotlib is external, so it is allowed. If core
    should stay free of plotting, the `debug` branches in 6 functions (3 in
    each module) could move to a QA/plot module.
-3. **`iraf_datareader` limitations.** The function has no callers in the repo.
+2. **`iraf_datareader` limitations.** The function has no callers in the repo.
    It still assumes the file holds a single `identify` record whose feature
    rows start on line 11. A file with several records returns rows from the
    first record but the count from the last, without an error. Fixing this
    needs a parser for the `begin identify` blocks.
 
    Two earlier bugs are fixed, with tests in `pypeit/tests/test_wave_model.py`:
-   - It now raises `ValueError` when the file has no `features` line, instead
+   - It now raises `PypeItError` when the file has no `features` line, instead
      of `UnboundLocalError`. The regex also accepts spaces as well as a tab.
-     It raises `ValueError` rather than `PypeItError` because of question 1.
    - It now builds the path with `pathlib`, so `database_dir` works with or
      without a trailing slash.

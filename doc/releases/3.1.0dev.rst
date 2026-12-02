@@ -41,17 +41,23 @@ Script Changes
 Testing
 -------
 
-- placeholder
+- Added unit tests for ``pypeit.core.wave_model.iraf_datareader``.
 
 
 Under-the-hood Improvements
 ---------------------------
 
-- placeholder
+- Moved ``blackbody``, ``addlines2spec``, ``conv2res``, ``iraf_datareader``,
+  and ``create_linelist`` from ``pypeit.wavemodel`` to the new module
+  ``pypeit.core.wave_model``.  ``pypeit.core.flux_calib`` now imports
+  ``conv2res`` from the new module, removing a dependency of the core modules
+  on ``pypeit.wavemodel``.
 
 
 Bug Fixes
 ---------
 
-- placeholder
+- ``iraf_datareader`` now raises ``PypeItError`` when the IRAF database file
+  has no ``features`` line, instead of failing with ``UnboundLocalError``.  It
+  also accepts a database directory with or without a trailing slash.
 
