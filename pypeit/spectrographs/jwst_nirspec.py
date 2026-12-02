@@ -636,7 +636,7 @@ class JWSTNIRSpecSpectrograph(spectrograph.Spectrograph):
              # Check extension
             self._check_extensions(fil)
         # Read
-        log.info(f'Reading JWST/NIRSpec file(s): \n{"\n".join(file_list)}')
+        log.info('Reading JWST/NIRSpec file(s): \n' + '\n'.join(file_list))
 
         # get hdul, headarr, and exptime (we use one of the frames to get this info,
         # since they should all be the same for the frames in a mosaic)

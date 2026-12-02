@@ -605,8 +605,10 @@ class RawImage:
         if self.nimg == 1 and mosaic:
             log.warning('Only processing a single detector; mosaicing is ignored.')
 
-        fname_txt = f'\n{"\n".join([Path(f).name for f in self.filename])}' if isinstance(self.filename, list) \
-                   else Path(self.filename).name
+        fname_txt = (
+            '\n' + '\n'.join([Path(f).name for f in self.filename])
+            if isinstance(self.filename, list) else Path(self.filename).name
+        )
         log.info(f'Performing basic image processing on {fname_txt}')
         # TODO: Checking for bit saturation should be done here.
 
@@ -2311,8 +2313,10 @@ class NIRSpecRawImage(RawImage):
         if self.nimg == 1 and mosaic:
             log.warning('Only processing a single detector; mosaicing is ignored.')
 
-        fname_txt = f'\n{"\n".join([Path(f).name for f in self.filename])}' if isinstance(self.filename, list) \
-            else Path(self.filename).name
+        fname_txt = (
+            '\n' + '\n'.join([Path(f).name for f in self.filename])
+            if isinstance(self.filename, list) else Path(self.filename).name
+        )
         log.info(f'Performing basic image processing on {fname_txt}')
 
         # get dq flag image from jwst output. It used to update the PypeIt bitmask

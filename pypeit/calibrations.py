@@ -3067,7 +3067,7 @@ class NIRSpecSlitCalibrations(Calibrations):
                 # get FITS EXTVER associated with this slit.
                 extver = [h.ver for h in ff if h.header.get('SLTNAME') == self.user_slits['slit_info']]
                 if len(extver) == 0:
-                    raise PypeItError(f'User slit {self.user_slits['slit_info']} not found in cal file {file}')
+                    raise PypeItError(f"User slit {self.user_slits['slit_info']} not found in cal file {file}")
                 hdr = ff[('SCI', extver[0])].header
                 slit_xstart = int(hdr['SLTSTRT1'])
                 slit_xsize = int(hdr['SLTSIZE1'])
