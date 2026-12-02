@@ -1565,7 +1565,8 @@ class FiberFindObjects(FindObjects):
                         sobj.BOX_R_PIX, sobj.TRACE_SPAT - columns.start,
                         self.sciImg.image[:, columns], self.sciImg.ivar[:, columns],
                         inmask, self.waveimg[:, columns], zero_sky[:, columns],
-                        fwhmimg=None if fwhmimg is None else fwhmimg[:, columns])
+                        fwhmimg=None if fwhmimg is None else fwhmimg[:, columns]
+                    )
             except PypeItError as e:
                 log.warning(f"Pre-extract failed for fiber "
                             f"{getattr(sobj, 'MASKDEF_ID', '?')}: {e}")
@@ -1977,9 +1978,10 @@ class FiberFindObjects(FindObjects):
             )
             sobj.TRACE_SPAT = trace - columns.start
             try:
-                prof = FiberExtract._build_empirical_profile(
+                prof = FiberExtract.build_empirical_profile(
                     flatimg[:, columns], slitmask[:, columns], sobj,
-                    nspec, columns.stop - columns.start)
+                    nspec, columns.stop - columns.start
+                )
             finally:
                 sobj.TRACE_SPAT = trace
             if prof is None:

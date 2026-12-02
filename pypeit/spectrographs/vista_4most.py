@@ -1,4 +1,6 @@
-"""Experimental support for the VISTA/4MOST LRS-B red detector."""
+"""
+Experimental support for the VISTA/4MOST LRS-B red detector.
+"""
 
 import os
 from functools import cached_property
@@ -14,13 +16,16 @@ from pypeit.spectrographs.spectrograph import Spectrograph
 
 
 class VISTA4MOSTLRSBRedSpectrograph(Spectrograph):
-    """Single-detector commissioning mode with an external trace calibration."""
+    """
+    Single-detector commissioning mode with an external trace calibration.
+    """
 
     name = 'vista_4most_lrsb_red'
     camera = '4MOST LRS-B red'
     header_name = 'QMOST'
-    telescope = TelescopePar(name='VISTA', longitude=-70.3976, latitude=-24.6157,
-                             elevation=2529.6, diameter=4.1)
+    telescope = TelescopePar(
+        name='VISTA', longitude=-70.3976, latitude=-24.6157, elevation=2529.6, diameter=4.1
+    )
     pypeline = 'Fiber'
     fiber_require_ifu_metadata = False
     ndet = 1
@@ -32,7 +37,12 @@ class VISTA4MOSTLRSBRedSpectrograph(Spectrograph):
     @cached_property
     def aperture_scale(self):
         """
-        Return the opt-in boxcar-to-wide-aperture calibration, if set.
+        Return the opt-in boxcar-to-wide-aperture calibration.
+
+        Returns
+        -------
+        float or None
+            Positive scale, or None when the calibration is disabled.
         """
         raw = os.environ.get('PYPEIT_4MOST_APERTURE_SCALE')
         if raw is None:
@@ -50,6 +60,22 @@ class VISTA4MOSTLRSBRedSpectrograph(Spectrograph):
     ):
         """
         Record the opt-in aperture calibration in the spectrum primary header.
+
+        Parameters
+        ----------
+        row_fitstbl : :class:`astropy.table.Row`
+            Metadata for the exposure.
+        raw_header : :class:`astropy.io.fits.Header`
+            Primary header from the raw exposure.
+        extra_header_cards : :obj:`list`, optional
+            Additional raw header cards to propagate.
+        allow_missing : :obj:`bool`, optional
+            Allow missing required metadata.
+
+        Returns
+        -------
+        :obj:`dict`
+            Spectrum metadata with the aperture scale when enabled.
         """
         header = super().subheader_for_spec(
             row_fitstbl, raw_header, extra_header_cards=extra_header_cards,
@@ -67,7 +93,7 @@ class VISTA4MOSTLRSBRedSpectrograph(Spectrograph):
         ----------
         sobjs : :class:`~pypeit.specobjs.SpecObjs`
             This exposure's extracted spectra with observed-frame wavelengths.
-        image : `numpy.ndarray`_
+        image : :class:`numpy.ndarray`
             Sky-subtracted detector image in electrons, before fiber throughput division.
 
         The boxcar and optimal medians use identical valid rows from 8440 to
@@ -107,16 +133,20 @@ class VISTA4MOSTLRSBRedSpectrograph(Spectrograph):
 
             box, opt = sobj.BOX_COUNTS[rows], sobj.OPT_COUNTS[rows]
             common = sobj.BOX_MASK[rows] & np.isfinite(box) & np.isfinite(opt)
-            anchors.append((np.median(box[common]), np.median(opt[common]))
-                           if np.count_nonzero(common) >= 300 else None)
+            anchors.append(
+                None if np.count_nonzero(common) < 300
+                else (np.median(box[common]), np.median(opt[common]))
+            )
 
         positions = np.asarray(positions)
         core_counts = np.asarray(core_counts)
         count = 0
         for i, (sobj, anchor) in enumerate(zip(sobjs, anchors)):
             name = sobj.MASKDEF_OBJNAME
-            if (name is None or str(name).startswith(('SKY', 'UNUSED-')) or anchor is None
-                    or not np.isfinite(core_counts[i]) or core_counts[i] < 900):
+            if (
+                name is None or str(name).startswith(('SKY', 'UNUSED-')) or anchor is None
+                or not np.isfinite(core_counts[i]) or core_counts[i] < 900
+            ):
                 continue
             distance = abs(positions - positions[i])
             neighbors = (distance > 0) & (distance < 8.)
@@ -139,20 +169,47 @@ class VISTA4MOSTLRSBRedSpectrograph(Spectrograph):
         log.info(f'Applied the 4MOST optimal aperture calibration to {count} fibers.')
 
     def init_meta(self):
-        self.meta = {
-            key: dict(ext=0, card=card, required=False) for key, card in
-            {'ra': 'RA', 'dec': 'DEC', 'target': 'OBJECT', 'mjd': 'MJD-OBS',
-             'exptime': 'EXPTIME', 'airmass': 'ESO TEL AIRM START',
-             'decker': 'ESO INS PATH', 'dispname': 'ESO INS PATH',
-             'idname': 'ESO DPR TYPE', 'instrument': 'INSTRUME'}.items()
+        """
+        Define the metadata read from the primary ESO header.
+        """
+        cards = {
+            'ra': 'RA', 'dec': 'DEC', 'target': 'OBJECT', 'mjd': 'MJD-OBS',
+            'exptime': 'EXPTIME', 'airmass': 'ESO TEL AIRM START', 'decker': 'ESO INS PATH',
+            'dispname': 'ESO INS PATH', 'idname': 'ESO DPR TYPE', 'instrument': 'INSTRUME'
         }
+        self.meta = {key: dict(ext=0, card=card, required=False) for key, card in cards.items()}
         self.meta['binning'] = dict(ext=0, card=None, default='1,1')
 
     def configuration_keys(self):
+        """
+        Identify the metadata defining an instrument configuration.
+
+        Returns
+        -------
+        :obj:`list`
+            Metadata keys used to group exposures.
+        """
         return ['dispname', 'binning']
 
     def check_frame_type(self, ftype, fitstbl, exprng=None):
-        good = framematch.check_frame_exptime(fitstbl['exptime'], exprng)
+        """
+        Select exposures matching a frame type and exposure time.
+
+        Parameters
+        ----------
+        ftype : str
+            Frame type to select.
+        fitstbl : :class:`pypeit.metadata.PypeItMetaData`
+            Metadata for the candidate files.
+        exprng : array-like, optional
+            Allowed exposure-time range in seconds.
+
+        Returns
+        -------
+        :class:`numpy.ndarray`
+            Boolean mask selecting exposures of the requested type.
+        """
+        good = framematch.check_frame_exptime(fitstbl['exptime'], exprng=exprng)
         kinds = {
             'science': ['OBJECT'],
             'bias': ['BIAS'],
@@ -166,6 +223,14 @@ class VISTA4MOSTLRSBRedSpectrograph(Spectrograph):
 
     @classmethod
     def default_pypeit_par(cls):
+        """
+        Set the LRS-B red reduction defaults.
+
+        Returns
+        -------
+        :class:`~pypeit.par.pypeitpar.PypeItPar`
+            Parameters for a commissioning reduction.
+        """
         par = super().default_pypeit_par()
         par.reset_all_processimages_par(
             use_overscan=True, overscan_method='savgol', overscan_par=[0, 1], use_darkimage=False,
@@ -186,6 +251,21 @@ class VISTA4MOSTLRSBRedSpectrograph(Spectrograph):
         return par
 
     def get_detector_par(self, det, hdu=None):
+        """
+        Describe the unbinned red detector and its four amplifiers.
+
+        Parameters
+        ----------
+        det : int
+            One-indexed detector number.
+        hdu : :class:`astropy.io.fits.HDUList`, optional
+            Raw exposure supplying amplifier gains and read noise.
+
+        Returns
+        -------
+        :class:`~pypeit.images.detector_container.DetectorContainer`
+            Detector parameters.
+        """
         if det != 1:
             raise PypeItError('4MOST LRS-B red provides only detector 1.')
         gain = np.ones(4)
@@ -194,25 +274,43 @@ class VISTA4MOSTLRSBRedSpectrograph(Spectrograph):
             header = hdu['RED_DATA'].header
             gain = np.array([header[f'ESO DET OUT{i} CONAD'] for i in range(1, 5)])
             noise = np.array([header[f'ESO DET OUT{i} RON'] for i in range(1, 5)])
-        return DetectorContainer(det=1, binning='1,1', dataext=1, specaxis=1,
-                                 specflip=True, spatflip=False, platescale=0.30,
-                                 darkcurr=0.0, saturation=55000.0, nonlinear=0.82,
-                                 mincounts=-1.e10, numamplifiers=4, gain=gain, ronoise=noise)
+        return DetectorContainer(
+            det=1, binning='1,1', dataext=1, specaxis=1, specflip=True, spatflip=False,
+            platescale=0.30, darkcurr=0.0, saturation=55000.0, nonlinear=0.82, mincounts=-1.e10,
+            numamplifiers=4, gain=gain, ronoise=noise
+        )
 
     def get_rawimage(self, raw_file, det):
+        """
+        Read the raw red image and label amplifier and overscan sections.
+
+        Parameters
+        ----------
+        raw_file : str or :class:`pathlib.Path`
+            Path to the raw exposure.
+        det : int
+            One-indexed detector number.
+
+        Returns
+        -------
+        :obj:`tuple`
+            Detector, image, open HDU list, exposure time, data mask, and overscan mask.
+        """
         hdu = io.fits_open(raw_file)
         try:
             primary = hdu[0].header
-            detector = self.get_detector_par(det, hdu)
+            detector = self.get_detector_par(det, hdu=hdu)
             image = hdu['RED_DATA'].data
-            setup = tuple(primary[key] for key in ('ESO INS PATH', 'ESO DET BINX',
-                                                    'ESO DET BINY', 'ESO DET READ CURNAME'))
+            setup = tuple(
+                primary[key] for key in
+                ('ESO INS PATH', 'ESO DET BINX', 'ESO DET BINY', 'ESO DET READ CURNAME')
+            )
             if setup != ('CCDLRB', 1, 1, 'Science Mode') or image.shape != (6288, 6272):
                 raise PypeItError(f'{raw_file} has unsupported 4MOST geometry or binning.')
             data = np.zeros(image.shape, dtype=np.uint8)
             overscan = np.zeros_like(data)
-            for amp, (left, bottom) in enumerate(((True, True), (False, True),
-                                                  (False, False), (True, False)), 1):
+            corners = ((True, True), (False, True), (False, False), (True, False))
+            for amp, (left, bottom) in enumerate(corners, start=1):
                 width, height = 3072, 3080
                 y = 32 if bottom else image.shape[0] - 32 - height
                 x = 32 if left else image.shape[1] - 32 - width
@@ -223,9 +321,9 @@ class VISTA4MOSTLRSBRedSpectrograph(Spectrograph):
                 assignments = hdu['FIBINFO'].data
                 self.assignments = {}
                 for row in assignments[assignments['FIB_ROOT'] == 3]:
-                    fibre = int(row['FIB_ID'])
-                    name = {2: f'UNUSED-{fibre}', 3: 'SKY'}.get(row['FIB_USE'], str(row['OBJECT']))
-                    self.assignments[int(row['SLIT_POS'])] = fibre, name
+                    fiber = int(row['FIB_ID'])
+                    name = {2: f'UNUSED-{fiber}', 3: 'SKY'}.get(row['FIB_USE'], str(row['OBJECT']))
+                    self.assignments[int(row['SLIT_POS'])] = fiber, name
             return detector, image.astype(np.float32), hdu, primary['EXPTIME'], data, overscan
         except Exception:
             hdu.close()
@@ -233,6 +331,14 @@ class VISTA4MOSTLRSBRedSpectrograph(Spectrograph):
 
     @cached_property
     def trace_calibration(self):
+        """
+        Load the trace calibration for this commissioning setup.
+
+        Returns
+        -------
+        :obj:`dict`
+            Arrays read from the commissioning trace NPZ.
+        """
         trace_file = os.environ.get('PYPEIT_4MOST_TRACE')
         if trace_file is None:
             raise PypeItError('Set PYPEIT_4MOST_TRACE to the commissioning trace NPZ.')
@@ -240,22 +346,87 @@ class VISTA4MOSTLRSBRedSpectrograph(Spectrograph):
             return {key: saved[key] for key in saved.files}
 
     def get_block_slit_edges(self, trace_image, det):
+        """
+        Return the calibrated edges of each fiber block.
+
+        Parameters
+        ----------
+        trace_image : :class:`numpy.ndarray`
+            Trace image for the detector.
+        det : int
+            One-indexed detector number.
+
+        Returns
+        -------
+        :obj:`tuple`
+            Arrays of left and right block edges.
+        """
         cal = self.trace_calibration
         return cal['left'], cal['right']
 
     def bpm(self, filename, det, shape=None, msbias=None):
+        """
+        Mask detector rows outside the calibrated trace range.
+
+        Parameters
+        ----------
+        filename : str
+            Raw exposure used to infer the detector shape.
+        det : int
+            One-indexed detector number.
+        shape : :obj:`tuple`, optional
+            Shape of the mask.
+        msbias : :class:`numpy.ndarray`, optional
+            Processed bias image.
+
+        Returns
+        -------
+        :class:`numpy.ndarray`
+            Detector bad-pixel mask.
+        """
         mask = super().bpm(filename, det, shape=shape, msbias=msbias)
         if 'PYPEIT_4MOST_TRACE' in os.environ:
             mask[~self.trace_calibration['valid_rows'], :] = 1
         return mask
 
     def get_fiber_blocks(self, det):
+        """
+        List the calibrated fiber positions in each block.
+
+        Parameters
+        ----------
+        det : int
+            One-indexed detector number.
+
+        Returns
+        -------
+        :obj:`list`
+            Block dictionaries with central-row fiber positions.
+        """
         cal = self.trace_calibration
         positions = cal['trace'][cal['trace'].shape[0]//2]
-        return [{'fiber_positions': positions[cal['block'] == i]}
-                for i in range(cal['left'].shape[1])]
+        return [
+            {'fiber_positions': positions[cal['block'] == i]} for i in range(cal['left'].shape[1])
+        ]
 
     def identify_fibers_in_block(self, det, block_idx, detected_positions):
+        """
+        Match the calibrated slit positions to the exposure assignments.
+
+        Parameters
+        ----------
+        det : int
+            One-indexed detector number.
+        block_idx : int
+            Index of the fiber block.
+        detected_positions : :class:`numpy.ndarray`
+            Fiber positions found by the generic fiber pipeline.
+
+        Returns
+        -------
+        :obj:`dict`
+            Parallel arrays of fiber identifiers and object names.
+        """
         cal = self.trace_calibration
         slit = cal['slit_position'][cal['block'] == block_idx]
         assignments = self.assignments
@@ -263,7 +434,22 @@ class VISTA4MOSTLRSBRedSpectrograph(Spectrograph):
         return {'fiber_id': np.asarray(ids), 'fiber_name': np.asarray(names)}
 
     def get_fiber_traces(self, det, fiber_ids):
+        """
+        Return full calibrated traces in the requested fiber order.
+
+        Parameters
+        ----------
+        det : int
+            One-indexed detector number.
+        fiber_ids : array-like
+            Fiber identifiers in output order.
+
+        Returns
+        -------
+        :class:`numpy.ndarray`
+            Spatial trace positions with shape (fiber, spectral row).
+        """
         cal = self.trace_calibration
-        by_id = {int(fibre): slit for slit, (fibre, _) in self.assignments.items()}
+        by_id = {int(fiber): slit for slit, (fiber, _) in self.assignments.items()}
         idx = {int(slit): i for i, slit in enumerate(cal['slit_position'])}
-        return cal['trace'][:, [idx[by_id[fibre]] for fibre in fiber_ids]].T
+        return cal['trace'][:, [idx[by_id[fiber]] for fiber in fiber_ids]].T

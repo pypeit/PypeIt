@@ -22,7 +22,19 @@ from pypeit.core.moment import moment1d
 
 def _crop_spatial(image, columns):
     """
-    Select the spatial columns of an image or pass through a scalar or vector.
+    Select the spatial columns of an image.
+
+    Parameters
+    ----------
+    image : :class:`numpy.ndarray`, scalar or None
+        Image or input that has no spatial axis.
+    columns : :obj:`slice`
+        Columns along the second axis.
+
+    Returns
+    -------
+    :class:`numpy.ndarray`, scalar or None
+        Cropped image or the original input when it has no spatial axis.
     """
     if image is None or np.ndim(image) < 2:
         return image
@@ -1077,7 +1089,7 @@ class FiberExtract(Extract):
 
                 oprof = None
                 if flat_aperture is not None:
-                    oprof = self._build_empirical_profile(
+                    oprof = self.build_empirical_profile(
                         flat_aperture, slitid_img[:, columns], sobj, nspec,
                         columns.stop - columns.start
                     )
@@ -1171,7 +1183,19 @@ class FiberExtract(Extract):
     @staticmethod
     def fiber_footprint(sobj, nspat):
         """
-        Select spatial columns containing the entire trace and boxcar aperture.
+        Select spatial columns enclosing the trace and boxcar aperture.
+
+        Parameters
+        ----------
+        sobj : :class:`~pypeit.specobj.SpecObj`
+            Fiber object with a spatial trace and boxcar radius.
+        nspat : int
+            Spatial size of the detector image.
+
+        Returns
+        -------
+        :obj:`slice`
+            Spatial columns, clipped to the detector bounds.
         """
         margin = int(np.ceil(float(sobj.BOX_R_PIX))) + 3
         low = max(0, int(np.floor(np.min(sobj.TRACE_SPAT))) - margin)
@@ -1179,7 +1203,7 @@ class FiberExtract(Extract):
         return slice(low, high)
 
     @staticmethod
-    def _build_empirical_profile(flatimg, slitmask, sobj, nspec, nspat):
+    def build_empirical_profile(flatimg, slitmask, sobj, nspec, nspat):
         """
         Build one fiber's empirical spatial profile from the flat field.
 

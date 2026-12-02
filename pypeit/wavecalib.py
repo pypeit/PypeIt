@@ -31,7 +31,17 @@ from IPython import embed
 
 def _finite_range(values):
     """
-    Return the first and last finite values, or zero bounds if unavailable.
+    Return the first and last finite values.
+
+    Parameters
+    ----------
+    values : :class:`numpy.ndarray` or None
+        Ordered samples from the wavelength solution.
+
+    Returns
+    -------
+    :obj:`tuple`
+        First and last finite samples, or zero bounds if no samples are valid.
     """
     if values is None:
         return 0., 0.
@@ -299,19 +309,21 @@ class WaveCalib(calibframe.CalibFrame):
         ok_spat_ids = slits.spat_id[np.logical_not(bad_slits)]
         if self.fwhm_map is not None and slits.nslits > 0:
             valid = np.flatnonzero(~bad_slits)
-            constant = all(self.fwhm_map[i] is not None
-                           and self.fwhm_map[i].fitc is not None
-                           and self.fwhm_map[i].fitc.size == 1
-                           and self.fwhm_map[i].func in ('polynomial2d', 'legendre2d',
-                                                       'chebyshev2d') for i in valid)
+            constant = all(
+                self.fwhm_map[i] is not None and self.fwhm_map[i].fitc is not None
+                and self.fwhm_map[i].fitc.size == 1
+                and self.fwhm_map[i].func in ('polynomial2d', 'legendre2d', 'chebyshev2d')
+                for i in valid
+            )
             low = min(-1, int(np.min(slits.spat_id)))
             high = max(-1, int(np.max(slits.spat_id)))
             if constant and high - low < 4 * slitmask.shape[1]:
-                # The imported fibre model is constant inside each block.
+                # The imported fiber model is constant inside each block.
                 # One lookup replaces a full-detector coordinate search per block.
                 values = np.zeros(high - low + 1)
                 values[slits.spat_id[valid] - low] = [
-                    self.fwhm_map[i].fitc.item() for i in valid]
+                    self.fwhm_map[i].fitc.item() for i in valid
+                ]
                 return values[slitmask - low]
         # Build a map of the spectral FWHM
         fwhmimg = np.zeros(tilts.shape)
