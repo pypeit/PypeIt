@@ -5,6 +5,7 @@ Module to create models of arc lines.
 
 """
 
+from pathlib import Path
 import re
 import scipy
 
@@ -212,7 +213,7 @@ def iraf_datareader(database_dir, id_file):
 
     Parameters
     ----------
-    database_dir : str
+    database_dir : str or `pathlib.Path`
         directory where the id files are located.
     id_file : str
         filename that is going to be read.
@@ -224,17 +225,27 @@ def iraf_datareader(database_dir, id_file):
         usually in Ang.
     line_id : `numpy.ndarray`_
         ID of the line.
+
+    Raises
+    ------
+    ValueError
+        Raised if the file has no ``features`` line giving the number of lines.
     """
 
     lines_database = []
+    N_lines = None
+    path = Path(database_dir) / id_file
 
     # Open file for reading of text data.
-    with open (database_dir+id_file, 'rt') as id_file_iraf:
+    with open(path, 'rt') as id_file_iraf:
         for line in id_file_iraf:
             lines_database.append(line.split())
-            feat_line = re.search(r'features\t(\d+)', line)
+            feat_line = re.search(r'features\s+(\d+)', line)
             if feat_line is not None:
                 N_lines = int(feat_line.group(1))
+
+    if N_lines is None:
+        raise ValueError(f"No 'features' line found in IRAF database file {path}")
 
     log.info("The number of IDs in the IRAF database {} is {}".format(id_file, N_lines))
 

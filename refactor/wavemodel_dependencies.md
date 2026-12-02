@@ -52,7 +52,7 @@ The unit test suite still passes after the cleanup (1106 passed, 0 failed).
 
 | Import | Category | Used by |
 |---|---|---|
-| `re` | stdlib | `iraf_datareader` |
+| `pathlib.Path`, `re` | stdlib | `iraf_datareader` |
 | `scipy` (bare; uses `scipy.interpolate`) | external | `create_linelist` |
 | `numpy` | external | all |
 | `matplotlib.pyplot` | external | debug plots in `blackbody`, `addlines2spec`, `conv2res` |
@@ -96,11 +96,11 @@ allowed, the table leaves it out.
 
 | # | Function | Module | Line | External | `pypeit.core` | Disallowed pypeit | Calls | Status |
 |---|---|---|---|---|---|---|---|---|
-| 1 | `blackbody` | `core/wave_model.py` | 25 | numpy, astropy.constants, mpl | plot | – | – | **A** (done) |
-| 2 | `addlines2spec` | `core/wave_model.py` | 78 | numpy, mpl | plot | – | – | **A** (done) |
-| 3 | `conv2res` | `core/wave_model.py` | 137 | numpy, astropy.convolution, mpl | plot | – | – | **A** (done) |
-| 4 | `iraf_datareader` | `core/wave_model.py` | 204 | re, numpy | – | – | – | **A** (done) |
-| 5 | `create_linelist` | `core/wave_model.py` | 253 | numpy, scipy.interpolate, astropy.units, astropy.table | arc, wave | – | – | **A** (done) |
+| 1 | `blackbody` | `core/wave_model.py` | 26 | numpy, astropy.constants, mpl | plot | – | – | **A** (done) |
+| 2 | `addlines2spec` | `core/wave_model.py` | 79 | numpy, mpl | plot | – | – | **A** (done) |
+| 3 | `conv2res` | `core/wave_model.py` | 138 | numpy, astropy.convolution, mpl | plot | – | – | **A** (done) |
+| 4 | `iraf_datareader` | `core/wave_model.py` | 205 | pathlib, re, numpy | – | – | – | **A** (done) |
+| 5 | `create_linelist` | `core/wave_model.py` | 264 | numpy, scipy.interpolate, astropy.units, astropy.table | arc, wave | – | – | **A** (done) |
 | 6 | `oh_lines` | `wavemodel.py` | 23 | numpy | – | **dataPaths** | – | **B** |
 | 7 | `transparency` | `wavemodel.py` | 38 | numpy, scipy.interpolate, mpl | plot | **dataPaths** | – | **B** |
 | 8 | `h2o_lines` | `wavemodel.py` | 100 | numpy | – | **dataPaths** | – | **B** |
@@ -187,6 +187,15 @@ Use them for every Group B move:
 2. **Debug plotting.** matplotlib is external, so it is allowed. If core
    should stay free of plotting, the `debug` branches in 6 functions (3 in
    each module) could move to a QA/plot module.
-3. **Latent bug in `iraf_datareader`** (now in `core/wave_model.py`):
-   `N_lines` is never set if no `features` line is found, and the path is
-   built by string concatenation (`database_dir+id_file`).
+3. **`iraf_datareader` limitations.** The function has no callers in the repo.
+   It still assumes the file holds a single `identify` record whose feature
+   rows start on line 11. A file with several records returns rows from the
+   first record but the count from the last, without an error. Fixing this
+   needs a parser for the `begin identify` blocks.
+
+   Two earlier bugs are fixed, with tests in `pypeit/tests/test_wave_model.py`:
+   - It now raises `ValueError` when the file has no `features` line, instead
+     of `UnboundLocalError`. The regex also accepts spaces as well as a tab.
+     It raises `ValueError` rather than `PypeItError` because of question 1.
+   - It now builds the path with `pathlib`, so `database_dir` works with or
+     without a trailing slash.
