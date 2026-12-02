@@ -1,0 +1,21 @@
+
+Version 3.0.1
+=============
+
+Bug Fixes
+---------
+
+- Fixed the boxcar radius used to extract the sky spectrum at the center of
+  each slit for the global spectral flexure correction.  The radius
+  (``boxcar_radius``, in arcsec) was multiplied by the plate scale instead of
+  divided by it, so that the sky was extracted from a fraction of a pixel
+  (e.g., 0.2 pixels instead of 11 pixels for Keck/LRIS blue).  The measured
+  global shifts could then change by 1-2 pixels, or exceed ``spec_maxshift``,
+  for a slit-center change of only 0.05 pixels.  This affects all
+  spectrographs that use a spectral flexure correction (``spec_method`` is
+  ``boxcar`` or ``slitcen``).  With ``spec_method = boxcar``, the total
+  spectral flexure of the extracted objects is less affected, because the
+  local correction measured near each object compensates for most of the
+  error in the global shift; with ``spec_method = slitcen``, the global shift
+  is the only correction.
+
