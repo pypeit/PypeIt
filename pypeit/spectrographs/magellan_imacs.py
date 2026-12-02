@@ -6,14 +6,14 @@ import numpy as np
 from astropy.io import fits
 from astropy.time import Time
 
-from pypeit import msgs
+from pypeit import log
+from pypeit import PypeItError
 from pypeit import telescopes
 from pypeit.core import framematch
 from pypeit.spectrographs import spectrograph
 from pypeit.core import parse
 from pypeit.images import detector_container
 
-from pkg_resources import resource_filename
 
 class MagellanIMACSSpectrograph(spectrograph.Spectrograph):
     """
@@ -70,7 +70,7 @@ class MagellanIMACSSpectrograph(spectrograph.Spectrograph):
                 time = headarr[0]['DATE-OBS']
             ttime = Time(time, format='isot')
             return ttime.mjd
-        msgs.error("Not ready for this compound meta")
+        raise PypeItError("Not ready for this compound meta")
 
     def configuration_keys(self):
         """
@@ -123,7 +123,7 @@ class MagellanIMACSSpectrograph(spectrograph.Spectrograph):
         if ftype in ['pixelflat', 'trace', 'illumflat']:
             return good_exp & (fitstbl['target'] == 'Flat')
 
-        msgs.warn('Cannot determine if frames are of type {0}.'.format(ftype))
+        log.warning('Cannot determine if frames are of type {0}.'.format(ftype))
         return np.zeros(len(fitstbl), dtype=bool)
 
 
@@ -163,17 +163,17 @@ class MagellanIMACSSpectrograph(spectrograph.Spectrograph):
         raw_file = raw_file.replace('c1.fits','c{:01d}.fits'.format(det))
         fil = glob.glob(raw_file + '*')
         if len(fil) != 1:
-            msgs.error("Found {:d} files matching {:s}".format(len(fil)))
+            raise PypeItError("Found {:d} files matching {:s}".format(len(fil), raw_file))
 
         # Read
-        msgs.info("Reading IMACS F2 file: {:s}".format(fil[0]))
+        log.info("Reading IMACS F2 file: {:s}".format(fil[0]))
         hdu = fits.open(fil[0])
         head1 = fits.getheader(fil[0], 0)
         rawdata = fits.getdata(fil[0], 0)*1.0
 
         # get the x and y binning factors...
         detector_par = self.get_detector_par(hdu, det if det is not None else 1)
-        msgs.work('Need to tweak with binned data.')
+        log.warning('Need to tweak with binned data.')
         xbin, ybin = parse.parse_binning(detector_par['binning'])
 
 
@@ -330,7 +330,7 @@ class MagellanIMACSF2Spectrograph(MagellanIMACSSpectrograph):
         par['calibrations']['slitedges']['det_buffer'] = 40
 
         # 1D wavelength solution
-        par['calibrations']['wavelengths']['rms_threshold'] = 0.5
+        par['calibrations']['wavelengths']['rms_thresh_frac_fwhm'] = 0.1  # 0.5 pix for fwhm=5
         par['calibrations']['wavelengths']['sigdetect'] = 10.
         par['calibrations']['wavelengths']['fwhm']= 5.0
         par['calibrations']['wavelengths']['method'] = 'holy-grail'
@@ -350,8 +350,7 @@ class MagellanIMACSF2Spectrograph(MagellanIMACSSpectrograph):
         # Sensitivity function parameters
         par['sensfunc']['algorithm'] = 'IR'
         par['sensfunc']['polyorder'] = 7
-        par['sensfunc']['IR']['telgridfile'] = resource_filename('pypeit',
-                                                '/data/telluric/TelFit_LasCampanas_3100_26100_R20000.fits')
+        par['sensfunc']['IR']['telgridfile'] = 'TellPCA_3000_26000_R15000.fits'
 
 
         return par

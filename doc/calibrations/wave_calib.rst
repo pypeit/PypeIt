@@ -258,7 +258,34 @@ shift+stretch analysis of `Reidentify`_.
 We recommend implementing this method for multi-slit
 observations, long-slit observations where wavelengths
 vary (*e.g.*, grating tilts).  We are likely to implement
-this for echelle observations (*e.g.*, HIRES).
+this for echelle observations (*e.g.*, HIRES and UVES).
+
+If you are reducing multislit or IFU data, where the wavelength
+coverage of all slits/slices/fibers is quite similar to each other,
+and some (but not all) of the slits are failing with the
+`full template`_ method, then you can try to use one of the good
+solutions to recalibrate all slits. To do this, first run the
+reduction until the wavelength calibration step completes, then
+identify the spatial ID of the good slit, based on the QA plots.
+Finally, remove the calibration files, and add the following to your
+:ref:`pypeit_file`:
+
+.. code-block:: ini
+
+    [calibrations]
+        [[wavelengths]]
+            reference_slit = 306
+
+where the value of ``reference_slit`` is the spatial ID of the good slit.
+Now re-run the reduction. This will first perform a standard wavelength
+calibration, and subsequently use the good solution of ``reference_slit``
+to recalibrate all slits. An excellent choice for a ``reference_slit`` is
+one that has:
+(1) the correct wavelength solution;
+(2) the greatest wavelength overlap with all slits;
+(3) the most lines correctly identified; and
+(4) the lowest RMS.
+in that order of priority.
 
 .. _wvcalib-echelle:
 
@@ -310,7 +337,7 @@ Mosaics
 -------
 
 For echelle spectrographs with multiple detectors *per* camera
-that are mosaiced (e.g. Keck/HIRES), we fit the 2D solutions on a *per* detector
+that are mosaiced (e.g. Keck/HIRES, VLT/UVES), we fit the 2D solutions on a *per* detector
 basis.  Ths is because we have found the mosaic solutions to be
 too difficult to make sufficiently accurate.
 
@@ -423,6 +450,78 @@ If your solution is good enough (rms < 0.1 pixels), then
 quit the GUI to see if you want to save the solution. Note,
 you can increase this tolerance using the command-line option
 `pixtol`, or by setting the `force_save` command-line option.
+
+.. _pypeit_identify-echelle:
+
+Echelle Spectra
+---------------
+
+For an echelle spectrum, ``pypeit_identify`` is usually run in multi-trace mode
+so that each order is inspected in sequence and the final result can be saved as
+a single template for later use with :ref:`wvcalib-fulltemplate`.  If you are
+editing an existing solution, start from the ``WaveCalib`` file produced by a
+previous reduction:
+
+.. code-block:: bash
+
+    $ pypeit_identify Calibrations/Arc_A_0_DET01.fits Calibrations/Slits_A_0_DET01.fits.gz -m -s --slits all
+
+To build a new solution from scratch, first run :ref:`run-pypeit` in calibration
+mode with ``reference = 'pixel'`` in the wavelength-calibration parameter block
+so that the required ``Arc`` and ``Slits`` files are produced.  Then run:
+
+.. code-block:: bash
+
+    $ pypeit_identify Calibrations/Arc_A_0_DET01.fits Calibrations/Slits_A_0_DET01.fits.gz -m -n
+
+In either mode, the GUI opens one order at a time.  For each order:
+
+0. Compare the extracted arc spectrum to a reference spectrum or line atlas for
+   the same instrument setup.
+1. Select recognizable lines and assign wavelengths as described above.
+2. Fit the current IDs with ``f`` and adjust the polynomial order with ``+`` or
+   ``-`` as needed.
+3. Use ``a`` to attempt automatic identification of additional lines from the
+   current solution, then refit and inspect the residuals.
+4. Press ``q`` when the order is acceptable, or immediately press ``q`` if the
+   order has too few useful lines to fit.  ``pypeit_identify`` then advances to
+   the next order.
+
+The GUI does not move backward through orders during a multi-trace run.  To
+revisit an earlier order after advancing, save the current solution and rerun
+``pypeit_identify`` using that ``WaveCalib`` file with ``-m -s --slits all`` as
+shown above.  The saved fits are loaded when their orders are opened again.
+
+After the last order, answer the terminal prompts to write the solution.  For an
+echelle spectrograph, provide the order range being fit, e.g. ``(55:66)``.  The
+order numbers should be listed from smallest to largest; PypeIt will align these
+order numbers with the inspected traces when writing the template.  If you used
+``--slits all``, save the result as a multi-trace ``wvarxiv`` file and then use
+the printed ``reid_arxiv`` filename with ``method = full_template`` in your
+:ref:`pypeit_file`.
+
+Some echelle orders may not contain enough identifiable lines to fit.  If you
+quit such an order without a solution, ``pypeit_identify`` prompts:
+
+.. code-block:: console
+
+    No solution made! Do you want to input an estimated linear solution? y/[n]:
+
+Answer ``y`` only if you want to provide an approximate start and end wavelength
+for that order.  This creates a simple linear estimate, records placeholder line
+IDs, and keeps the order available in the saved template.  Answering ``n`` skips
+the order.  Skipped orders are still represented in the saved ``WaveCalib`` as
+empty ``WaveFit`` entries and, if a multi-trace ``wvarxiv`` is written, their
+wavelength rows are filled with ``NaN`` and their line-ID arrays are empty.  This
+keeps the order numbering and array lengths aligned while clearly indicating
+that no wavelength solution was fit for that order.
+
+``pypeit_identify`` does not fit a 2D wavelength solution.  During a subsequent
+echelle reduction, PypeIt attempts a 2D fit when ``ech_2dfit`` is enabled (the
+default), using line IDs from orders with successful fits.  A template's
+approximate linear row can be used to attempt a per-order fit during that
+reduction, but the estimate alone is not a fitted solution and does not
+automatically become a 2D fit.  Skipped orders have no line IDs to contribute.
 
 In addition to writing the wavelength solution to the current
 working directory, ``PypeIt`` now also saves the solution in
@@ -559,7 +658,7 @@ procedure, when possible:
    * For gratings that tilt, one may need to splice together a series
      of arc spectra to cover the full spectral range.
    * Follow the guidance :doc:`here <construct_template>` and see examples in
-     :mod:`~pypeit.core.wavecal.templates` and
+     ``pypeitdev/wavecal/templates.py`` in the `PypeIt Development Suite`_ and
 
 - Augment the line list
    * We are very conservative about adding new lines to the existing line lists.
@@ -572,14 +671,14 @@ procedure, when possible:
 
 .. _full-template-dev:
 
-Full Template
--------------
+Creating the wavelength calibration template
+--------------------------------------------
 
 The preferred method for multi-slit calibration is now
 called ``full_template`` which
 cross-matches an input spectrum against an archived template.  The
 latter must be constructed by a developer, using
-:mod:`~pypeit.core.wavecal.templates`.  The following table
+``pypeitdev/wavecal/templates.py`` in the `PypeIt Development Suite`_.  The following table
 summarizes the existing ones (all of which are in the
 ``data/arc_lines/reid_arxiv`` folder):
 
@@ -613,7 +712,7 @@ shane_kast_blue  830_3460 grism, all lamps  shane_kast_blue_830.fits
 .. for further details.
 
 Follow the guidance :doc:`here <construct_template>` and see examples in
-:mod:`~pypeit.core.wavecal.templates` and
+``pypeitdev/wavecal/templates.py`` in the `PypeIt Development Suite`_ and
 
 One of the key parameters (and the only one that can be modified) for
 ``full_template`` is the number of snippets to break the input
@@ -640,4 +739,3 @@ detector (*e.g.*, the 830G grating).
    heliocorr
    wavetilts
    construct_template
-
