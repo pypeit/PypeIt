@@ -408,11 +408,6 @@ class KeckESISpectrograph(spectrograph.Spectrograph):
         """
         Return the expected spatial width of each slit trace for each order,
         relative to the spatial size of the detector.
-
-        These archived widths are kept for reference only; they are not used
-        by the reduction.  When missed orders are added (see
-        ``add_missed_orders``), their widths are predicted from a fit to the
-        widths of the detected orders.
         """
         return np.array([0.0879, 0.0818, 0.0779, 0.0747, 0.0720, 0.0696, 0.0676, 0.0658, 0.0640,
                          0.0617])

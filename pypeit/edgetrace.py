@@ -4964,11 +4964,15 @@ class EdgeTraceSet(calibframe.CalibFrame):
         missed_cen = self.spectrograph.order_spat_pos[missed_orders_indx] \
                         - spat_offset - order_offset
 
-        # Expected width of each missed order.  Order widths can depend on the
-        # decker, so instead of using archived widths, fit the widths of the
-        # matched orders as a function of their spatial position and use the
-        # fit to predict the widths of the missed orders.
-        missed_width = self._fixed_format_missed_width(reference_row, missed_cen)
+        # Expected width of each missed order
+        if self.spectrograph.order_spat_width is None:
+            # The spectrograph does not provide archived order widths (e.g.,
+            # because they depend on the decker).  Instead, fit the widths of
+            # the matched orders as a function of their spatial position and
+            # use the fit to predict the widths of the missed orders.
+            missed_width = self._fixed_format_missed_width(reference_row, missed_cen)
+        else:
+            missed_width = self.spectrograph.order_spat_width[missed_orders_indx]
 
         # Get the spatial positions of the new left and right order edges
         add_left_edges = (missed_cen - missed_width/2.) * self.nspat

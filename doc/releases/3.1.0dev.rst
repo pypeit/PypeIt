@@ -23,11 +23,11 @@ Dependency Changes
 Functionality/Performance Improvements and Additions
 ----------------------------------------------------
 
-- For fixed-format echelle spectrographs, ``[calibrations][[slitedges]]
-  add_missed_orders`` now always predicts the width of each missed order from
-  a fit to the widths of the matched orders.  Previously, missed orders could
-  only be added for spectrographs that define archived order widths, which
-  only Keck/ESI did.
+- For fixed-format echelle spectrographs that do not provide archived order
+  widths, ``[calibrations][[slitedges]] add_missed_orders`` now predicts the
+  width of each missed order from a fit to the widths of the matched orders.
+  Previously, missed orders could only be added for spectrographs that define
+  archived order widths, which only Keck/ESI did.
 - Edge tracing for fixed-format echelle spectrographs now raises an error when
   none of the traced slits match the expected orders.  The message suggests
   setting ``[calibrations][[slitedges]] order_offset`` or increasing
@@ -41,12 +41,6 @@ Instrument-specific Updates
   ``[calibrations][[slitedges]] add_missed_orders = True`` by default, so
   orders that are not detected (e.g., the faint bluest orders) are inserted at
   their archived positions.
-- Keck/ESI: the widths of orders inserted by ``[calibrations][[slitedges]]
-  add_missed_orders`` are now predicted from a fit to the widths of the
-  detected orders instead of being taken from the archived order widths, which
-  are retained for reference only.  For the development-suite data, the
-  inserted orders (typically order 15) are 2--6 pixels narrower than before;
-  detected orders are unchanged.
 
 
 Script Changes
@@ -65,7 +59,11 @@ Testing
 Under-the-hood Improvements
 ---------------------------
 
-- placeholder
+- Added an ``order_spat_width`` property to the base ``Spectrograph`` class,
+  which returns None.  Fixed-format echelle spectrographs can override it to
+  provide archived order widths for orders inserted by
+  ``[calibrations][[slitedges]] add_missed_orders``; currently only Keck/ESI
+  does.
 
 
 Bug Fixes
