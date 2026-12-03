@@ -1,8 +1,8 @@
 .. _lbt_luci2_tutorial:
 
-=================
-LBT/LUCI Tutorial
-=================
+==============
+LBT/LUCI HOWTO
+==============
 
 This tutorial guides the user through the reduction of near-infrared (NIR) long-slit spectroscopic data from **LBT/LUCI2** (``lbt_luci2``), using the ``luci2_G210K`` dataset from the :ref: `PypeIt Development Suite repository <dev-suite>`.
 
@@ -10,19 +10,27 @@ This dataset contains four 150-second exposures of the science target, NGC1289, 
 Between the exposures, the telescope was dithered along the slit in a "fuzzy" ABBA pattern, in which there is a small, random, jitter about the A and B positions.
 The instrument was configured with the high resolution G210 grating, the K filter, the 1.00 arcsecond longslit and the N1.8 Camera.
 
-1. Organize Your Data and Environment
-=====================================
+Setup
+=====
 
-1. **Access the Raw Data.** Download the ``lbt_luci/luci2_G210K`` folder from the ``RAW_DATA`` directory of the :ref:`Pypeit-development-suite github <https://github.com/pypeit/PypeIt-development-suite/tree/main/pypeit_files>`_ Google Drive (or access it locally if you have Google Drive mounted).
 
-2. **Create a Working Directory.** Keep your reduction outputs separate from your raw FITS files:
+Organize Your Data and Environment
+----------------------------------
+
+Download the ``lbt_luci/luci2_G210K`` folder from the ``RAW_DATA`` directory of the :ref:`Pypeit-development-suite github <https://github.com/pypeit/PypeIt-development-suite/tree/main/pypeit_files>`_ Google Drive (or access it locally if you have Google Drive mounted).
+This directory contains raw datafiles. Ideally they should be corrected for crosstalk, as described on the :ref:`LBTO SciOps webpages under LUCI -> Detector <https://scienceops.lbto.org/luci/instrument-characteristics/detector/>`. The non-linearity correction will be applied in pypeit.
+
+Create a separate directory, e.g. pypeit_rdx/ in which to run pypeit. 
 
    .. code-block:: bash
 
- mkdir -p ~/pypeit_luci2_tutorial/redux
- cd ~/pypeit_luci2_tutorial/redux
+ mkdir -p ~/pypeit_luci2_tutorial/pypeit_rdx/
+ cd ~/pypeit_luci2_tutorial/pypeit_rdx/
 
-3. **Inspect the Raw Files.** Before generating configuration files, check the FITS headers and frame types using :ref:`pypeit_setup`:
+Run pypeit_setup
+----------------
+
+Before generating configuration files, check the FITS headers and frame types using :ref:`pypeit_setup`:
 
    .. code-block:: bash
 
@@ -34,10 +42,10 @@ The instrument was configured with the high resolution G210 grating, the K filte
    * **Standard star frames** (``luci2.20180103.0066.fits`` – ``0067.fits``): Two 60 s exposures of ``HIP13917`` typed as ``standard``.
    * **Lamp-off and Lamp-on flats** (``luci2.20180103.0162.fits`` – ``0171.fits``): Five 11 s ``lampoffflats`` frames and five 11 s ``pixelflat,trace`` frames used to subtract thermal background in the K-band and trace the slit edges.
 
-2. Generate the ``.pypeit`` Reduction File
-==========================================
+Generate the ``.pypeit`` Reduction File
+---------------------------------------
 
-Run :ref:`pypeit_setup` specifying the ``lbt_luci2`` spectrograph. 
+Run :ref:`pypeit_setup` specifying the ``lbt_luci2`` spectrograph, and the configuration A. This dataset uses only one configuration of the spectrograph, but some datasets might use 2, e.g. the low resolution G200 grating at first and second orders to cover the z+J bands and H+K bands, respectively.
 
 .. code-block:: bash
 
@@ -45,13 +53,13 @@ Run :ref:`pypeit_setup` specifying the ``lbt_luci2`` spectrograph.
 
 This creates the directory ``lbt_luci2_A/`` containing ``lbt_luci2_A.pypeit``. 
 
-3. Configure the ``.pypeit`` File for LUCI2 ``G210`` K-Band
-===========================================================
+Review and Edit the ``.pypeit`` File 
+------------------------------------
 
 Open ``lbt_luci2_A/lbt_luci2_A.pypeit`` in a text editor and verify that the parameter block, setup block, and data block match the reference configuration in ``PypeIt-development-suite/pypeit_files/lbt_luci_luci2_g210k.pypeit`` (`PypeIt-development-suite repository <https://github.com>`_). See :ref:`pypeit_file` for full syntax details.
 
 Parameter Block
----------------
++++++++++++++++
 
 Ensure the following parameters are set at the top of ``lbt_luci2_A.pypeit`` (see :ref:`wave_calib` and :ref:`skysub` for parameter descriptions):
 
@@ -72,7 +80,7 @@ Ensure the following parameters are set at the top of ``lbt_luci2_A.pypeit`` (se
                edge_thresh = 100.0   # reject AFC pinholes and choose only the long-slit.
    [reduce]
       [[skysub]]
-           global_sky_std = True
+           #global_sky_std = True #False is the default
       [[findobj]]
            maxnumber_std = 1
            maxnumber_sci = 1
@@ -91,8 +99,8 @@ Key configuration details for this dataset:
 * ``spat_flexure_correct = True``: Corrects for spatial flexure shifts between the flat-field calibrations and the science/standard exposures.
 * ``maxnumber_sci = 1`` and ``maxnumber_std = 1``: Restricts object finding to the single primary target in each slit.
 
-Setup and Data Block (``data read``)
-------------------------------------
+Setup and Data Block 
+++++++++++++++++++++
 
 Confirm that the setup block and ``data read`` table at the bottom of your ``.pypeit`` file match the frame types (:ref:`frame_types`) and source-background nod pairs (``comb_id`` and ``bkg_id``; see :ref:`a-b_differencing`) shown below (updating ``path`` to point to your local ``RAW_DATA`` directory).
 The ''comb_id`` numbers were automatically assigned in ``pypeit_setup``, but the ``bkg_id`` numbers were hand-edited according to the dither pattern used, in this case a nod from position A (+ random jitter, "fuzzy") to position B (+plus random jitter, "fuzzy") was repeated, and the random jitter 
@@ -139,7 +147,7 @@ Notice how comb_id and bkg_id pair the nodded exposures:
 * Science target (NGC1289): Pair 1 uses 0072.fits (comb_id = 3, bkg_id = 4) and 0073.fits (comb_id = 4, bkg_id = 3); Pair 2 uses 0074.fits (comb_id = 5, bkg_id = 6) and 0075.fits (comb_id = 6, bkg_id = 5).
 
 Run the Main Reduction
-----------------------
+======================
 
 Execute :ref:run_pypeit on your configuration file:
 
@@ -150,8 +158,8 @@ Execute :ref:run_pypeit on your configuration file:
 
 PypeIt will generate master calibrations in Calibrations/, reduced 1D and 2D spectra for both HIP13917 and NGC1289 in Science/, and diagnostic plots in QA/. See :ref:outputs for a complete guide to the output directory structure.
 
-Inspect Quality Assurance (QA) Outputs
---------------------------------------
+Inspect the QA plots and Outputs
+================================
 
 Before proceeding to post-processing, verify the reduction quality (see :ref:qa):
 
@@ -161,7 +169,7 @@ Before proceeding to post-processing, verify the reduction quality (see :ref:qa)
 4. Flux Calibration, Coaddition, and Telluric Correction
 
 Post-processing
----------------
+===============
 
 Once run_pypeit finishes reducing both HIP13917 and NGC1289, complete the NIR post-processing steps using the :doc:scripts:
 
