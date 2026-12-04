@@ -11,9 +11,10 @@ import numpy as np
 from pypeit.core.wavecal import wv_fitting
 from pypeit.core import fitting
 from pypeit import wavecalib
+from pypeit import PypeItError
 from pypeit import slittrace
 from pypeit.tests.tstutils import data_output_path
-from pypeit.core.wavecal import waveio, wvutils
+from pypeit.core.wavecal import autoid, waveio, wvutils
 from pypeit.gui.identify import Identify
 
 
@@ -27,6 +28,65 @@ def test_load_template():
     wave, flux = waveio.load_template('gemini_gmos_r831_ham.fits', 1)[:2]
     assert wave[0] > 6200, 'Bad wavelength read'
     assert np.amax(flux) > 1e5, 'Bad flux read'
+
+
+@pytest.mark.parametrize('sigdetect, expected', [
+    (5., [5., 5., 5., 5.]),
+    ([3., 8.], [3., 3., 8., 8.]),
+    (np.array([3., 8.]), [3., 3., 8., 8.]),
+])
+def test_map_fwhm_without_arc_lines_uses_configured_values(monkeypatch, sigdetect, expected):
+    nspec = 20
+    image = np.zeros((nspec, 12))
+    edges_left = np.tile([1., 7.], (nspec, 1))
+    edges_right = edges_left + 4.
+    thresholds = []
+
+    def fake_get_censpec(*args, **kwargs):
+        return np.zeros((nspec, 1)), np.zeros((nspec, 1), dtype=bool), np.array([False])
+
+    def fake_detect_lines(spec, sigdetect, fwhm, bpm):
+        thresholds.append(sigdetect)
+        empty = np.array([])
+        return empty, empty, empty, empty, empty, np.array([], dtype=int), empty, empty
+
+    monkeypatch.setattr(autoid.arc, 'get_censpec', fake_get_censpec)
+    monkeypatch.setattr(autoid.arc, 'detect_lines', fake_detect_lines)
+
+    fwhm_map = autoid.map_fwhm(
+        image, np.ones_like(image, dtype=bool), edges_left, edges_right,
+        np.zeros_like(image, dtype=int), nsample=2, sigdetect=sigdetect, fwhm=4.)
+
+    assert thresholds == expected
+    assert np.allclose([fit.eval(nspec//2, 0.5) for fit in fwhm_map], 4.)
+
+
+@pytest.mark.parametrize('sigdetect', [
+    [3.], [3., 8., 9.], np.array([3.]), np.array([[3., 8.]]), np.array(5.)
+])
+def test_map_fwhm_rejects_wrong_sigdetect_shape(sigdetect):
+    image = np.zeros((20, 12))
+    edges_left = np.tile([1., 7.], (20, 1))
+    edges_right = edges_left + 4.
+
+    # Check before iterating, even when the final slit would be skipped.
+    with pytest.raises(PypeItError, match=r'Per-slit sigdetect must have shape \(2,\)'):
+        autoid.map_fwhm(image, np.ones_like(image, dtype=bool), edges_left, edges_right,
+                        np.zeros_like(image, dtype=int), slit_bpm=np.array([False, True]),
+                        sigdetect=sigdetect)
+
+
+def test_map_fwhm_with_blank_arc():
+    image = np.zeros((80, 20))
+    slitmask = np.full(image.shape, -1, dtype=int)
+    slitmask[:, 3:16] = 0
+    left = np.full((80, 1), 3.)
+    right = np.full((80, 1), 16.)
+
+    fwhm_map = autoid.map_fwhm(image, np.ones_like(image, dtype=bool),
+                                left, right, slitmask, nsample=2, fwhm=4.)
+
+    assert np.isclose(fwhm_map[0].eval(40, 0.5), 4.)
 
 
 def test_write_template_with_empty_line_ids(tmp_path):

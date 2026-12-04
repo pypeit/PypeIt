@@ -53,5 +53,12 @@ Under-the-hood Improvements
 Bug Fixes
 ---------
 
-- placeholder
+- Preserve multi-order ``pypeit_identify`` wavelength solutions when an echelle
+  order has no fit, keeping skipped orders aligned in saved templates.  Also
+  exclude pixels in orders rejected during sky fitting and return cleanly
+  from object finding when all orders are masked (PR #2225).
+- Prevent wavelength calibration from failing when a slit has no measurable
+  arc lines by using a constant map of the configured FWHM.  Honor configured
+  ``sigdetect`` and ``fwhm`` values when building FWHM maps, including
+  validated per-slit detection thresholds (PR #2242).
 
