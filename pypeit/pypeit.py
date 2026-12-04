@@ -52,6 +52,8 @@ class PypeIt:
             Over-ride reduction path in PypeIt file (e.g. Notebook usage)
         calib_only: (:obj:`bool`, optional):
             Only generate the calibration files that you can
+        calib_groups (:obj:`list` of :obj:`int`, optional):
+            Run only these calibration groups. If None, run all groups.
         ncpu (:obj:`int`, optional):
             Number of CPUs to use.  If not None, overrides the ``[rdx] ncpu``
             parameter (e.g., set by the ``run_pypeit --ncpu`` command-line
@@ -67,7 +69,7 @@ class PypeIt:
     """
     def __init__(
         self, pypeit_file, overwrite=True, reuse_calibs=False, show=False, redux_path=None,
-        calib_only=False, ncpu=None
+        calib_only=False, ncpu=None, calib_groups=None
     ):
 
         # Set up logging
@@ -124,6 +126,10 @@ class PypeIt:
             self.pypeItFile.frametypes,
             self.pypeItFile.setup_name)
 
+        self.calib_groups = self.select_calib_groups(self.fitstbl.calib_groups, calib_groups)
+        if calib_groups is not None:
+            log.info(f'Selected calibration groups: {", ".join(map(str, self.calib_groups))}')
+
         # SlicerIFU reductions do not use the standard spec1d-based flux
         # calibration pathway; flux calibration is instead performed later,
         # during datacube construction (see coadd3d.py). Any frame typed
@@ -160,7 +166,8 @@ class PypeIt:
         # Check for calibrations
         if not self.calib_only:
             calibrations.check_for_calibs(self.par, self.fitstbl,
-                                          raise_error=self.par['calibrations']['raise_chk_error'])
+                                          raise_error=self.par['calibrations']['raise_chk_error'],
+                                          calib_groups=self.calib_groups)
 
         # Check for required calibrations
         self.run_state = calibrations.required_calibs(self.par, self.fitstbl, self.spectrograph, self.run_state)
@@ -187,6 +194,19 @@ class PypeIt:
     def science_path(self) -> Path:
         """Return the path to the science directory."""
         return outputfiles.science_path(self.par)
+
+    @staticmethod
+    def select_calib_groups(available_groups, requested_groups):
+        """Return requested groups in metadata order and reject unknown IDs."""
+        if requested_groups is None:
+            return available_groups
+        selected = {int(group) for group in requested_groups}
+        unknown = selected.difference(int(group) for group in available_groups)
+        if unknown:
+            raise PypeItError(f'Calibration group(s) not found: '
+                              f'{", ".join(map(str, sorted(unknown)))}. '
+                              f'Available groups: {", ".join(map(str, available_groups))}.')
+        return [group for group in available_groups if int(group) in selected]
 
     @property
     def qa_path(self) -> str:
@@ -224,7 +244,7 @@ class PypeIt:
         self.tstart = time.perf_counter()
 
         # Frame indices
-        for calib_ID in self.fitstbl.calib_groups:
+        for calib_ID in self.calib_groups:
             # Find all the frames in this calibration group
 
             in_grp = self.fitstbl.find_calib_group(calib_ID)
@@ -251,7 +271,8 @@ class PypeIt:
                                        self.det, calib_ID, self.calibrations_path,
                                        run_state=self.run_state,
                                        status_only=status_only,
-                                       reload_only=reload_only)
+                                       reload_only=reload_only,
+                                       show=self.show)
 
         # Finish
         qaWriter.flush()
@@ -274,7 +295,7 @@ class PypeIt:
         # Standard Star(s) Loop
         # ############################################################################
         # Iterate over each calibration group and reduce the standards
-        for calib_ID in self.fitstbl.calib_groups:
+        for calib_ID in self.calib_groups:
 
             reduce_calibID(self.spectrograph, self.par, self.fitstbl,
                            calib_ID, self.calibrations_path,
@@ -287,12 +308,13 @@ class PypeIt:
         # Science Frame(s) Loop
         # ############################################################################
         # Iterate over each calibration group again and reduce the science frames
-        for calib_ID in self.fitstbl.calib_groups:
+        for calib_ID in self.calib_groups:
             reduce_calibID(self.spectrograph, self.par, self.fitstbl,
                                         calib_ID, self.calibrations_path,
                                         reduce_standard=False, overwrite=self.overwrite,
                                         show=self.show, run_state=self.run_state,
-                                        reuse_calibs=self.reuse_calibs)
+                                        reuse_calibs=self.reuse_calibs,
+                                        standard_groups=self.calib_groups)
             log.info(f'Finished calibration group {calib_ID}')
 
         # Finish
@@ -312,12 +334,23 @@ class PypeIt:
         return '<{:s}: pypeit_file={}>'.format(self.__class__.__name__, self.pypeit_file)
 
 
-def reduce_calibID(spectrograph, par, fitstbl, calib_ID:str, 
+def standard_frames_in_groups(fitstbl, calib_groups=None):
+    """Return indices of standard frames in the selected calibration groups."""
+    is_standard = fitstbl.find_frames('standard')
+    if calib_groups is not None:
+        in_selected = np.zeros(len(fitstbl), dtype=bool)
+        for group in calib_groups:
+            in_selected |= fitstbl.find_calib_group(group)
+        is_standard = is_standard & in_selected
+    return np.flatnonzero(is_standard)
+
+
+def reduce_calibID(spectrograph, par, fitstbl, calib_ID:str,
                    calibrations_path:str,
                    reduce_standard:bool=False, overwrite:bool=False,
                    show:bool=False,
                    run_state=None,
-                   reuse_calibs:bool=True):
+                   reuse_calibs:bool=True, standard_groups=None):
 
     """
     Reduce all the frames in a given calibration group
@@ -353,6 +386,9 @@ def reduce_calibID(spectrograph, par, fitstbl, calib_ID:str,
             The current state of the reduction.
         reuse_calibs (:obj:`bool`, optional):
             Reuse any pre-existing calibration files
+        standard_groups (:obj:`list`, optional):
+            Calibration groups whose standard frames can supply a trace
+            for science reduction. If None, consider all groups.
     """
 
     if reduce_standard:
@@ -377,8 +413,12 @@ def reduce_calibID(spectrograph, par, fitstbl, calib_ID:str,
 
     # Associate standards (previously reduced above) for this setup
     if not reduce_standard:
-        is_standard = fitstbl.find_frames('standard')
-        std_outfile = outputfiles.get_std_outfile(fitstbl, par, frame_indx[is_standard])
+        standard_frames = standard_frames_in_groups(fitstbl, standard_groups)
+        if len(standard_frames) == 0 and par['reduce']['findobj']['use_std_trace'] \
+                and par['reduce']['findobj']['std_spec1d'] is None:
+            log.warning('No standard frames in the selected calibration groups; '
+                        'object finding will proceed without a standard trace.')
+        std_outfile = outputfiles.get_std_outfile(fitstbl, par, standard_frames)
     else:
         std_outfile = None
 

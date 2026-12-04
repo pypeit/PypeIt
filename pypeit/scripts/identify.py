@@ -59,6 +59,8 @@ class Identify(scriptbase.ScriptBase):
         import json
 
         import numpy as np
+        import matplotlib.pyplot as plt
+        from astropy.io import fits
                 
         from pypeit import log
         from pypeit import PypeItError
@@ -78,6 +80,12 @@ class Identify(scriptbase.ScriptBase):
 
         # Load the Arc file
         msarc = ArcImage.from_file(args.arc_file, chk_version=chk_version)
+        #test plots
+        fig, ax = plt.subplots(2,1)
+        img = ax[0].imshow(msarc.image, vmin=-100, vmax = 100)
+        fig.colorbar(img)
+        #img = ax[1].imshow(fits.open(msarc.filename)[0].data, vmin=-100, vmax=100)
+        fig.colorbar(img)
 
         # Load the spectrograph
         spec = load_spectrograph(msarc.PYP_SPEC)
@@ -122,7 +130,8 @@ class Identify(scriptbase.ScriptBase):
             # TODO nsample should be a parameter
             fwhm_map = autoid.map_fwhm(wavecal.msarc.image, wavecal.gpm, wavecal.slits_left, wavecal.slits_right, wavecal.slitmask,
                                     nsample=10, slit_bpm=wavecal.wvc_bpm, specord=wavecal.par['fwhm_spec_order'],
-                                    spatord=wavecal.par['fwhm_spat_order'])
+                                    spatord=wavecal.par['fwhm_spat_order'],
+                                    sigdetect=wavecal.par['sigdetect'], fwhm=wavecal.par['fwhm'])
             # Calculate the typical spectral FWHM down the centre of the slit
             measured_fwhms = np.zeros(slits.nslits, dtype=object)
             for islit in range(slits.nslits):
@@ -340,5 +349,3 @@ class Identify(scriptbase.ScriptBase):
                                 custom_wav = np.array(custom_wav),
                                 custom_wav_ind = np.array(custom_wav_ind) )
             
-
-

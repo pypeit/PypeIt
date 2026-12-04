@@ -86,7 +86,7 @@ def label(spec: Spectrograph | str) -> str:
 
 
 def match_header_name(instrume: str) -> Optional[str]:
-    """Find the supported spectrograph whose ``header_name`` matches ``INSTRUME``.
+    """Find a unique supported spectrograph matching ``INSTRUME``.
 
     Parameters
     ----------
@@ -96,16 +96,17 @@ def match_header_name(instrume: str) -> Optional[str]:
     Returns
     -------
     str or None
-        Name of the first matching supported spectrograph (in the order of
-        :func:`supported_spectrographs`), or None if there is no match.
+        Name of the matching supported spectrograph, or None if there is no
+        match or multiple modes share the same instrument header name.
     """
     instrume = instrume.strip().upper()
     classes = spectrograph_classes()
+    matches = []
     for name in supported_spectrographs():
         header_name = classes[name].header_name
         if header_name is not None and header_name.upper() == instrume:
-            return name
-    return None
+            matches.append(name)
+    return None if len(matches) != 1 else matches[0]
 
 
 def build_columns(spec: Spectrograph, mode: str) -> List[Tuple[str, str]]:

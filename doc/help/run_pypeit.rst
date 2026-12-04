@@ -3,7 +3,7 @@
     $ run_pypeit -h
     usage: run_pypeit [-h] [-v VERBOSITY] [--log_file LOG_FILE]
                       [--log_level LOG_LEVEL] [-r REDUX_PATH] [-m] [-s] [-o] [-c]
-                      [--ncpu NCPU]
+                      [--calib_groups GROUPS] [--ncpu NCPU]
                       pypeit_file
     
     PypeIt: The Python Spectroscopic Data Reduction Pipeline
@@ -61,10 +61,23 @@
                             --modules=RC,SlitWavelength &"
       -o, --overwrite       Overwrite any existing files/directories
       -c, --calib_only      Only run on calibrations
+      --calib_groups GROUPS, --calib-groups GROUPS
+                            Run only these calibration groups. Use comma-separated
+                            IDs and inclusive ranges, e.g. 8-10,13 runs groups
+                            8, 9, 10, and 13. Applies to calibration-only and
+                            full reductions.
       --ncpu NCPU           Number of CPUs to use. Overrides the [rdx] ncpu
                             parameter. The default (None) uses the parameter value,
                             which itself defaults to 1 (fully serial). With ncpu >
                             1, detectors (or mosaics) are reduced concurrently, one
                             worker process per detector, and the QA figures are
                             written by a pool of threads.
-    
+
+For example, run calibrations only for groups 8, 9, and 10 with::
+
+    run_pypeit -c --calib_groups 8-10 setup.pypeit
+
+In a full reduction, only standard frames from the selected groups are
+considered for object tracing. If no selected group contains a standard,
+science frames are reduced without a standard trace unless ``std_spec1d``
+explicitly names one.
