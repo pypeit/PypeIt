@@ -945,6 +945,24 @@ class Spectrograph:
             "does not implement identify_fibers_in_block(); it is required for "
             "the Fiber pypeline.")
 
+    def set_fiber_coordinates(self, sobjs, header):
+        """
+        Set the sky coordinates (``RA`` and ``DEC``) of extracted fiber
+        spectra.
+
+        The base-class method does nothing.  Fiber-fed spectrographs with a
+        known mapping of fibers to the sky override it.
+
+        Parameters
+        ----------
+        sobjs : :class:`~pypeit.specobjs.SpecObjs`
+            Extracted spectra, modified in place.
+        header : :class:`astropy.io.fits.Header`
+            Primary header of the output spec1d file, with the pointing of the
+            observation.
+        """
+        pass
+
     def get_ifu_datacube_meta(self, raw_hdr):
         """
         Return descriptive metadata for a fiber-IFU datacube.

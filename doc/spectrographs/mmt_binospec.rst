@@ -95,7 +95,9 @@ The Binospec IFU is a fiber-fed integral field unit with a hexagonal
 lenslet array feeding approximately 360 fibers per side into the
 spectrograph.  Each side has 40 dedicated sky fibers located at the
 outermost ring of each hexagonal sub-bundle, which are used for sky
-subtraction.  See the `Binospec IFU instrument page
+subtraction.  The 640 science fibers cover a contiguous 12 x 16 arcsec field
+with a pitch of 0.6 arcsec (`Fabricant et al. (2025, PASP, 137, 015002)
+<https://doi.org/10.1088/1538-3873/ada701>`__).  See the `Binospec IFU instrument page
 <https://www.mmto.org/instrument-suite/binospec/binospec-ifu-information/>`__
 for more details on the hardware and observing modes.
 
@@ -297,6 +299,52 @@ field center (e.g. for a bright extended target):
             joint_fit_use_sci = True
             sci_exclude_radius = 3.0
 
+Position angle and fiber coordinates
+++++++++++++++++++++++++++++++++++++
+
+The primary headers of the spec1d and spec2d files, and the ``FLUX`` and
+``VAR`` extension headers of the datacube files, include the position angle of
+the observation, ``POSANG`` (in degrees), read from the raw frames.
+
+In the IFU spec1d files, the ``RA`` and ``DEC`` of each science fiber (in
+decimal degrees) give its position on the sky, and ``MASKDEF_ID`` and
+``MASKDEF_OBJNAME`` give its fiber ID and name.  The positions are computed
+from the offset of the fiber from the center of the IFU, rotated by
+``POSANG``, about the catalog coordinates of the observation (``RA`` and
+``DEC`` in the primary header), which are referenced to the center of the IFU.
+They use the same projection as the WCS of the datacubes.  The sky fibers are
+outside the science field, so their ``RA`` and ``DEC`` are not set.  For
+example, to list the fibers within 1 arcsec of a position:
+
+.. code-block:: python
+
+   import numpy as np
+   from astropy.coordinates import SkyCoord
+   from pypeit.specobjs import SpecObjs
+
+   sobjs = SpecObjs.from_fitsfile('spec1d_obj.fits')
+   sci = sobjs[np.array([s.RA is not None for s in sobjs])]
+   fibers = SkyCoord(sci.RA.astype(float), sci.DEC.astype(float), unit='deg')
+   target = SkyCoord('12h36m11.9s', '+62d16m34s')
+   print(sci.NAME[fibers.separation(target).arcsec < 1.])
+
+For ``POSANG = 0``, +y is north and +x is west in the instrument frame; for
+other position angles, the field is rotated by ``POSANG`` from north through
+east.  The absolute accuracy of the coordinates is set by the accuracy of the
+pointing, which is referenced to the IFU center with guide stars.
+
+.. note::
+
+   Adjacent fibers are 0.6 arcsec apart, so matching spectra by ``RA`` and
+   ``DEC`` with :ref:`pypeit_collate_1d` groups neighboring fibers together
+   unless the ``tolerance`` is well below 0.6 arcsec.
+
+.. note::
+
+   Files reduced with PypeIt 3.0 or earlier do not include ``POSANG`` or the
+   fiber coordinates.  Datacubes built from them are not rotated to the
+   position angle, and a warning is issued; re-reduce the data to include it.
+
 Producing datacubes
 +++++++++++++++++++
 
@@ -426,7 +474,9 @@ Basic usage
 By default the script uses optimal (``OPT_*``) extraction columns; pass
 ``--boxcar`` to use boxcar (``BOX_*``) instead.  The output filename
 defaults to the input basename with ``spec1d_`` replaced by
-``extract1d_`` (e.g. ``spec1d_obj.fits`` → ``extract1d_obj.fits``).
+``extract1d_`` (e.g. ``spec1d_obj.fits`` → ``extract1d_obj.fits``).  The fibers
+are placed on the sky using their ``RA`` and ``DEC`` in the spec1d file (see
+`Position angle and fiber coordinates`_).
 
 Command-line options
 ^^^^^^^^^^^^^^^^^^^^
