@@ -96,7 +96,9 @@ Under-the-hood Improvements
   lines (slit edges, object profiles and cross-correlation peaks) and for the
   synthetic arc spectra used for the cross-correlations of the wavelength
   calibration (:func:`~pypeit.core.wavecal.wvutils.get_xcorr_arc`), to which
-  the ``full_template`` cross-correlations are very sensitive.  Over the
+  the ``full_template`` cross-correlations are very sensitive, and for the
+  archived arc spectrum of :func:`~pypeit.core.wavecal.autoid.match_to_arxiv`
+  (used to re-identify failed echelle orders).  Over the
   development-suite arc spectra it removes 2% of the lines (most strongly in
   echelle data), nearly all outside the final wavelength fits.
 - :func:`~pypeit.core.arc.fit_arcspec` no longer raises on fit windows that

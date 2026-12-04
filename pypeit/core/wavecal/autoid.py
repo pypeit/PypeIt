@@ -781,7 +781,8 @@ def match_to_arxiv(lamps:list, spec:np.ndarray, wv_guess:np.ndarray,
         min_frac_med_width (float, optional):
             Minimum Gaussian sigma of a detected line, as a fraction of the
             median sigma of the lines in the same spectrum; see
-            :func:`~pypeit.core.arc.detect_lines`.  Defaults to 0.5.
+            :func:`~pypeit.core.arc.detect_lines`.  Applied only to ``spec``,
+            not to the archived ``spec_arxiv``.  Defaults to 0.5.
         min_nlines_med_width (int, optional):
             Minimum number of lines for the ``min_frac_med_width`` cut to be
             applied; see :func:`~pypeit.core.arc.detect_lines`.  Defaults to 5.
@@ -809,11 +810,12 @@ def match_to_arxiv(lamps:list, spec:np.ndarray, wv_guess:np.ndarray,
     if tcent.size == 0:
         return None, None, patterns.empty_patt_dict(tcent.size), None
 
-    # Search for lines in the arxiv arc
+    # Search for lines in the arxiv arc.  The archived arc is a clean template,
+    # so the median-width floor is not applied to it (as for the synthetic arc
+    # of get_xcorr_arc).
     tcent_arxiv, ecent_arxiv, cut_tcent_arxiv, icut_arxiv, spec_cont_sub_now = wvutils.arc_lines_from_spec(
             spec_arxiv, sigdetect=sigdetect,
-            nonlinear_counts=nonlinear_counts, fwhm=fwhm, min_frac_med_width=min_frac_med_width,
-            min_nlines_med_width=min_nlines_med_width, debug=debug_peaks)
+            nonlinear_counts=nonlinear_counts, fwhm=fwhm, min_frac_med_width=0., debug=debug_peaks)
     # If there are no lines in the arxiv arc, return
     if tcent_arxiv.size == 0:
         return None, None, patterns.empty_patt_dict(tcent_arxiv.size), None
