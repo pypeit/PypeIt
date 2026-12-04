@@ -398,7 +398,7 @@ class SlitTraceSet(calibframe.CalibFrame):
         return self
 
     def traced_edges(self):
-        """
+        r"""
         Flag the slit edges that were traced in the trace image, as opposed to
         inserted (e.g., by the left-right synchronization of the edges, or at
         the detector boundaries if no edges were found); see
