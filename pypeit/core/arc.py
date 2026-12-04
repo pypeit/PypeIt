@@ -869,7 +869,8 @@ def iter_continuum(spec, gpm=None, fwhm=4.0, sigthresh = 2.0, sigrej=3.0, niter_
 def detect_lines(censpec, sigdetect=5.0, fwhm=4.0, fit_frac_fwhm=1.25, input_thresh=None,
                  cont_subtract=True, cont_frac_fwhm=1.0, max_frac_fwhm=3.0,
                  min_pkdist_frac_fwhm=0.75, cont_samp=30, nonlinear_counts=1e10, niter_cont=3,
-                 nfind=None, bpm=None, verbose=False, debug=False, debug_peak_find=False, debug_cont=False):
+                 nfind=None, bpm=None, min_frac_med_width=0.5, min_nlines_med_width=5,
+                 verbose=False, debug=False, debug_peak_find=False, debug_cont=False):
     """
     Identify peaks in an input arc spectrum that satisfy a series of criteria:
 
@@ -877,6 +878,8 @@ def detect_lines(censpec, sigdetect=5.0, fwhm=4.0, fit_frac_fwhm=1.25, input_thr
       - Peak amplitude < nonlinear_counts
       - Peak amplitude > input_thresh (optional)
       - Measured FWHM < fwhm * max_frac_fwhm
+      - Measured width > min_frac_med_width * the median width of the lines
+        that pass the other criteria
 
     By default, the input spectrum has a continuum fitted to it and then 
     subtracted prior to peak finding.  
@@ -952,6 +955,22 @@ def detect_lines(censpec, sigdetect=5.0, fwhm=4.0, fit_frac_fwhm=1.25, input_thr
     bpm: `numpy.ndarray`_, optional
         Bad-pixel mask for input spectrum. If None, all pixels
         considered good. If passed in shape must match that of censpec
+
+    min_frac_med_width: float, default = 0.5, optional
+       Minimum Gaussian sigma of a usable line, as a fraction of the median
+       sigma of the lines that pass all other criteria.  Lines narrower than
+       this are rejected: arc lines share the instrumental profile, so much
+       narrower features (single hot pixels, cosmic rays, noise spikes) are
+       not arc lines.  Set to 0 to disable the cut, e.g. for peaks that are
+       not arc lines.  For the wavelength calibration and the tilts, this is
+       set by the ``min_frac_med_width`` parameter of
+       :class:`~pypeit.par.pypeitpar.WavelengthSolutionPar`.
+
+    min_nlines_med_width: int, default = 5, optional
+       The ``min_frac_med_width`` cut is only applied if at least this many
+       lines pass the other criteria.  For the wavelength calibration and the
+       tilts, this is set by the ``min_nlines_med_width`` parameter of
+       :class:`~pypeit.par.pypeitpar.WavelengthSolutionPar`.
 
     verbose: bool, default = False
        Output more stuff to the screen.
@@ -1055,6 +1074,9 @@ def detect_lines(censpec, sigdetect=5.0, fwhm=4.0, fit_frac_fwhm=1.25, input_thr
     good = np.logical_not(np.isnan(twid)) & (twid > 0.0) & (twid < fwhm_max/2.35) & (tcent > 0.0) \
                 & (tcent < xrng[-1]) & (tampl_true < nonlinear_counts) \
                 & (np.abs(tcent-pixt) < fwhm*0.75)
+    # Reject features much narrower than the typical line in this spectrum
+    if min_frac_med_width > 0 and np.sum(good) >= min_nlines_med_width:
+        good &= twid > min_frac_med_width * np.median(twid[good])
     # Get the indices of the good measurements
     ww = np.where(good)[0]
     # Compute the significance of each line, set the significance of bad lines to be -1
@@ -1091,7 +1113,11 @@ def fit_arcspec(xarray, yarray, pixt, fitp):
     """
     Fit a series of pre-identified arc spectrum lines.
 
-    The implementation is a simple 3-parameter Gaussian (amplitude, centroid, width)
+    The implementation is a simple 3-parameter Gaussian (amplitude, centroid,
+    width), fit to each line with `scipy.optimize.curve_fit`_ (see
+    :func:`~pypeit.core.fitting.fit_gauss`).  Lines whose fit window contains
+    non-finite pixels are not fit, and fits that fail or return non-finite
+    parameters are flagged with -999.
 
     Parameters
     ----------
@@ -1101,7 +1127,7 @@ def fit_arcspec(xarray, yarray, pixt, fitp):
     yarray: `numpy.ndarray`_
         Arc spectrum in counts
     pixt: `numpy.ndarray`_
-        Initial guess for the center of the lines
+        Integer pixel index of the initial guess for the center of the lines
     fitp: int
         Number of pixels to fit with
 
@@ -1115,7 +1141,8 @@ def fit_arcspec(xarray, yarray, pixt, fitp):
     widt : `numpy.ndarray`_ 
         widths (sigma) of the fitted lines
     centerr : `numpy.ndarray`_
-        error in the centroids of the fitted lines
+        variance of the centroids of the fitted lines; infinite if the
+        covariance could not be estimated
 
     """
 
@@ -1125,7 +1152,6 @@ def fit_arcspec(xarray, yarray, pixt, fitp):
     # Setup the arrays with fit parameters
     sz_p = pixt.size
     sz_a = yarray.size
-    b      = np.full(sz_p, -999.0, dtype=float)
     ampl   = np.full(sz_p, -999.0, dtype=float)
     cent   = np.full(sz_p, -999.0, dtype=float)
     widt   = np.full(sz_p, -999.0, dtype=float)
@@ -1146,16 +1172,22 @@ def fit_arcspec(xarray, yarray, pixt, fitp):
 #       JFH Removed below
 #       if pixt[p]-pmin <= 1 or pmax-pixt[p] <= 1:
 #            continue  # Probably won't be a good solution
+        # curve_fit raises a ValueError on non-finite data
+        if not np.all(np.isfinite(yarray[pmin:pmax])):
+            continue
         # Fit the gaussian
         try:
             fitc, fitcov = fitting.fit_gauss(xarray[pmin:pmax], yarray[pmin:pmax])
-            ampl[p], cent[p], widt[p] = fitc
-            centerr[p] = fitcov[1, 1]
         except RuntimeError:
-            pass
+            continue
+        # Degenerate windows can yield non-finite parameters; flag them as
+        # failed fits (callers test for -999, not NaN)
+        if not np.all(np.isfinite(fitc)):
+            continue
+        ampl[p], cent[p], widt[p] = fitc
+        # An undefined covariance is reported as infinite
+        centerr[p] = fitcov[1, 1] if np.isfinite(fitcov[1, 1]) else np.inf
     return ampl, cent, widt, centerr
-
-
 
 
 def find_lines_qa(spec, cen, amp, good, bpm=None, thresh=None, nonlinear=None):

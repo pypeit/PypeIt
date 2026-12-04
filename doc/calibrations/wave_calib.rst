@@ -623,6 +623,36 @@ following to your :ref:`pypeit_file`:
         [[wavelengths]]
             fwhm_fromlines = True
 
+.. _wvcalib-min-width:
+
+Minimum line width
+------------------
+
+All arc lines share the instrumental profile, so a detected feature that is
+much narrower than the other lines in the same spectrum is not an arc line,
+but is more likely a hot pixel, a cosmic ray or a noise spike.  By default, PypeIt rejects
+detected lines whose Gaussian sigma is less than half the median sigma of the
+lines detected in the same spectrum.  The cut applies to the line detection
+of the wavelength calibration and of the :doc:`wavetilts`, and only to spectra
+with at least 5 detected lines.  It is controlled by two parameters (see
+:ref:`wavelengthsolutionpar`):
+
+ - ``min_frac_med_width`` (default 0.5): the minimum sigma, as a fraction of
+   the median sigma; 0 disables the cut.
+ - ``min_nlines_med_width`` (default 5): the minimum number of detected lines
+   for the cut to be applied.
+
+The cut can reject real lines when the arc lines are undersampled (FWHM of
+about 2 binned pixels or less), because the fitted width of an undersampled
+line depends on where it falls on the pixel grid.  If lines you expect in your
+wavelength solution are missing in this case, lower the cut, e.g.:
+
+.. code-block:: ini
+
+    [calibrations]
+        [[wavelengths]]
+            min_frac_med_width = 0.3
+
 
 Flexure Correction
 ==================

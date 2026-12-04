@@ -317,9 +317,30 @@ def get_wave_grid(waves=None, gpms=None, wave_method='linear', iref=0, wave_grid
     return wave_grid, wave_grid_mid, dsamp
 
 
+def med_width_kwargs(par):
+    """
+    Keyword arguments of :func:`~pypeit.core.arc.detect_lines` that set the
+    median-width floor, from the wavelength-solution parameters.
+
+    Args:
+        par (:class:`~pypeit.par.pypeitpar.WavelengthSolutionPar`, None):
+            Wavelength-solution parameters.  If None, an empty dictionary is
+            returned, so that the defaults of
+            :func:`~pypeit.core.arc.detect_lines` apply.
+
+    Returns:
+        :obj:`dict`: ``min_frac_med_width`` and ``min_nlines_med_width``.
+    """
+    if par is None:
+        return {}
+    return dict(min_frac_med_width=par['min_frac_med_width'],
+                min_nlines_med_width=par['min_nlines_med_width'])
+
+
 def arc_lines_from_spec(spec, sigdetect=10.0, fwhm=4.0,
                         fit_frac_fwhm = 1.25, cont_frac_fwhm=1.0,max_frac_fwhm=2.0,
-                        cont_samp=30, niter_cont=3,nonlinear_counts=1e10, debug=False):
+                        cont_samp=30, niter_cont=3,nonlinear_counts=1e10, min_frac_med_width=0.5,
+                        min_nlines_med_width=5, debug=False):
     """
     Simple wrapper to arc.detect_lines.
     See that code for docs
@@ -335,6 +356,12 @@ def arc_lines_from_spec(spec, sigdetect=10.0, fwhm=4.0,
         niter_cont:
         nonlinear_counts (float, optional):
             Counts where the arc is presumed to go non-linear
+        min_frac_med_width (float, optional):
+            Minimum Gaussian sigma of a line, as a fraction of the median
+            sigma of the lines; see :func:`~pypeit.core.arc.detect_lines`.
+        min_nlines_med_width (int, optional):
+            Minimum number of lines for the ``min_frac_med_width`` cut to be
+            applied; see :func:`~pypeit.core.arc.detect_lines`.
         debug:
 
     Returns:
@@ -348,6 +375,7 @@ def arc_lines_from_spec(spec, sigdetect=10.0, fwhm=4.0,
         spec, sigdetect = sigdetect, fwhm=fwhm, fit_frac_fwhm=fit_frac_fwhm,
         cont_frac_fwhm=cont_frac_fwhm, max_frac_fwhm=max_frac_fwhm,
         cont_samp=cont_samp,niter_cont = niter_cont, nonlinear_counts = nonlinear_counts,
+        min_frac_med_width=min_frac_med_width, min_nlines_med_width=min_nlines_med_width,
         debug=debug)
     all_tcent = tcent[w]
     all_ecent = centerr[w]
@@ -496,12 +524,23 @@ def get_xcorr_arc(inspec1, sigdetect=5.0, input_thresh=None,
         `numpy.ndarray`_: Synthetic arc spectrum to be used for
         cross-correlations, shape = (nspec,)
 
+    Notes:
+        The lines are detected without the median-width floor of
+        :func:`~pypeit.core.arc.detect_lines` (``min_frac_med_width=0``).
+        The cross-correlations used by
+        :func:`~pypeit.core.wavecal.autoid.full_template` and
+        :func:`~pypeit.core.wavecal.autoid.reidentify` are very sensitive to
+        the set of lines in the synthetic arc; this keeps that set the same as
+        in previous versions.
+
     """
 
-    # Run line detection to get the locations and amplitudes of the lines
+    # Run line detection to get the locations and amplitudes of the lines.
+    # The median-width floor is not applied: the cross-correlations of
+    # full_template are very sensitive to which lines enter the synthetic arc.
     tampl1, tampl1_cont, tcent1, twid1, centerr1, w1, arc1, nsig1 = arc.detect_lines(
-        inspec1, sigdetect=sigdetect, input_thresh=input_thresh, 
-        fwhm=fwhm, cont_subtract=cont_sub, debug=debug)
+        inspec1, sigdetect=sigdetect, input_thresh=input_thresh,
+        fwhm=fwhm, cont_subtract=cont_sub, min_frac_med_width=0., debug=debug)
 
     ampl = tampl1 if use_raw_arc else tampl1_cont
 
@@ -629,7 +668,7 @@ def xcorr_shift(inspec1, inspec2, percent_ceil=50.0, use_raw_arc=False, sigdetec
     # Find the peak
     tampl_true, tampl, pix_max, twid, centerr, ww, arc_cont, nsig = arc.detect_lines(
         corr_norm, sigdetect=3.0, fit_frac_fwhm=1.5, fwhm=5.0,
-        cont_frac_fwhm=1.0, cont_samp=30, nfind=1,
+        cont_frac_fwhm=1.0, cont_samp=30, nfind=1, min_frac_med_width=0.,
         cont_subtract=cont_subtract)
 
     corr_max = np.interp(pix_max, np.arange(lags.shape[0]),corr_norm)
