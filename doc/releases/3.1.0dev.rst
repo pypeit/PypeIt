@@ -11,7 +11,10 @@ Breaking Changes
 Documentation Updates
 ---------------------
 
-- placeholder
+- Added a "Minimum line width" section to the wavelength-calibration
+  documentation (:ref:`wvcalib-min-width`), describing the new
+  ``min_frac_med_width`` and ``min_nlines_med_width`` parameters and when to
+  lower the cut (undersampled arc lines).
 
 
 Dependency Changes
@@ -29,8 +32,8 @@ Functionality/Performance Improvements and Additions
   detected arc lines slightly (about 2%, mostly in echelle data) and can change
   the line identifications of the wavelength calibration.  The cut is
   controlled by the new ``[calibrations][wavelengths] min_frac_med_width``
-  (0 disables it) and ``min_nlines_med_width`` parameters.  See
-  "Under-the-hood Improvements".
+  (0 disables it) and ``min_nlines_med_width`` parameters; see
+  :ref:`wvcalib-min-width` and "Under-the-hood Improvements".
 - The spectral flexure correction is faster: the FWHM of the archived sky
   spectrum is now measured once per sky file instead of once per slit/object
   (about 8% of a serial Keck/DEIMOS 600ZD reduction).  See "Under-the-hood
@@ -100,7 +103,7 @@ Under-the-hood Improvements
   archived arc spectrum of :func:`~pypeit.core.wavecal.autoid.match_to_arxiv`
   (used to re-identify failed echelle orders).  Over the
   development-suite arc spectra it removes 2% of the lines (most strongly in
-  echelle data), nearly all outside the final wavelength fits.
+  echelle data), most of them outside the final wavelength fits.
 - :func:`~pypeit.core.arc.fit_arcspec` no longer raises on fit windows that
   contain non-finite pixels (they are skipped), and fits that return
   non-finite parameters are now flagged with the -999 sentinel instead of
