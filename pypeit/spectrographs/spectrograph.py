@@ -2701,24 +2701,26 @@ class Spectrograph:
         """
         return {}
 
-    def qlview_display_image(self, raw_path):
+    def qlview_display_image(self, raw_path, det=1):
         """
         Construct the image of a raw file displayed by the quicklook viewer.
 
         The image must be in the same coordinate frame as the
         :class:`~pypeit.slittrace.SlitTraceSet` objects produced by the
         reduction, so that slit overlays are registered correctly.  By default,
-        the first detector is processed with the ``biasframe`` parameters
+        the selected detector is processed with the ``biasframe`` parameters
         (overscan subtraction, trimming, and re-orientation only).
 
         Args:
             raw_path (:obj:`str`, `Path`_):
                 Path to the raw file.
+            det (:obj:`int`, optional):
+                1-indexed detector number. Defaults to the first detector.
 
         Returns:
             `numpy.ndarray`_: 2D image with shape ``(nspec, nspat)``.
         """
         from pypeit.images import buildimage
         par = self.default_pypeit_par()['calibrations']['biasframe']
-        img = buildimage.buildimage_fromlist(self, 1, par, [str(raw_path)], mosaic=False)
+        img = buildimage.buildimage_fromlist(self, det, par, [str(raw_path)], mosaic=False)
         return img.image

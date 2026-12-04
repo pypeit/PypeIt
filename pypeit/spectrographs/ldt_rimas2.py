@@ -140,6 +140,131 @@ class LDTRIMASSpectrograph(spectrograph.Spectrograph):
         self.arm = None
         self.decker = None
 
+    def qlview_raw_columns(self):
+        """
+        Return RIMAS raw-file browser columns.
+
+        Returns
+        -------
+        list of tuple
+            Display labels and keys returned by :meth:`qlview_raw_info`.
+        """
+        return [
+            ('Object', 'OBJNAME'), ('Img Type', 'idname'), ('Arm', 'arm'),
+            ('Disperser', 'dispname'), ('Slit', 'decker'), ('Filter', 'FILTER3'),
+            ('Binning', 'binning'), ('Exp Time', 'exptime'), ('Dither', 'DITHTYP'),
+            ('Dither Pos', 'dithpos')
+        ]
+
+    def _qlview_compound_meta(self, hdr, key):
+        """
+        Read compound metadata without failing on incomplete browser headers.
+
+        Parameters
+        ----------
+        hdr : :class:`astropy.io.fits.Header`
+            Primary FITS header.
+        key : str
+            Compound metadata key.
+
+        Returns
+        -------
+        object
+            Metadata value, or ``N/A`` if missing or invalid.
+        """
+        try:
+            value = self.compound_meta([hdr], key)
+        except (KeyError, IndexError, TypeError, ValueError, PypeItError):
+            return 'N/A'
+        return 'N/A' if value is None else value
+
+    def qlview_raw_info(self, hdr):
+        """
+        Read RIMAS raw-file metadata for the quicklook viewer.
+
+        Parameters
+        ----------
+        hdr : :class:`astropy.io.fits.Header`
+            Primary raw-file header.
+
+        Returns
+        -------
+        dict
+            Browser metadata, using the reduction's effective exposure time,
+            normalized slit name, and dither position. Missing values are
+            shown as ``N/A``.
+        """
+        info = self.qlview_reduced_info(hdr)
+        info.update({key: hdr.get(key, 'N/A') for key in ['OBJNAME', 'FILTER3', 'DITHTYP']})
+        info.update({
+            key: self._qlview_compound_meta(hdr, key)
+            for key in ['idname', 'binning', 'exptime', 'dithpos']
+        })
+        return info
+
+    def qlview_reduced_columns(self):
+        """
+        Return RIMAS calibration and reduced-file browser columns.
+
+        Returns
+        -------
+        list of tuple
+            Display labels and PypeIt configuration keys, also used when
+            reading calibration-directory setup blocks.
+        """
+        return [('Arm', 'arm'), ('Disperser', 'dispname'), ('Slit', 'decker')]
+
+    def qlview_reduced_info(self, hdr):
+        """
+        Read the RIMAS configuration from propagated raw header cards.
+
+        Parameters
+        ----------
+        hdr : :class:`astropy.io.fits.Header`
+            Primary header of a reduced FITS file.
+
+        Returns
+        -------
+        dict
+            Arm, arm-specific disperser, and normalized slit name. Missing
+            values are shown as ``N/A``.
+        """
+        arm = hdr.get('CAMNAME', 'N/A')
+        dispname = 'N/A'
+        if arm in ['YJ', 'HK']:
+            dispname = self._qlview_compound_meta(hdr, 'dispname')
+        return {
+            'arm': arm, 'dispname': dispname,
+            'decker': self._qlview_compound_meta(hdr, 'decker')
+        }
+
+    def qlview_display_image(self, raw_path):
+        """
+        Process the detector arm stored in a RIMAS raw file for display.
+
+        Parameters
+        ----------
+        raw_path : str or pathlib.Path
+            Raw FITS file to display.
+
+        Returns
+        -------
+        :class:`numpy.ndarray`
+            Image in the slit-calibration coordinate frame. YJ uses DET01;
+            HK uses DET02. The spectral flip follows the arm and disperser.
+
+        Raises
+        ------
+        PypeItError
+            If ``CAMNAME`` does not identify the YJ or HK arm.
+        """
+        with astropy.io.fits.open(raw_path) as hdu:
+            arm = hdu[0].header.get('CAMNAME')
+        if arm not in ['YJ', 'HK']:
+            raise PypeItError(f'Cannot display RIMAS file with CAMNAME={arm!r}.')
+        det = 1 if arm == 'YJ' else 2
+        return super().qlview_display_image(raw_path, det=det)
+
     def get_detector_par(
         self, det: int, hdu: astropy.io.fits.HDUList | None = None
     ) -> detector_container.DetectorContainer:
@@ -1355,6 +1480,8 @@ class LDTRIMASVphSpectrograph(LDTRIMASSpectrograph):
     """
 
     name = "ldt_rimas_vph"
+    qlview_supported = True
+    qlview_label = 'LDT/RIMAS VPH'
     comment = "LDT Rapid infrared IMAger Spectrometer, VPH Gratings"
     pypeline = "MultiSlit"
 
@@ -1835,6 +1962,8 @@ class LDTRIMASGrismSpectrograph(LDTRIMASSpectrograph):
     """
 
     name = "ldt_rimas_grism"
+    qlview_supported = True
+    qlview_label = 'LDT/RIMAS Grism'
     comment = "LDT Rapid infrared IMAger Spectrometer, Med-Res Echelle Grism"
     pypeline = "Echelle"
     ech_fixed_format = True

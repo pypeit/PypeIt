@@ -29,7 +29,10 @@ Functionality/Performance Improvements and Additions
 Instrument-specific Updates
 ---------------------------
 
-- placeholder
+- Added LDT/RIMAS VPH and grism modes to the QuickLook Viewer, with
+  configuration and dither metadata and arm-specific raw-image display.
+  Instrument matching no longer guesses a mode when several supported
+  spectrographs share the same ``INSTRUME`` keyword.
 
 
 Script Changes
