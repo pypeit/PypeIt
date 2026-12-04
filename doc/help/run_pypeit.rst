@@ -3,11 +3,11 @@
     $ run_pypeit -h
     usage: run_pypeit [-h] [-v VERBOSITY] [--log_file LOG_FILE]
                       [--log_level LOG_LEVEL] [-r REDUX_PATH] [-m] [-s] [-o] [-c]
-                      [--ncpu NCPU]
+                      [--calib_groups GROUPS] [--ncpu NCPU]
                       pypeit_file
     
     PypeIt: The Python Spectroscopic Data Reduction Pipeline
-    Version 3.0.0
+    Version 2.0.2.dev1414+g023f301cb.d20261028
     
     Available spectrographs include:
         aat_uhrf, apf_levy, arc_arces, arc_kosmos, arc_tspec, bok_bc,
@@ -61,6 +61,11 @@
                             --modules=RC,SlitWavelength &"
       -o, --overwrite       Overwrite any existing files/directories
       -c, --calib_only      Only run on calibrations
+      --calib_groups, --calib-groups GROUPS
+                            Run only these calibration groups. Use comma-separated
+                            IDs and inclusive ranges, e.g. 8-10,13 runs groups 8, 9,
+                            10, and 13. Applies to calibration-only and full
+                            reductions.
       --ncpu NCPU           Number of CPUs to use. Overrides the [rdx] ncpu
                             parameter. The default (None) uses the parameter value,
                             which itself defaults to 1 (fully serial). With ncpu >
