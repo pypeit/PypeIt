@@ -5,7 +5,34 @@ Version 3.1.0dev
 Breaking Changes
 ----------------
 
-- placeholder
+- PypeIt no longer uses a remote-control connection to a separately launched
+  ``ginga``.  All displays (``pypeit_show_2dspec``, ``pypeit_view_fits``,
+  ``pypeit_show_1dspec``, the ``pypeit_chk_*`` scripts, ``run_pypeit
+  --show``, and the debugging displays) are shown in the *PypeIt viewer*, a
+  long-lived ``ginga`` window started with the new ``pypeit_ginga`` script, or
+  automatically by the first script that needs it; see
+  :ref:`pypeit_ginga_viewer`.  There is no need to start ``ginga
+  --modules=RC,SlitWavelength`` before running PypeIt.  The display scripts
+  send their options to the viewer, which reads the files itself, and return
+  once the display is done, reporting any problem in the terminal.
+- Debugging displays (e.g., ``run_pypeit --show``) now *pause* the reduction
+  until the user presses **Continue** (or Ctrl+Return) in the PypeIt viewer.
+  Displays do not wait in headless sessions (``QT_QPA_PLATFORM=offscreen``),
+  under ``pytest``, or when ``PYPEIT_VIEWER_NOWAIT=1``.
+- Removed the ``SlitWavelength`` ginga plugin, which was only used to receive
+  images through the remote-control connection.  The wavelength (and, with
+  ``pypeit_show_2dspec --show_wave_rms``, wavelength RMS) readout is still
+  shown, by :class:`~pypeit.display.slitwavelength.SlitImage`.
+- The ``--embed`` options of ``pypeit_show_2dspec`` and ``pypeit_view_fits``
+  have been removed.  The scripts no longer read the data themselves (they are
+  read inside the PypeIt viewer), so there is nothing to inspect in an
+  embedded IPython session.
+- ``pypeit_view_fits``, ``pypeit_show_1dspec`` and ``pypeit_show_pixflat`` now
+  clear the PypeIt viewer before showing their data, like the other display
+  scripts; use ``--no_clear`` to keep the channels already shown.
+- ``pypeit.scripts.show_2dspec.show_trace`` and
+  ``pypeit.display.display.show_1dspec`` have been removed, and
+  ``wave_rms_image`` is now in ``pypeit.display.spec2d_data``.
 
 
 Documentation Updates
@@ -23,7 +50,45 @@ Dependency Changes
 Functionality/Performance Improvements and Additions
 ----------------------------------------------------
 
-- placeholder
+- Much faster ``ginga`` displays.  Images and overlays are no longer sent to a
+  separate ``ginga`` process over its remote-control interface: the PypeIt
+  viewer reads the files itself (e.g., ~0.6 s instead of ~9 s to show a 4k x
+  4k image with its wavelength map), on a background thread, so the window
+  stays responsive.  Because the viewer stays open, later displays do not pay
+  for starting it.  Slit edges and object traces are drawn only for the part
+  of the image in view, with a limited number of vertices, so panning and
+  zooming stay fast.  For more than 200 traces (e.g., the Binospec IFU
+  fibers), traces are only drawn when zoomed in enough to distinguish them;
+  hovering over a trace highlights it and shows its name.
+  ``pypeit_show_2dspec`` therefore now shows the overlays for the Binospec
+  IFU, which were previously skipped.
+- Added the ``Spec2dView``, ``EdgesView``, ``FlatsView``, ``CalibView``,
+  ``TiltsView`` and ``FileView`` ginga plugins, opened by
+  ``pypeit_show_2dspec``, ``pypeit_chk_edges``, ``pypeit_chk_flats``,
+  ``pypeit_show_calib``, ``pypeit_chk_tilts``, and ``pypeit_view_fits``,
+  ``pypeit_show_pixflat`` and ``pypeit_chk_scattlight``, respectively.  Each
+  display has its own panel, which reloads the file (or shows another one
+  in its place), toggles the overlays (e.g., slit edges, object traces,
+  tilt fits) and, for ``pypeit_show_2dspec``, the channels, re-displays the
+  file with different options (e.g. another detector), and lists the slits
+  (or echelle orders):
+  clicking one pans all channels of the display across to it.  The
+  **Help** button shows the help of each panel.  The panels can be made as
+  narrow as you like, and resizing the window only resizes the images.  The
+  **Align channels** button, in the toolbar above the images (or
+  Ctrl+Shift+A), gives all
+  channels with an image of the same shape the pan, zoom, and orientation of
+  the channel in view, e.g. to compare files shown with ``--no_clear``.  See
+  :ref:`pypeit_ginga_viewer`.
+- Added ``pypeit_show_calib``, which shows a single-image calibration file
+  (e.g. Bias, Arc, Dark, Tiltimg) in the PypeIt viewer, optionally with its
+  inverse variance, mask and slit edges.  Edges, Flat and Tilts files are
+  still shown by ``pypeit_chk_edges``, ``pypeit_chk_flats`` and
+  ``pypeit_chk_tilts``.  The documentation now uses it instead of
+  ``ginga <file>``.
+- Added ``pypeit_ginga``, which starts the PypeIt viewer by hand (e.g., on
+  another port, with ``--port``), like ``ginga --modules=RC`` for a plain
+  ``ginga``.
 
 
 Instrument-specific Updates
@@ -35,23 +100,79 @@ Instrument-specific Updates
 Script Changes
 --------------
 
-- placeholder
+- The ``Spec1dView`` panel of ``pypeit_show_1dspec`` has a new "Keys" button
+  that lists the keyboard and mouse shortcuts of the plot; typing 'h' with the
+  cursor on the plot does the same.  The listing now includes the smoothing
+  keys, and the documented ``singlequote`` key (set the X range to the marked
+  region) now works.
+- ``pypeit_show_1dspec`` (and the ``Spec1dView`` ginga plugin) can now show
+  files with a single spectrum (:class:`~pypeit.onespec.OneSpec`), such as the
+  coadds produced by ``pypeit_coadd_1dspec``.  Added
+  :func:`~pypeit.onespec.is_onespec_file` to identify these files.
+- The ``Spec1dView`` panel of ``pypeit_show_1dspec`` has new "Previous" and
+  "Next" arrows to step through the spectra in the file; pressing 'p' and 'n'
+  with the cursor on the plot does the same.
+- ``pypeit_show_2dspec --no_clear``, and the new ``--no_clear`` options of
+  ``pypeit_view_fits``, ``pypeit_show_1dspec``, ``pypeit_show_pixflat``,
+  ``pypeit_show_calib``, ``pypeit_chk_edges``, ``pypeit_chk_flats``,
+  ``pypeit_chk_tilts`` and ``pypeit_chk_scattlight``, add the file to what the
+  PypeIt viewer already shows.  Showing the same file again reuses its
+  channels; channels of another file with the same names are kept, and the
+  new channels get a suffix (e.g., `` (2)``).  ``pypeit_show_1dspec`` shows
+  each file in a channel named after it (or ``--chname``).  The dashboard
+  uses ``--no_clear``, so the spectra viewed from it are collected in one
+  window.
+- All display scripts have a new ``--timeout`` option that sets how long they
+  wait for the PypeIt viewer to finish the display; the viewer finishes it in
+  any case.
+- ``pypeit_chk_edges``, ``pypeit_chk_flats``, ``pypeit_show_calib`` and
+  ``pypeit_chk_tilts`` also look for the slits file in the directory of the
+  calibration file, so moved calibrations still show their slit edges, and
+  report an unreadable slits file as a warning instead of stopping the
+  display.  ``pypeit_chk_flats --type`` now rejects values other than
+  ``pixel``, ``illum`` or ``all``.
+- The Setup GUI now shows raw files with ``pypeit_view_fits``, in the PypeIt
+  viewer.
+- ``pypeit_qlview`` no longer uses a remote-control connection to ``ginga``:
+  it always opens the quicklook viewer in a new window of its own, which the
+  other display scripts do not use, and returns immediately.
 
 
 Testing
 -------
 
-- placeholder
+- Added tests for the level-of-detail ginga overlays
+  (:mod:`~pypeit.display.overlays`), the jobs and requests handled by the
+  PypeIt viewer (:mod:`~pypeit.display.remote_jobs`,
+  :mod:`~pypeit.display.remote`), the recording of debugging displays
+  (:mod:`~pypeit.display.display`), the view plugins
+  (:mod:`~pypeit.display.views`), and the spec2d display helpers
+  (:mod:`~pypeit.display.spec2d_data`).
 
 
 Under-the-hood Improvements
 ---------------------------
 
-- placeholder
+- Added the hidden ``PypeItRemote`` ginga plugin and its client
+  (``pypeit.display.remote``), which let the PypeIt display scripts run
+  their work inside the long-lived PypeIt viewer instead of sending image
+  buffers over the remote-control interface.  The scripts and the viewer
+  talk over a local port (``PYPEIT_GINGA_PORT``, by default 9919), with
+  short JSON requests.  Debugging displays made in other processes are
+  recorded and sent to the viewer through temporary files.
+- ``EdgeTraceSet``, ``FlatImages``, ``WaveTilts`` and ``ScatteredLight`` have
+  new ``ginga_products`` methods that collect what their ``show`` methods
+  display, so that the viewer can show them without going through
+  ``show``.
 
 
 Bug Fixes
 ---------
 
-- placeholder
+- ``pypeit_view_fits --proc --showmask`` failed because it read the
+  bad-pixel mask from the wrong attribute.
+- ``WaveTilts.show`` (``pypeit_chk_tilts``) failed when the Slits file was
+  not found.
+- ``ScatteredLight.show`` (``pypeit_chk_scattlight``) multiplied the stored
+  scattered-light frame by the slit mask in place.
 

@@ -46,9 +46,12 @@ pypeit_show_2dspec
 ------------------
 
 This script displays the sky-subtracted 2D image for a single
-detector in a `ginga`_ RC viewer. It also overlays the slits and any
-objects extracted. It should be called from the reduction directory,
-i.e. above the ``Science/`` folder where the spec2d image is located.
+detector in the PypeIt `ginga`_ viewer (see :ref:`pypeit_ginga_viewer`). It
+also overlays the slits and any objects extracted.  The spec1d file with the
+extracted objects is expected next to the spec2d file, i.e., in the same
+``Science/`` folder.  The data are read inside the viewer, and the script
+returns once they are shown; see :ref:`ginga_viewer_workflow` for the
+``Spec2dView`` control panel.
 
 The script usage can be displayed by calling the script with the
 ``-h`` option:
@@ -62,7 +65,8 @@ Here is a typical call:
     pypeit_show_2dspec Science/spec2d_c17_60L._LRISb_2017Mar20T055336.211.fits
 
 This opens 4 tabs in the `ginga`_ display, one for each of the
-following:
+following.  The tabs are locked together, so panning or zooming one also pans
+or zooms the others.
 
  - Processed image (sciimg-det##)
  - Sky subtracted image (skysub-det##)
@@ -75,7 +79,7 @@ indicate traces for manually extracted objects.
 
 As you mouse around, the readout at the bottom of the viewer shows the
 wavelength (:math:`\lambda`) at the location of the cursor in place of the right
-ascension.
+ascension.  The pan and zoom of all four tabs are linked.
 
 If you include the ``--show_wave_rms`` option, the readout also shows, in place
 of the declination, the RMS of the wavelength solution for the slit (or echelle
@@ -97,6 +101,39 @@ wavelength-calibration diagnostics (e.g., those produced by
 
     Due to a limitation in how `ginga`_ renders the readout labels, the RMS is
     currently labeled ``R`` instead of ``RMS``.
+
+The ``Spec2dView`` tab on the right side of the window lets you:
+
+ - select a different detector or mosaic in the same file,
+
+ - toggle the images (tabs) shown, including the mask; only the image that is
+   toggled is added or removed,
+
+ - toggle the slit-edge and object-trace overlays in all tabs, without
+   reloading the images, and
+
+ - go to a slit (or echelle order) by selecting it in the table of slits,
+   which pans and zooms all tabs to it.
+
+The "Reload" button reads the file again (e.g., after it has been
+re-reduced).  See :ref:`ginga_viewer_workflow` for more details.
+
+For files with many objects (more than 200; e.g., fiber-fed IFUs), the object
+traces are only drawn when the view is zoomed in enough to distinguish them,
+and their names are only drawn when there is enough room for them.  Hover
+the mouse over a trace to highlight it and show its name.
+
+To show a second spec2d file in the same window, call the script again with
+the ``--no_clear`` option:
+
+.. code-block:: console
+
+    pypeit_show_2dspec Science/spec2d_file1.fits
+    pypeit_show_2dspec Science/spec2d_file2.fits --no_clear
+
+The tabs of the second file get a suffix (e.g., ``sciimg-DET01 (2)``), unless
+you choose a prefix for them with ``--prefix``, and the second file has its
+own ``Spec2dView`` tab.
 
 .. warning::
 

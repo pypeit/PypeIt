@@ -1,19 +1,388 @@
 """
-Module to run tests on arcoadd
+Module to run tests on the ginga display tools
 """
+import socket
+import threading
+
 from IPython import embed
 
 import numpy as np
+import pytest
+
+from astropy.io import fits
 from astropy.table import Table
 
+from pypeit import __version__
 from pypeit.display import plugins_available
+from pypeit.display import display
+from pypeit.display import remote
+from pypeit.display import spec2d_data
+from pypeit.display import viewer
+from pypeit.display.spec2d_data import wave_rms_image
 from pypeit.slittrace import SlitTraceSet
-from pypeit.scripts.show_2dspec import wave_rms_image
+
 
 def test_plugin():
     success, report = plugins_available(return_report=True)
     assert success, report
 
+
+class MockViewer:
+    """Minimal stand-in for a ginga viewer used to test the overlays."""
+    def __init__(self, datarect, scale=1.0):
+        self.datarect = datarect
+        self.scale = scale
+
+    def get_datarect(self):
+        return self.datarect
+
+    def get_scale_xy(self):
+        return (self.scale, self.scale)
+
+    def get_window_size(self):
+        return (800, 600)
+
+
+def _traces(ntrace, nspec=4096, spacing=10.):
+    y = np.arange(nspec)
+    return np.column_stack([20 + spacing*i + 2*np.sin(y/500) for i in range(ntrace)])
+
+
+def test_trace_overlay_culls_and_decimates():
+    from pypeit.display.overlays import TraceOverlay
+    trc = _traces(20)
+    overlay = TraceOverlay(trc, labels=[f'T{i}' for i in range(20)], max_vertices=50)
+    # View a region including only some of the traces, and part of the rows
+    objs = overlay.build(MockViewer((0., 1000., 75., 2000.), scale=2.))
+    paths = [o for o in objs if o.kind == 'path']
+    texts = [o for o in objs if o.kind == 'text']
+    # Traces at 20, 30, ..., 80 (plus the margin) are in view
+    assert 5 <= len(paths) < 20
+    assert len(texts) == len(paths)
+    # The number of vertices is limited
+    assert all(len(p.points) <= 52 for p in paths)
+    # Only the rows near the view are drawn
+    assert all(np.min(np.asarray(p.points)[:, 1]) > 900 for p in paths)
+
+
+def test_trace_overlay_level_of_detail():
+    from pypeit.display.overlays import TraceOverlay
+    trc = _traces(300, spacing=7.)
+    vwr = MockViewer((0., 0., 2200., 4096.), scale=0.2)
+    overlay = TraceOverlay(trc, labels=[f'F{i}' for i in range(300)], fontsize=12., owner=vwr)
+    # Zoomed out: only the note is drawn
+    objs = overlay.build(vwr)
+    assert len(objs) == 1 and objs[0].kind == 'text' and '300' in objs[0].text
+    # ... and nothing in other viewers (e.g., the Pan plugin)
+    assert len(overlay.build(MockViewer((0., 0., 2200., 4096.), scale=0.2))) == 0
+    # Zoomed in, but traces too close for labels
+    vwr.datarect, vwr.scale = (500., 1000., 700., 1200.), 1.5
+    objs = overlay.build(vwr)
+    assert len(objs) > 0 and all(o.kind == 'path' for o in objs)
+    # Zoomed in enough to show labels
+    vwr.datarect, vwr.scale = (500., 1000., 600., 1100.), 4.
+    objs = overlay.build(vwr)
+    assert any(o.kind == 'text' for o in objs)
+
+
+def test_trace_overlay_declutter():
+    from pypeit.display.overlays import TraceOverlay
+    # Traces 5 pixels apart; at a scale of 2, labels (fontsize 12) need
+    # ~14.4 screen pixels, so only every other label is drawn
+    trc = _traces(20, spacing=5.)
+    vwr = MockViewer((0., 0., 200., 4096.), scale=2.)
+    overlay = TraceOverlay(trc, labels=[f'T{i}' for i in range(20)], fontsize=12., owner=vwr)
+    texts = [o for o in overlay.build(vwr) if o.kind == 'text']
+    assert 5 <= len(texts) <= 10
+    x = np.sort([t.x for t in texts])
+    assert np.all(np.diff(x) * 2. >= 14.4)
+    # No labels in other viewers
+    other = MockViewer((0., 0., 200., 4096.), scale=2.)
+    assert not any(o.kind == 'text' for o in overlay.build(other))
+
+
+def test_trace_overlay_nearest():
+    from pypeit.display.overlays import TraceOverlay
+    trc = _traces(10)
+    overlay = TraceOverlay(trc, labels=[f'T{i}' for i in range(10)])
+    vwr = MockViewer((0., 0., 200., 4096.), scale=1.)
+    assert overlay.nearest(vwr, trc[1000, 3] + 1., 1000.) == 3
+    assert overlay.nearest(vwr, 1000., 1000.) is None
+    assert overlay.nearest(vwr, trc[0, 3], -100.) is None
+    # The hovered trace is highlighted and labeled
+    overlay.hover = 3
+    objs = overlay.build(vwr)
+    assert any(o.kind == 'path' and o.color == 'cyan' for o in objs)
+    assert any(o.kind == 'text' and o.text == 'T3' and o.color == 'cyan' for o in objs)
+
+
+def test_marker_overlay():
+    from pypeit.display.overlays import MarkerOverlay
+    rng = np.random.default_rng(42)
+    x, y = rng.uniform(0, 1000, size=(2, 20000))
+    overlay = MarkerOverlay(x, y, max_markers=1000)
+    # Only markers in view are selected, at most max_markers
+    indx = overlay.select(MockViewer((0., 0., 500., 500.), scale=4.))
+    assert 0 < indx.size <= 1000
+    assert np.all(x[indx] <= 500) and np.all(y[indx] <= 500)
+    # Zoomed out, at most one marker per screen patch (3 pixels) is selected
+    indx = overlay.select(MockViewer((0., 0., 1000., 1000.), scale=0.1))
+    assert indx.size <= (1000 * 0.1 / 3 + 1)**2
+    cells = np.floor(np.column_stack([x[indx], y[indx]]) * 0.1 / 3).astype(int)
+    assert len(np.unique(cells, axis=0)) == indx.size
+
+
+def test_parse_detname(tmp_path):
+    ofile = tmp_path / 'spec2d_test.fits'
+    hdr = fits.Header()
+    hdr['HIERARCH ALLSPEC2D_DETS'] = 'DET03,MSC01'
+    fits.HDUList([fits.PrimaryHDU(header=hdr)]).writeto(ofile)
+    assert spec2d_data.get_detnames(ofile) == ['DET03', 'MSC01']
+    assert spec2d_data.parse_detname(ofile) == 'DET03'
+    assert spec2d_data.parse_detname(ofile, det=2) == 'DET02'
+    assert spec2d_data.parse_detname(ofile, det='2') == 'DET02'
+    assert spec2d_data.parse_detname(ofile, det='MSC01') == 'MSC01'
+
+
+def test_cuts():
+    rng = np.random.default_rng(42)
+    img = rng.normal(size=(200, 200))
+    gpm = np.ones(img.shape, dtype=bool)
+    lo, hi = spec2d_data._cuts(img, gpm)
+    assert -1.5 < lo < -0.5 and 3.5 < hi < 4.5
+    assert spec2d_data._cuts(img, np.zeros(img.shape, dtype=bool)) is None
+
+
+def test_spec1d_channel_name(tmp_path):
+    from pypeit.display.display import spec1d_channel_name
+    ofile = tmp_path / 'spec1d_b27.fits'
+    # New file
+    assert spec1d_channel_name(ofile, {'Image': None}) == 'spec1d_b27'
+    # File already shown
+    channels = {'spec1d_b27': str(ofile)}
+    assert spec1d_channel_name(ofile, channels) == 'spec1d_b27'
+    # File with the same name in another directory, or channel with the same
+    # name that does not show a spectrum
+    other = tmp_path / 'other' / 'spec1d_b27.fits'
+    assert spec1d_channel_name(other, channels) == 'spec1d_b27 (2)'
+    assert spec1d_channel_name(ofile, {'spec1d_b27': None}) == 'spec1d_b27 (2)'
+    channels['spec1d_b27 (2)'] = str(other)
+    assert spec1d_channel_name(other, channels) == 'spec1d_b27 (2)'
+
+
+def test_show_1dspec_parser():
+    from pypeit.scripts.show_1dspec import Show1DSpec
+    args = Show1DSpec.parse_args(['spec1d.fits'])
+    assert args.clear and args.chname is None
+    args = Show1DSpec.parse_args(['spec1d.fits', '--no_clear', '--chname', 'test'])
+    assert not args.clear and args.chname == 'test'
+
+
+def test_spec2d_make_channel():
+    rng = np.random.default_rng(42)
+    shape = (100, 50)
+    sciimg = rng.normal(size=shape) + 10.
+    gpm = np.ones(shape, dtype=bool)
+    data = spec2d_data.Spec2DDisplay(file=None, detname='DET01', detnames=['DET01'],
+                                     prefix='A_', removetrace=True, sciimg=sciimg,
+                                     skymodel=np.full(shape, 10.), objmodel=None,
+                                     ivarmodel=np.ones(shape), img_gpm=gpm, model_gpm=gpm,
+                                     bpmmask=np.zeros(shape, dtype=np.int16))
+    chan = data.make_channel(0)
+    assert chan.name == 'A_sciimg-DET01' and chan.show_traces and chan.key == 0
+    chan = data.make_channel(1)
+    assert chan.name == 'A_skysub-DET01' and not chan.show_traces
+    assert np.allclose(chan.image, sciimg - 10.)
+    assert data.make_channel(2).cuts == (-5.0, 5.0)
+    # No object model, so no residual image
+    assert data.make_channel(3) is None
+    chan = data.make_channel('mask')
+    assert chan.name == 'A_MASK' and not chan.show_slits
+
+
+def test_viewer_headless():
+    # Smoke test of the in-process viewer.  Under pytest (and without a
+    # display), show() must not wait for the window to be closed.
+    import time
+    rng = np.random.default_rng(42)
+    img = rng.normal(size=(200, 100))
+    waveimg = np.tile(np.linspace(4000., 5000., 200)[:, None], (1, 100))
+    left = np.column_stack([np.full(200, 10.), np.full(200, 50.)])
+    right = left + 30.
+    pv = viewer.get_viewer()
+    vwr, ch = display.show_image(img, chname='test', waveimg=waveimg, cuts=(-1., 1.), clear=True)
+    assert vwr is pv, 'The viewer of this process should be used when it exists'
+    display.show_slits(vwr, ch, left, right, slit_ids=np.array([1, 2]))
+    display.show_trace(vwr, ch, left + 15., np.array(['obj1', 'obj2']))
+    vwr2, ch2 = display.show_image(img, chname='test2', wcs_match=True)
+    assert vwr2 is vwr
+    t = time.perf_counter()
+    display.show()
+    assert time.perf_counter() - t < 30.
+    assert {'test', 'test2'} <= set(vwr.channel_names())
+    # Left edges, right edges, slit IDs, and traces
+    assert len(ch.fitsimage.get_canvas().get_tags_by_tag_pfx(display.TAG_PREFIX)) == 4
+    # The channels are linked
+    ch.fitsimage.set_pan(20., 100.)
+    assert np.allclose(ch2.fitsimage.get_pan()[:2], (20., 100.))
+    # The labels of the running local plugins do not widen the window
+    from qtpy import QtWidgets
+    optray = vwr.shell.gpmon.get_plugin('Operations').w.optray.get_widget()
+    assert optray.sizePolicy().horizontalPolicy() == QtWidgets.QSizePolicy.Policy.Ignored
+
+
+def test_continue_button():
+    pv = viewer.get_viewer()
+    assert pv._continue_btn is not None, 'The viewer should have a Continue button'
+    pv.set_waiting(['check the sky'])
+    assert pv._continue_btn.get_widget().isEnabled(), \
+        'The Continue button should be enabled while a display waits for the user'
+    assert 'check the sky' in pv.shell.w.root.get_widget().windowTitle(), \
+        'The window title should say what the user is asked to check'
+    pv.set_waiting([])
+    assert not pv._continue_btn.get_widget().isEnabled(), \
+        'The Continue button should be disabled when nothing waits'
+
+
+def test_linked_groups():
+    pv = viewer.get_viewer()
+    img = np.zeros((100, 50))
+    for name in ['a1', 'a2', 'b1', 'b2']:
+        display.show_image(img, chname=name, viewer=pv)
+    pv.set_wcs_match('a1', chnames=['a1', 'a2'])
+    pv.set_wcs_match('b1', chnames=['b1', 'b2'])
+    pv.channel('a1').fitsimage.set_pan(10., 20.)
+    pv.channel('b1').fitsimage.set_pan(30., 40.)
+    assert np.allclose(pv.channel('a2').fitsimage.get_pan()[:2], (10., 20.)), \
+        'Channels linked together should pan together'
+    assert np.allclose(pv.channel('b2').fitsimage.get_pan()[:2], (30., 40.)), \
+        'Channels of another display should not follow the first display'
+
+
+def _tilt_table():
+    return Table({'goodpix_spat': [np.array([10., 11.])], 'goodpix_tilt': [np.array([5., 6.])],
+                  'good2dfit_lid': [np.array([0, 0, 1, 1])],
+                  'good2dfit_spat': [np.array([1., 2., 3., 4.])],
+                  'good2dfit_tilt': [np.array([1., 1., 2., 2.])]})
+
+
+def test_record_and_replay(tmp_path):
+    rng = np.random.default_rng(42)
+    img = rng.normal(size=(100, 60))
+    left = np.column_stack([np.full(100, 5.), np.full(100, 35.)])
+    rec = display.RecordingViewer()
+    vwr, ch = display.show_image(img, chname='rec1', cuts=(-1, 1), clear=True, viewer=rec)
+    assert vwr is rec and isinstance(ch, display.RecordedChannel), \
+        'Without a viewer, show_image should only record the display'
+    display.show_slits(vwr, ch, left, left + 20., slit_ids=np.array([1, 2]),
+                       maskdef_ids=np.array([None, 4], dtype=object))
+    display.show_trace(vwr, ch, left + 10., np.array(['obj1', 'obj2']))
+    display.show_points(vwr, ch, [10, 20], [15, 25], legend='pts')
+    display.show_text(vwr, ch, 10., 10., 'hello')
+    display.show_tilts(vwr, ch, _tilt_table())
+    vwr2, ch2 = display.show_image(img, chname='rec2', wcs_match=True, viewer=rec)
+    assert len(rec.ops) == 7, 'Each display call should be recorded'
+
+    manifest = display.write_recorded(rec.ops, tmp_path)
+    pv = viewer.get_viewer()
+    chnames = display.replay_recorded(pv, manifest)
+    assert chnames == ['rec1', 'rec2'], 'The recorded channels should be shown'
+    canvas = pv.channel('rec1').fitsimage.get_canvas()
+    # Left edges, right edges, slit IDs, mask IDs, traces, points, text, and
+    # the tilt markers, lines, and legend
+    assert len(canvas.get_tags_by_tag_pfx(display.TAG_PREFIX)) == 10, \
+        'All recorded overlays should be drawn'
+    assert np.allclose(pv.channel('rec1').fitsimage.get_image().get_data(), img), \
+        'The recorded image should be shown'
+
+
+def test_viewer_round_trip(tmp_path):
+    # Serve requests from the viewer of this process, as pypeit_ginga does
+    pv = viewer.get_viewer()
+    plugin = pv.get_global_plugin('PypeItRemote')
+    plugin.jobs.waiting_callback = pv.set_waiting
+    sock = socket.socket()
+    sock.bind(('127.0.0.1', 0))
+    sock.listen(4)
+    port = sock.getsockname()[1]
+    plugin.serve(sock)
+    try:
+        assert remote.ping(port=port)['version'] == __version__, \
+            'The viewer should answer requests'
+
+        rec = display.RecordingViewer()
+        vwr, ch = display.show_image(np.ones((40, 30)), chname='sent', clear=True, viewer=rec)
+        display.show_slits(vwr, ch, np.full(40, 5.), np.full(40, 20.))
+        manifest = display.write_recorded(rec.ops, tmp_path)
+
+        # The client blocks while the viewer works, so it runs on a thread,
+        # and the GUI events are processed here.
+        result = {}
+        thread = threading.Thread(target=lambda: result.update(status=remote.send_command(
+            'debug', dict(manifest=str(manifest), message='check', wait=True), replace=False,
+            timeout=60., poll_interval=0.02, port=port, start=False)))
+        thread.start()
+        for i in range(1000):
+            pv._update(0.01)
+            if len(plugin.jobs.waiting_jobs()) > 0:
+                break
+        # The viewer is told about the waiting display through the GUI queue
+        pv._update(0.05)
+        assert 'sent' in pv.channel_names(), 'The display sent to the viewer should be shown'
+        assert thread.is_alive(), 'The client should wait for the user to press Continue'
+        assert pv._continue_btn.get_widget().isEnabled(), \
+            'The Continue button should be enabled while the client waits'
+        pv.continue_()
+        while thread.is_alive():
+            pv._update(0.01)
+        assert result['status']['state'] == 'done', \
+            'The client should continue after the user presses Continue'
+    finally:
+        plugin.stop_serving()
+        plugin._thread = None
+
+
+def test_is_onespec_file(tmp_path):
+    from pypeit.onespec import OneSpec, is_onespec_file
+    wave = np.linspace(4000., 5000., 100)
+    spec = OneSpec(wave, wave, np.ones_like(wave), PYP_SPEC='shane_kast_blue',
+                   ivar=np.ones_like(wave), mask=np.ones(wave.size, dtype=int), ext_mode='OPT',
+                   fluxed=False)
+    ofile = tmp_path / 'onespec.fits'
+    spec.to_file(str(ofile), overwrite=True)
+    assert is_onespec_file(ofile)
+    # A file that is not a OneSpec file
+    other = tmp_path / 'other.fits'
+    fits.HDUList([fits.PrimaryHDU(), fits.ImageHDU(np.zeros((2, 2)))]).writeto(other)
+    assert not is_onespec_file(other)
+
+
+def test_spec1d_key_bindings_documented():
+    # The bindings of the spec1d mode must be listed in the text shown by the
+    # "Keys" button of Spec1dView (the docstring of Spec1DMode)
+    import logging
+    # NOTE: Importing the overlays chooses ginga's widget toolkit, which must be
+    # done before importing ginga's plot modes.
+    from pypeit.display import overlays
+    from pypeit.display.pypeit_modes import Spec1DMode, key_bindings_text
+
+    class _Viewer:
+        def get_logger(self):
+            return logging.getLogger('test')
+
+    actions = Spec1DMode(_Viewer(), settings={}).actions
+    text = key_bindings_text()
+    for action, key, description in [('kp_help', 'h', '* h :'),
+                                     ('kp_smooth_more', 's', '* s :'),
+                                     ('kp_smooth_less', 'a', '* a :'),
+                                     ('kp_no_smooth', 'A', '* A (shift + a) :'),
+                                     ('kp_cut_x_range', 'singlequote', '* singlequote :'),
+                                     ('kp_fitting', 'f', '* f :'),
+                                     ('kp_clear_marks', 'c', '* c :'),
+                                     ('kp_next_spec', 'n', '* n :'),
+                                     ('kp_prev_spec', 'p', '* p :')]:
+        assert f'spec1d+{key}' in actions[action], action
+        assert description in text, description
 
 
 def test_wave_rms_image():
@@ -45,3 +414,122 @@ def test_wave_rms_image():
 
     # The image follows the slits when they are shifted for flexure
     assert wave_rms_image(slits, wavesol, flexure=5.)[spec, 43] == 0.2, 'Bad flexure shift'
+
+
+def test_slit_table_selection():
+    pv = viewer.get_viewer()
+    # The plugin modules need the viewer (and its GUI toolkit) to exist
+    import argparse
+    from pypeit.display import remote_handlers
+    display.show_image(np.zeros((200, 600)), chname='slit_table', viewer=pv)
+    ch = pv.channel('slit_table')
+    fi = ch.fitsimage
+    # Slits of different widths: 100 pixels centered at 100, 20 at 310
+    left = np.column_stack([np.full(200, 50.), np.full(200, 300.)])
+    right = left + np.array([100., 20.])
+    state = remote_handlers.ViewState('view_fits', argparse.Namespace(), '/a/file.fits')
+    state.chnames = ['slit_table']
+    state.slits = remote_handlers.SlitTable(left, right, slit_ids=[200, 1000])
+    # Start the plugin as a display does
+    remote_handlers.finish_display(pv.shell, state, plugin_name='FileView', link=False)
+    pv._update(0.05)
+    plugin = ch.opmon.get_plugin('FileView')
+    tv = plugin.w['slits'].get_widget()
+    assert [tv.topLevelItem(i).text(0) for i in range(2)] == ['200', '1000'], \
+        'The slit IDs should be sorted numerically'
+
+    # Zoomed out: the first slit zooms in to the level of the widest slit
+    fi.zoom_fit()
+    fi.set_pan(10., 123.4)
+    fit_scale = fi.get_scale()
+    # Click the row: a new selection, and then the click itself
+    tv.setCurrentItem(tv.topLevelItem(1))
+    tv.itemClicked.emit(tv.topLevelItem(1), 0)
+    pv._update(0.05)
+    assert np.allclose(fi.get_pan()[:2], (310., 123.4)), \
+        'Clicking a slit should pan across to its center, at the same spectral position'
+    scale = fi.get_scale()
+    assert scale > fit_scale, 'Clicking a slit when zoomed out should zoom in'
+
+    tv.setCurrentItem(tv.topLevelItem(0))
+    tv.itemClicked.emit(tv.topLevelItem(0), 0)
+    pv._update(0.05)
+    assert np.allclose(fi.get_pan()[:2], (100., 123.4)), 'Clicking another slit should pan to it'
+    assert np.isclose(fi.get_scale(), scale), 'The zoom should be the same for all slits'
+
+    fi.scale_to(2*scale, 2*scale)
+    fi.set_pan(0., 50.)
+    tv.itemClicked.emit(tv.topLevelItem(0), 0)
+    pv._update(0.05)
+    assert np.allclose(fi.get_pan()[:2], (100., 50.)), \
+        'Clicking the selected slit should pan back to it'
+    assert np.isclose(fi.get_scale(), 2*scale), 'A closer zoom set by the user should be kept'
+
+
+def test_panel_sizing():
+    pv = viewer.get_viewer()
+    from qtpy import QtWidgets
+    pane = pv.shell.ds.get_ws('right').get_widget()
+    while not isinstance(pane.parentWidget(), QtWidgets.QSplitter):
+        pane = pane.parentWidget()
+    splitter = pane.parentWidget()
+    pv.shell.w.root.resize(1400, 800)
+    pv._update(0.1)
+    left, main, _ = splitter.sizes()
+    splitter.setSizes([left, sum(splitter.sizes()) - left - 100, 100])
+    pv._update(0.1)
+    assert splitter.sizes()[2] == 100, \
+        'The right panel should be as narrow as the user likes, whatever its tabs hold'
+    sizes = splitter.sizes()
+    pv.shell.w.root.resize(1600, 800)
+    pv._update(0.1)
+    assert splitter.sizes()[0] == sizes[0] and splitter.sizes()[2] == sizes[2], \
+        'Resizing the window should only change the width of the images'
+
+
+def test_align_channels():
+    pv = viewer.get_viewer()
+    pv.clear_all()
+    for name in ['al_a1', 'al_a2', 'al_b1', 'al_b2']:
+        display.show_image(np.zeros((100, 50)), chname=name, viewer=pv)
+    display.show_image(np.zeros((300, 80)), chname='al_c', viewer=pv)
+    # Two displays, each with its channels linked
+    pv.set_wcs_match('al_a1', chnames=['al_a1', 'al_a2'])
+    pv.set_wcs_match('al_b1', chnames=['al_b1', 'al_b2'])
+    ref = pv.channel('al_a1').fitsimage
+    ref.transform(False, False, True)
+    ref.scale_to(3., 3.)
+    ref.set_pan(20., 70.)
+    c_pan = pv.channel('al_c').fitsimage.get_pan()[:2]
+    aligned = pv.align_channels('al_a1')
+    pv._update(0.05)
+    assert sorted(aligned) == ['al_a2', 'al_b1', 'al_b2'], \
+        'All channels with an image of the same shape should be aligned'
+    assert pv._align_btn is not None, 'The channel toolbar should have an Align channels button'
+    for name in ['al_b1', 'al_b2']:
+        fi = pv.channel(name).fitsimage
+        assert np.allclose(fi.get_pan()[:2], (20., 70.)) and np.isclose(fi.get_scale(), 3.) \
+                and fi.get_transforms()[2], \
+            'The pan, zoom, and orientation of the channel in view should be copied'
+    assert np.allclose(pv.channel('al_c').fitsimage.get_pan()[:2], c_pan), \
+        'A channel with an image of another shape should not be changed'
+    ref.set_pan(5., 5.)
+    assert np.allclose(pv.channel('al_b1').fitsimage.get_pan()[:2], (20., 70.)), \
+        'Aligning should not link the channels of different displays'
+    pv.channel('al_b1').fitsimage.set_pan(30., 40.)
+    assert np.allclose(pv.channel('al_b2').fitsimage.get_pan()[:2], (30., 40.)), \
+        'The channels of a display should stay linked after aligning'
+    assert np.allclose(pv.channel('al_a1').fitsimage.get_pan()[:2], (5., 5.)), \
+        'Moving an aligned display should not move the reference'
+
+    # The key aligns all channels with the channel in view
+    from qtpy import QtCore
+    from qtpy.QtTest import QTest
+    pv.shell.change_channel('al_a1')
+    pv._update(0.05)
+    QTest.keyClick(ref.get_widget(), QtCore.Qt.Key.Key_A,
+                   QtCore.Qt.KeyboardModifier.ControlModifier
+                   | QtCore.Qt.KeyboardModifier.ShiftModifier)
+    pv._update(0.05)
+    assert np.allclose(pv.channel('al_b1').fitsimage.get_pan()[:2], (5., 5.)), \
+        f'{pv.align_key} should align the channels'

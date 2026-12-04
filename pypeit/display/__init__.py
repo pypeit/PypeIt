@@ -1,5 +1,5 @@
 """
-Register the ginga global plugin(s).
+Register the ginga plugins.
 """
 import os.path
 from importlib import metadata
@@ -7,7 +7,8 @@ import numpy
 
 from ginga.misc.Bunch import Bunch
 
-required_plugins = ['SlitWavelength', 'Spec1dView', 'QLView']
+required_plugins = ['Spec1dView', 'QLView', 'PypeItRemote', 'Spec2dView', 'EdgesView',
+                    'FlatsView', 'CalibView', 'TiltsView', 'FileView']
 
 def plugins_available(return_report=False):
     available_plugins = []
@@ -25,15 +26,26 @@ def plugins_available(return_report=False):
                    f'Missing plugins: {numpy.asarray(required_plugins)[numpy.logical_not(indx)]}',)
     return result
 
-def setup_SlitWavelength():
-    return Bunch(path=os.path.join(os.path.split(__file__)[0], 'slitwavelength.py'),
-                 module='slitwavelength', klass='SlitWavelength',
-                 ptype='global', workspace='right', start=False,
-                 category='PypeIt', menu='SlitWavelength', tab='SlitWavelength')
+def pypeit_plugin_specs():
+    """
+    Return the specifications of all PypeIt ginga plugins.
+
+    These are added directly to the PypeIt viewer (see
+    :mod:`pypeit.display.viewer`), so the viewer does not depend on the
+    entry points registered when PypeIt is installed.
+
+    Returns
+    -------
+    :obj:`list`
+        List of ``ginga.misc.Bunch.Bunch`` plugin specifications.
+    """
+    return [setup_Spec1dView(), setup_QLView(), setup_PypeItRemote(), setup_Spec2dView(),
+            setup_EdgesView(), setup_FlatsView(), setup_CalibView(), setup_TiltsView(),
+            setup_FileView()]
 
 def setup_Spec1dView():
     return Bunch(path=os.path.join(os.path.split(__file__)[0], 'spec1dview.py'),
-                 module='spec1dview', klass='Spec1dView',
+                 name='Spec1dView', module='spec1dview', klass='Spec1dView',
                  ptype='local', workspace='right', start=False,
                  category='PypeIt', menu='Spec1dView', tab='Spec1dView')
 
@@ -41,3 +53,31 @@ def setup_QLView():
     return Bunch(module='pypeit.display.qlview.qlview', klass='QLView',
                  ptype='local', workspace='right', start=False,
                  category='PypeIt', menu='QLView', tab='QLView')
+
+def setup_PypeItRemote():
+    return Bunch(module='pypeit.display.pypeit_remote', klass='PypeItRemote',
+                 name='PypeItRemote', ptype='global', hidden=True, start=False,
+                 category='PypeIt')
+
+def _view_spec(name):
+    """Specification of one of the view plugins in :mod:`pypeit.display.views`."""
+    return Bunch(module='pypeit.display.views', klass=name, name=name, ptype='local',
+                 workspace='right', start=False, category='PypeIt', menu=name, tab=name)
+
+def setup_Spec2dView():
+    return _view_spec('Spec2dView')
+
+def setup_EdgesView():
+    return _view_spec('EdgesView')
+
+def setup_FlatsView():
+    return _view_spec('FlatsView')
+
+def setup_CalibView():
+    return _view_spec('CalibView')
+
+def setup_TiltsView():
+    return _view_spec('TiltsView')
+
+def setup_FileView():
+    return _view_spec('FileView')
