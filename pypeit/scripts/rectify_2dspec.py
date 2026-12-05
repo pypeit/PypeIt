@@ -56,7 +56,7 @@ class Rectify2DSpec(scriptbase.ScriptBase):
             for detname in detnames:
                 log.info(f'DETECTOR: {detname}')
                 spec2d = spec2dobj.Spec2DObj.from_file(spec2file, detname, chk_version=chk_version)
-                slitmask = spec2d.slits.slit_img(flexure=spec2d.sci_spat_flexure)
+                slitmask = spec2d.slits.slit_img(spat_flexure=spec2d.sci_spat_flexure)
                 slit_ids = spec2d.slits.spat_id
                 # this is just to print useful info in the terminal
                 slitord_ids = spec2d.slits.slitord_id
@@ -170,6 +170,9 @@ class Rectify2DSpec(scriptbase.ScriptBase):
                     embed(header=f">>> Rectify2DSpec: useful variables are image_rect, waveimg_rect, wavegrid_image")
 
                 # Rotate if desired
+                # NOTE: FITS pixel numbers start at 1, so CRPIX = 1 refers to
+                # the first pixel, whose wavelength is wave_grid_mid[0] (and
+                # whose spatial coordinate is 0)
                 if not args.no_rot:
                     image_rect = np.rot90(image_rect)
                     # Create HDU with WCS header
@@ -177,12 +180,12 @@ class Rectify2DSpec(scriptbase.ScriptBase):
                     hdu.header['CTYPE1'] = 'LAMBDA   '
                     hdu.header['CUNIT1'] = 'Angstrom'
                     hdu.header['CDELT1'] = dsamp
-                    hdu.header['CRPIX1'] = 0
+                    hdu.header['CRPIX1'] = 1
                     hdu.header['CRVAL1'] = wave_grid_mid[0]
                     hdu.header['CTYPE2'] = 'LINEAR  '
                     hdu.header['CUNIT2'] = 'pixel'
                     hdu.header['CDELT2'] = 1.
-                    hdu.header['CRPIX2'] = 0
+                    hdu.header['CRPIX2'] = 1
                     hdu.header['CRVAL2'] = 0.
                 else:
                     # Create HDU with WCS header
@@ -190,12 +193,12 @@ class Rectify2DSpec(scriptbase.ScriptBase):
                     hdu.header['CTYPE1'] = 'LINEAR  '
                     hdu.header['CUNIT1'] = 'pixel'
                     hdu.header['CDELT1'] = 1.
-                    hdu.header['CRPIX1'] = 0
+                    hdu.header['CRPIX1'] = 1
                     hdu.header['CRVAL1'] = 0.
                     hdu.header['CTYPE2'] = 'LAMBDA   '
                     hdu.header['CUNIT2'] = 'Angstrom'
                     hdu.header['CDELT2'] = dsamp
-                    hdu.header['CRPIX2'] = 0
+                    hdu.header['CRPIX2'] = 1
                     hdu.header['CRVAL2'] = wave_grid_mid[0]
                 # Add other keywords
                 hdu.header['NSPEC'] = nspec_rect
