@@ -373,6 +373,15 @@ respectively used (see `Alternate sky models`_ for all sky models).
 Narrow sky emission lines dominate the analysis, but other features
 can affect the cross-correlation.
 
+Because the correction relies on sky emission lines, it is not reliable for
+frames whose sky has no such lines, e.g., frames taken in twilight, where the
+sky is dominated by scattered sunlight.  The code does not check whether the
+peak of the cross-correlation is real, so these frames can be assigned
+spurious shifts of up to ``spec_maxshift`` pixels without a warning.  For such
+frames, set ``spec_method = skip`` and rely on the wavelength solution of the
+arc frames, or check the result against known absorption features (e.g., the
+solar H\ :math:`\alpha` line and the Ca II triplet).
+
 The maximum allowable spectral shift (in pixels) is set using the ``spec_maxshift``
 :ref:`flexurepar`, where the default is 20 pixels.  If a spectrum
 is measured to have a shift greater than this value, the parameter ``excessive_shift``
