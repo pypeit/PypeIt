@@ -172,6 +172,12 @@ Under-the-hood Improvements
   now optional.  The new
   :func:`~pypeit.spectrographs.spectrograph.Spectrograph.rawfile_basename`
   method allows spectrographs to customize the root name.
+- New :func:`~pypeit.spectrographs.spectrograph.Spectrograph.reduction_slits`
+  and :func:`~pypeit.spectrographs.spectrograph.Spectrograph.set_slit_metadata`
+  hooks, used by :class:`~pypeit.pypeit.PypeIt` to reduce the slits of
+  spectrographs reduced one slit at a time (e.g., JWST/NIRSpec) separately.
+  By default, all the slits of each detector are reduced together, as
+  before.
 
 
 Bug Fixes
@@ -189,4 +195,7 @@ Bug Fixes
   exposure time when they are flux calibrated (e.g., JWST/NIRSpec images in
   MJy), because they do not depend on the exposure time.  Images in detector
   counts are still rescaled when their exposure times differ.
-
+- ``run_pypeit`` with ``-c`` (calibrations only) now honors ``-m``
+  (``--do_not_reuse_calibs``); previously, existing calibration files were
+  always reused.  The same applies to the calibrations run by ``pypeit_ql``
+  with ``--overwrite_calibs``.

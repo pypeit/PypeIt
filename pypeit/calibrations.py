@@ -36,7 +36,6 @@ from pypeit.core import parse
 from pypeit.core import scattlight as core_scattlight
 from pypeit.core import fitting
 from pypeit.core.mosaic import build_image_mosaic
-from pypeit.core.mosaic import build_image_mosaic_transform
 from pypeit.par import pypeitpar
 from pypeit.spectrographs.spectrograph import Spectrograph
 from pypeit import utils
@@ -2520,36 +2519,10 @@ class NIRSpecSlitCalibrations(Calibrations):
         det_img = None
 
         if nimg > 1:
-            # make mosaic
-            # get info about the slit slices
-            ss = self.slit_slices
-            spat_offset = ss[1][2] - ss[0][2]
-            detector_gap = int(_detectors[0]['xgap'])
-
-            # update mosaic transformation now that we have more info
-            rotation = [0., 0.]
-            shape = (image[0].shape[0] + image[1].shape[0] + detector_gap,
-                     np.max([image[0].shape[1], image[1].shape[1]]) + np.abs(spat_offset))
-            if spat_offset >= 0:
-                # Detector nrs2 starts at a larger spatial value than detector nrs1
-                shift = [(float(spat_offset), 0.), (0, float(image[0].shape[0] + detector_gap))]
-            else:
-                # Detector nrs1 starts at larger spatial value than detector nrs2
-                shift = [(0., 0.), (float(np.abs(spat_offset)), float(image[0].shape[0] + detector_gap))]
-
-            msc_sft = [None] * nimg
-            msc_rot = [None] * nimg
-            msc_tfm = [None] * nimg
-            for i in range(nimg):
-                msc_sft[i] = shift[i]
-                msc_rot[i] = rotation[i]
-                msc_tfm[i] = build_image_mosaic_transform(shape, msc_sft[i], msc_rot[i], (1, 1))
-
-            # update
-            if _mosaic is not None:
-                _mosaic.shape = shape
-                _mosaic.shift = np.array(msc_sft)
-                _mosaic.tform = np.array(msc_tfm)
+            # Set the geometry of the mosaic of this slit
+            self.spectrograph.set_slit_mosaic(
+                _mosaic, [img.shape for img in image], self.slit_slices
+            )
 
             # Create images that will track which detector contributes to each pixel in the mosaic.
             det_img = [np.full(img.shape, d.det, dtype=int) for img, d in zip(image, _detectors)]

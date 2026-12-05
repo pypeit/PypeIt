@@ -23,12 +23,12 @@ from pypeit.core import flat
 from pypeit.core import flexure
 from pypeit.core import scattlight
 from pypeit.core.mosaic import build_image_mosaic
-from pypeit.core.mosaic import build_image_mosaic_transform
 from pypeit.images import pypeitimage
 from pypeit import utils
 from pypeit.display import display
 from pypeit import outputfiles
 from pathlib import Path
+
 
 # TODO: I don't understand why we have some of these attributes.  E.g., why do
 # we need both hdu and headarr?
@@ -120,6 +120,30 @@ class RawImage:
         spat_flexure_shift (:obj:`float`):
             The spatial flexure shift in pixels, if calculated
     """
+
+    @staticmethod
+    def _stack_images(images):
+        """
+        Stack per-detector images into a single array.
+
+        Parameters
+        ----------
+        images : :obj:`list`
+            The 2D images, one per detector.
+
+        Returns
+        -------
+        `numpy.ndarray`_
+            A 3D array, if all the images have the same shape; otherwise, a
+            1D object array of the 2D images (e.g., the cutouts of a slit on
+            the two JWST/NIRSpec detectors).
+        """
+        if len(set(np.shape(img) for img in images)) == 1:
+            return np.array(images)
+        out = np.empty(len(images), dtype=object)
+        for i, img in enumerate(images):
+            out[i] = img
+        return out
 
     @staticmethod
     def get_instance(ifile, spectrograph, det):
@@ -952,7 +976,11 @@ class RawImage:
         # NOTE: Using flat.flatfield to effectively multiply image*img_scale is
         # a bit overkill...
         total_flat = flatimages.pixelflat_norm * illum_flat * spec_illum
-        self.img_scale = np.expand_dims(utils.inverse(total_flat), 0)
+        # Include the flat-field correction in the count scaling, which may
+        # already hold another conversion (e.g., from electrons to the image
+        # counts for JWST/NIRSpec)
+        flat_scale = np.expand_dims(utils.inverse(total_flat), 0)
+        self.img_scale = flat_scale if self.img_scale is None else self.img_scale * flat_scale
         self.image[0], flat_bpm = flat.flatfield(self.image[0], total_flat)
         self.steps[step] = True
         return flat_bpm
@@ -976,20 +1004,22 @@ class RawImage:
         if self.steps[step] and not force:
             log.warning('Image was already oriented.')
             return
-        # Orient the image to have blue/red run bottom to top
-        self.image = np.array([self.spectrograph.orient_image(d, i) 
-                               for d,i in zip(self.detector, self.image)])
+        # Orient the image to have blue/red run bottom to top.  The images of
+        # the detectors can have different shapes (e.g., the cutouts of a
+        # JWST/NIRSpec slit); see _stack_images.
+        self.image = self._stack_images([self.spectrograph.orient_image(d, i)
+                                         for d,i in zip(self.detector, self.image)])
         if self.rn2img is not None:
-            self.rn2img = np.array([self.spectrograph.orient_image(d, i)
-                                    for d,i in zip(self.detector, self.rn2img)])
+            self.rn2img = self._stack_images([self.spectrograph.orient_image(d, i)
+                                              for d,i in zip(self.detector, self.rn2img)])
         if self.dq is not None:
-            self.dq = np.array([self.spectrograph.orient_image(d, i)
-                                for d,i in zip(self.detector, self.dq)])
+            self.dq = self._stack_images([self.spectrograph.orient_image(d, i)
+                                          for d,i in zip(self.detector, self.dq)])
         if self.proc_var is not None:
-            self.proc_var = np.array([self.spectrograph.orient_image(d, i)
-                                      for d,i in zip(self.detector, self.proc_var)])
-        self.datasec_img = np.array([self.spectrograph.orient_image(d, i)
-                                     for d,i in zip(self.detector, self.datasec_img)])
+            self.proc_var = self._stack_images([self.spectrograph.orient_image(d, i)
+                                                for d,i in zip(self.detector, self.proc_var)])
+        self.datasec_img = self._stack_images([self.spectrograph.orient_image(d, i)
+                                               for d,i in zip(self.detector, self.datasec_img)])
         self.steps[step] = True
 
     def subtract_bias(self, bias_image, force=False):
@@ -1427,23 +1457,26 @@ class RawImage:
             # Already trimmed
             log.warning('Image was already trimmed.')
             return
-        self.image = np.array([procimg.trim_frame(i, d < 1)
-                               for i, d in zip(self.image, self.datasec_img)])
+        # The trimmed images of the detectors can have different shapes (e.g.,
+        # the cutouts of a JWST/NIRSpec slit); see _stack_images.
+        self.image = self._stack_images([procimg.trim_frame(i, d < 1)
+                                         for i, d in zip(self.image, self.datasec_img)])
         if self.rn2img is not None:
-            self.rn2img = np.array([procimg.trim_frame(r, d < 1)
-                                    for r, d in zip(self.rn2img, self.datasec_img)])
+            self.rn2img = self._stack_images([procimg.trim_frame(r, d < 1)
+                                              for r, d in zip(self.rn2img, self.datasec_img)])
         if self.dq is not None:
-            self.dq = np.array([procimg.trim_frame(dq, d < 1)
-                                for dq, d in zip(self.dq, self.datasec_img)])
+            self.dq = self._stack_images([procimg.trim_frame(dq, d < 1)
+                                          for dq, d in zip(self.dq, self.datasec_img)])
         if self.proc_var is not None:
-            self.proc_var = np.array([procimg.trim_frame(p, d < 1)
-                                      for p, d in zip(self.proc_var, self.datasec_img)])
+            self.proc_var = self._stack_images([procimg.trim_frame(p, d < 1)
+                                                for p, d in zip(self.proc_var, self.datasec_img)])
         # NOTE: This must be done last because the untrimmed image is used for
         # deciding what to trim!
-        self.datasec_img = np.array([procimg.trim_frame(d, d < 1) for d in self.datasec_img])
+        self.datasec_img = self._stack_images([procimg.trim_frame(d, d < 1)
+                                               for d in self.datasec_img])
         self.steps[step] = True
 
-    def build_mosaic(self):
+    def build_mosaic(self, mosaic_shape=None):
         """
         When processing multiple detectors, this remaps the detector data to a mosaic.
 
@@ -1454,11 +1487,24 @@ class RawImage:
         Construction of the mosaic(s) must be done *after* the images have been
         trimmed and oriented to follow the ``PypeIt`` convention.
 
-        This function remaps ``image``, ``datasec_img``, ``rn2img``, ``dark``,
-        ``dark_var``, ``proc_var``, and ``base_var``.  These are all originally
-        calculated in the native detector frame.  Because ``img_scale`` is only
-        related to the flat-field images, it is not remapped because these
-        images are always processed in the mosaic frame.
+        This function remaps ``image``, ``datasec_img``, ``rn2img``, ``dq``,
+        ``dark``, ``dark_var``, ``proc_var``, and ``base_var``, and the
+        bad-pixel mask if it has been created for the individual detectors.
+        These are all originally calculated in the native detector frame.
+        Because ``img_scale`` is only related to the flat-field images, it is
+        not remapped because these images are always processed in the mosaic
+        frame.
+
+        Args:
+            mosaic_shape (:obj:`tuple`, optional):
+                Shape of the output mosaic.  If None, it is determined from the
+                image shapes and the transforms in :attr:`mosaic`, which must
+                then be relative to the first image (see
+                :func:`~pypeit.core.mosaic.build_image_mosaic`), and all the
+                images must have the same shape.  If provided, the transforms
+                must already be in the frame of the output mosaic (e.g., for
+                the cutouts of a JWST/NIRSpec slit, which can have different
+                shapes).
         """
         if self.nimg == 1:
             # NOTE: This also catches cases where the mosaicing has already been
@@ -1474,13 +1520,15 @@ class RawImage:
         # in the mosaic.  These images are created here first *before*
         # `self.image` is mosaiced below. NOTE: This assumes there is no overlap
         # in the detector mosaic (which should be true).
-        self.det_img = np.array([np.full(img.shape, d.det, dtype=int)
-                                    for img,d in zip(self.image, self.detector)])
+        self.det_img = self._stack_images([np.full(img.shape, d.det, dtype=int)
+                                           for img,d in zip(self.image, self.detector)])
 
-        # Transform the image data to the mosaic frame.  This call determines
-        # the shape of the mosaic image and adjusts the relative transforms to
-        # the absolute mosaic frame.
-        self.image, _, _img_npix, _tforms = build_image_mosaic(self.image, self.mosaic.tform, order=self.mosaic.msc_ord)
+        # Transform the image data to the mosaic frame.  If the shape of the
+        # mosaic is not provided, this call determines it and adjusts the
+        # relative transforms to the absolute mosaic frame.
+        self.image, _, _img_npix, _tforms = build_image_mosaic(
+            self.image, self.mosaic.tform, mosaic_shape=mosaic_shape, order=self.mosaic.msc_ord
+        )
         shape = self.image.shape
         # Maintain dimensionality
         self.image = np.expand_dims(self.image, 0)
@@ -1489,15 +1537,21 @@ class RawImage:
         # the need to determine the output mosaic shape and the adjusted
         # transforms.
 
-        # Transform the BPM and maintain its type
-        bpm_type = self.bpm.dtype
-        self._bpm = build_image_mosaic(self.bpm.astype(float), _tforms, mosaic_shape=shape, order=self.mosaic.msc_ord)[0]
-        # Include pixels that have no contribution from the original image in
-        # the bad pixel mask of the mosaic.
-        self._bpm[_img_npix < 1] = 1
-        # np.round helps to deal with cases where the interpolation is performed
-        # and values of adjacent pixels are combined
-        self._bpm = np.expand_dims(np.round(self._bpm).astype(bpm_type), 0)
+        # Transform the BPM and maintain its type.  This is only done if the
+        # BPM has been created for the individual detectors, which is always
+        # the case for RawImage.process; the JWST/NIRSpec BPM is instead
+        # provided in the mosaic frame (see NIRSpecRawImage.process).
+        if self._bpm is not None:
+            bpm_type = self.bpm.dtype
+            self._bpm = build_image_mosaic(
+                self.bpm.astype(float), _tforms, mosaic_shape=shape, order=self.mosaic.msc_ord
+            )[0]
+            # Include pixels that have no contribution from the original image in
+            # the bad pixel mask of the mosaic.
+            self._bpm[_img_npix < 1] = 1
+            # np.round helps to deal with cases where the interpolation is performed
+            # and values of adjacent pixels are combined
+            self._bpm = np.expand_dims(np.round(self._bpm).astype(bpm_type), 0)
 
         # NOTE: The bitmask is set by a combination of pixels without any
         # contributions when creating the image mosaic and when mosaicing the
@@ -1505,34 +1559,30 @@ class RawImage:
         # (e.g., the rn2img mosaic) should be identical.
 
         # Get the pixels associated with each amplifier
-        self.datasec_img = build_image_mosaic(self.datasec_img.astype(float), _tforms,
+        self.datasec_img = build_image_mosaic([d.astype(float) for d in self.datasec_img], _tforms,
                                               mosaic_shape=shape, order=self.mosaic.msc_ord)[0]
         self.datasec_img = np.expand_dims(np.round(self.datasec_img).astype(int), 0)
 
         # Get the pixels associated with each detector
-        self.det_img = build_image_mosaic(self.det_img.astype(float), _tforms,
+        self.det_img = build_image_mosaic([d.astype(float) for d in self.det_img], _tforms,
                                           mosaic_shape=shape, order=self.mosaic.msc_ord)[0]
         self.det_img = np.expand_dims(np.round(self.det_img).astype(int), 0)
 
         # Transform all the variance arrays, as necessary
-        if self.rn2img is not None:
-            self.rn2img = build_image_mosaic(self.rn2img, _tforms, mosaic_shape=shape, order=self.mosaic.msc_ord)[0]
-            self.rn2img = np.expand_dims(self.rn2img, 0)
+        for attr in ['rn2img', 'dark', 'dark_var', 'proc_var', 'base_var']:
+            if getattr(self, attr) is None:
+                continue
+            _img = build_image_mosaic(
+                getattr(self, attr), _tforms, mosaic_shape=shape, order=self.mosaic.msc_ord
+            )[0]
+            setattr(self, attr, np.expand_dims(_img, 0))
+        # The DQ flags are integers: transform them as floats and round them
         if self.dq is not None:
-            self.dq = build_image_mosaic(self.dq.astype(float), _tforms, mosaic_shape=shape, order=self.mosaic.msc_ord)[0]
+            self.dq = build_image_mosaic(
+                [_dq.astype(float) for _dq in self.dq], _tforms, mosaic_shape=shape,
+                order=self.mosaic.msc_ord
+            )[0]
             self.dq = np.expand_dims(np.round(self.dq).astype(int), 0)
-        if self.dark is not None:
-            self.dark = build_image_mosaic(self.dark, _tforms, mosaic_shape=shape, order=self.mosaic.msc_ord)[0]
-            self.dark = np.expand_dims(self.dark, 0)
-        if self.dark_var is not None:
-            self.dark_var = build_image_mosaic(self.dark_var, _tforms, mosaic_shape=shape, order=self.mosaic.msc_ord)[0]
-            self.dark_var = np.expand_dims(self.dark_var, 0)
-        if self.proc_var is not None:
-            self.proc_var = build_image_mosaic(self.proc_var, _tforms, mosaic_shape=shape, order=self.mosaic.msc_ord)[0]
-            self.proc_var = np.expand_dims(self.proc_var, 0)
-        if self.base_var is not None:
-            self.base_var = build_image_mosaic(self.base_var, _tforms, mosaic_shape=shape, order=self.mosaic.msc_ord)[0]
-            self.base_var = np.expand_dims(self.base_var, 0)
 
         # TODO: Mosaicing means that many of the internals are no longer
         # valid/useful.  Specifically, I set ronoise, rawimage, rawdatsec_img,
@@ -1555,8 +1605,8 @@ class NIRSpecRawImage(RawImage):
     """
     Subclass of :class:`RawImage` for JWST NIRSpec data.
 
-    Overrides the variance-image construction, flat-fielding, trimming, and
-    image-processing methods to match the JWST NIRSpec calibration workflow.
+    Overrides the variance-image construction and image-processing methods to
+    match the JWST NIRSpec calibration workflow.
     Rather than estimating the readnoise from overscan regions (NIRSpec rate
     images have none), this class reads the pre-computed ``VAR_RNOISE``
     extension produced by the JWST pipeline and, if requested, adds the
@@ -1579,7 +1629,9 @@ class NIRSpecRawImage(RawImage):
             List of ``(spat_start, spat_end, spec_start, spec_end)`` tuples
             (0-indexed, exclusive end) defining where the slit data lives in
             the full-detector pixel frame, one entry per detector.  Set by
-            :func:`process` and consumed by :func:`trim`.
+            :func:`process` and used by :func:`_set_slit_datasec` (before
+            :func:`trim`) and to set the geometry of the mosaic (see
+            :func:`~pypeit.spectrographs.jwst_nirspec.JWSTNIRSpecSpectrograph.set_slit_mosaic`).
     """
 
     def electrons_per_rate(self, i):
@@ -1643,17 +1695,8 @@ class NIRSpecRawImage(RawImage):
             return out
         # Separate detectors: a constant conversion image for each detector,
         # with the shape of its image
-        out = [np.full(np.shape(img), scale[d.det], dtype=float)
-               for img, d in zip(self.image, self.detector)]
-        if len(set(o.shape for o in out)) == 1:
-            # Same shape for all the detectors: stack them in a 3-D array
-            return np.array(out)
-        # Different shapes: return a 1-D object array of 2-D arrays, as for
-        # the image
-        _out = np.empty(self.nimg, dtype=object)
-        for i in range(self.nimg):
-            _out[i] = out[i]
-        return _out
+        return self._stack_images([np.full(np.shape(img), scale[d.det], dtype=float)
+                                   for img, d in zip(self.image, self.detector)])
 
     def build_rn2img(self, units='e-', digitization=False):
         """
@@ -1693,15 +1736,7 @@ class NIRSpecRawImage(RawImage):
         for i in range(self.nimg):
             # Compute and return the readnoise variance image
             rn2[i] = var_ronoise[i] * self.electrons_per_rate(i)**2
-
-        # Return uniform 3-D array when all shapes match, else 1-D object array.
-        shapes = [r.shape for r in rn2]
-        if len(set(shapes)) == 1:
-            return np.array(rn2)
-        out = np.empty(self.nimg, dtype=object)
-        for i in range(self.nimg):
-            out[i] = rn2[i]
-        return out
+        return self._stack_images(rn2)
 
     def estimate_readnoise(self):
         r"""
@@ -1848,349 +1883,19 @@ class NIRSpecRawImage(RawImage):
         _, dq, _, _, _, _ = self.spectrograph.get_rawimage(self.filename, self.det, keys='DQ')
         if self.nimg == 1:
             dq = np.expand_dims(dq, 0)
+        return self._stack_images([np.asarray(d, dtype=int) for d in dq])
 
-        # Return uniform int array when all shapes match, else 1-D object array.
-        if hasattr(dq, 'ndim') and dq.ndim > 1:
-            return np.array(dq, dtype=int)
-        # dq is a 1-D object array (different shapes per detector)
-        out = np.empty(self.nimg, dtype=object)
+    def _set_slit_datasec(self):
+        """
+        Restrict the data section of each detector to the bounding box of the
+        slit (see :attr:`slit_slices`), such that :func:`trim` keeps only the
+        slit cutout.
+        """
         for i in range(self.nimg):
-            out[i] = np.array(dq[i], dtype=int)
-        return out
-
-
-    def flatfield(self, flatimages, slits=None, force=False, debug=False):
-        """
-        Divide the image by the pixel-flat normalization array.
-
-        Unlike the base-class implementation, this method applies *only* the
-        pixel-flat normalization (``pixelflat_norm``).  Slit-illumination
-        corrections, spectral-response corrections, and spatial-flexure
-        offsets are all handled upstream by the JWST pipeline and are therefore
-        skipped here.
-
-        As in the base class, the flat correction is recorded in the count
-        scaling (:attr:`img_scale`), which already holds the conversion from
-        electrons to image counts (see :func:`counts_per_electron`), and
-        :attr:`rn2img` is kept in detector units (electrons²); the count
-        scaling is applied to the variance in :func:`build_ivar`.
-
-        Args:
-            flatimages (:class:`~pypeit.flatfield.FlatImages`):
-                Flat-field images.  Must contain a non-``None``
-                ``pixelflat_norm`` array.
-            slits (:class:`~pypeit.slittrace.SlitTraceSet`, optional):
-                Not used; present for interface compatibility with the base
-                class.
-            force (:obj:`bool`, optional):
-                Force flat-fielding even if already applied.
-            debug (:obj:`bool`, optional):
-                Not used; present for interface compatibility.
-
-        Returns:
-            `numpy.ndarray`_: Boolean array flagging pixels where
-            ``pixelflat_norm`` was ≤ 0 (``True`` = bad pixel).
-        """
-        step = inspect.stack()[0][3]
-        if self.steps[step] and not force:
-            # Already field flattened
-            log.warning('Image was already flat fielded.')
-            return
-
-        # Check input
-        if flatimages.pixelflat_norm is None:
-            # We cannot do any flat-field correction without a pixel flat (yet)
-            raise PypeItError("Flat fielding desired but not generated/provided.")
-
-        # Apply flat-field correction
-        total_flat = flatimages.pixelflat_norm
-        # The count scaling already holds the conversion from electrons to the
-        # image counts (see process and counts_per_electron)
-        flat_scale = np.expand_dims(utils.inverse(total_flat), 0)
-        self.img_scale = flat_scale if self.img_scale is None else self.img_scale * flat_scale
-        self.image[0], flat_bpm = flat.flatfield(self.image[0], total_flat)
-        self.steps[step] = True
-        return flat_bpm
-
-    def build_ivar(self):
-        """
-        Generate the inverse variance in the image.
-
-        Wraps :func:`~pypeit.core.procimg.base_variance` and
-        :func:`~pypeit.core.procimg.variance_model`.  As in the base class, the
-        shot noise is computed from the image counts, so that the variance of
-        the processed image is consistent with the variance computed downstream
-        from the sky and object models.  Unlike the base class, the dark
-        current is not included: the dark is subtracted by the JWST pipeline,
-        and its noise is included in :attr:`rn2img` by
-        :func:`estimate_readnoise`.
-
-        Returns:
-            `numpy.ndarray`_: The inverse variance of the processed image.
-        """
-        _counts = self.image if self.par['shot_noise'] else None
-        self.base_var = procimg.base_variance(self.rn2img, count_scale=self.img_scale)
-        var = procimg.variance_model(
-            self.base_var, counts=_counts, count_scale=self.img_scale,
-            noise_floor=self.par['noise_floor']
-        )
-        return utils.inverse(var)
-
-    def trim(self, force=False):
-        """
-        Trim image attributes to include only the science data.
-
-        Instead of delegating to the base-class :func:`~RawImage.trim` (which
-        calls ``np.array([procimg.trim_frame(...)])`` and fails when per-detector
-        images have different shapes), this override:
-
-        1. Marks the slit bounding box in :attr:`datasec_img` for each
-           detector using the ``slit_slices`` stored by :func:`process`.
-        2. Calls :func:`~pypeit.core.procimg.trim_frame` on each detector
-           image independently, leaving the trimmed results as a list of
-           2-D arrays (one per detector) rather than a single stacked array.
-
-        Applies to :attr:`image`, :attr:`rn2img` (if it exists),
-        :attr:`dq` (if it exists),
-        :attr:`proc_var` (if it exists), and :attr:`datasec_img`.
-
-        Args:
-            force (:obj:`bool`, optional):
-                Force the image to be trimmed, even if the step log
-                (:attr:`steps`) indicates that it already has been.
-        """
-        step = inspect.stack()[0][3]
-        if self.rawimage is not None and self.image.shape != self.rawimage.shape:
-            self.steps[step] = True
-            log.warning('Image shape does not match raw image.  Assuming it was already trimmed.')
-            return
-        if self.steps[step] and not force:
-            log.warning('Image was already trimmed.')
-            return
-
-        # Mark slit bounding boxes in datasec_img per detector so that
-        # trim_frame removes everything outside the slit region.
-        for i in range(self.nimg):
-            spat_start, spat_end, spec_start, spec_end =  self.slit_slices[i] if i < len(self.slit_slices) else self.slit_slices[0]
+            spat_start, spat_end, spec_start, spec_end = self.slit_slices[i] \
+                    if i < len(self.slit_slices) else self.slit_slices[0]
             self.datasec_img[i] = np.zeros_like(self.datasec_img[i], dtype=int)
             self.datasec_img[i][spec_start:spec_end, spat_start:spat_end] = self.detector[i].det
-
-        self.image = [procimg.trim_frame(i, d < 1) for i, d in zip(self.image, self.datasec_img)]
-        if self.nimg == 1:
-            self.image = np.expand_dims(self.image[0], 0)
-
-        if self.rn2img is not None:
-            self.rn2img = [procimg.trim_frame(r, d < 1) for r, d in zip(self.rn2img, self.datasec_img)]
-            if self.nimg == 1:
-                self.rn2img = np.expand_dims(self.rn2img[0], 0)
-        if self.dq is not None:
-            self.dq = [procimg.trim_frame(dq, d < 1) for dq, d in zip(self.dq, self.datasec_img)]
-            if self.nimg == 1:
-                self.dq = np.expand_dims(self.dq[0], 0)
-        if self.proc_var is not None:
-            self.proc_var = [procimg.trim_frame(p, d < 1) for p, d in zip(self.proc_var, self.datasec_img)]
-            if self.nimg == 1:
-                self.proc_var = np.expand_dims(self.proc_var[0], 0)
-        # NOTE: This must be done last because the untrimmed image is used for
-        # deciding what to trim!
-        self.datasec_img = [procimg.trim_frame(d, d < 1) for d in self.datasec_img]
-        if self.nimg == 1:
-            self.datasec_img = np.expand_dims(self.datasec_img[0], 0)
-
-        self.steps[step] = True
-
-    def orient(self, force=False):
-        """
-        Orient image attributes such that they follow the ``PypeIt`` convention
-        with spectra running blue (down) to red (up) and with orders decreasing
-        from high (left) to low (right).
-
-        Applies in-place to :attr:`image`, :attr:`rn2img` (if set),
-        :attr:`dq` (if set),
-        :attr:`proc_var` (if set), and :attr:`datasec_img`.
-
-        .. note::
-
-            This overrides the base-class implementation because, after
-            :func:`trim`, each image attribute is stored as a Python *list*
-            of per-detector 2-D arrays rather than a stacked NumPy array.
-            The base-class orient operates on stacked arrays and would fail
-            here.
-
-        Args:
-            force (:obj:`bool`, optional):
-                Force the image to be re-oriented, even if the step log
-                (:attr:`steps`) indicates that it already has been.
-        """
-        step = inspect.stack()[0][3]
-        # Check if already oriented
-        if self.steps[step] and not force:
-            log.warning('Image was already oriented.')
-            return
-
-        if self.nimg == 1:
-            super().orient(force=force)
-        else:
-            # Orient the image to have blue/red run bottom to top
-            self.image = [self.spectrograph.orient_image(d, i)
-                                   for d, i in zip(self.detector, self.image)]
-            if self.rn2img is not None:
-                self.rn2img = [self.spectrograph.orient_image(d, i)
-                                        for d, i in zip(self.detector, self.rn2img)]
-            if self.dq is not None:
-                self.dq = [self.spectrograph.orient_image(d, i)
-                                    for d, i in zip(self.detector, self.dq)]
-            if self.proc_var is not None:
-                self.proc_var = [self.spectrograph.orient_image(d, i)
-                                          for d, i in zip(self.detector, self.proc_var)]
-            self.datasec_img = [self.spectrograph.orient_image(d, i)
-                                         for d, i in zip(self.detector, self.datasec_img)]
-        self.steps[step] = True
-
-    def build_mosaic(self):
-        """
-        Resample per-detector NIRSpec images into a single mosaic.
-
-        This is a NIRSpec-specific override of the base-class
-        :func:`~RawImage.build_mosaic`.  Unlike the base class, which relies
-        on pre-computed mosaic transforms stored in :attr:`mosaic`, this
-        method derives the mosaic geometry directly from the slit bounding
-        boxes in :attr:`slit_slices`, so that per-detector images of
-        potentially different sizes (after :func:`trim` and :func:`orient`)
-        are placed correctly in the mosaic canvas.
-
-        After :func:`trim` and :func:`orient`, each detector image is stored
-        as a 2-D array in a Python list.  This method:
-
-        1. Computes the mosaic canvas shape, shifts, and
-           :func:`~pypeit.core.mosaic.build_image_mosaic_transform` transforms
-           from the slit geometry (spectral sizes per detector, spatial offset
-           between detectors derived from ``slit_slices``, and the fixed
-           ``xgap`` detector parameter).
-        2. Updates :attr:`mosaic` *in place* with the computed shape, shifts,
-           and transforms.
-        3. Calls :func:`~pypeit.core.mosaic.build_image_mosaic` for
-           :attr:`image`, :attr:`datasec_img`, :attr:`det_img`, and all
-           available variance/flag arrays (:attr:`rn2img`,
-           :attr:`dq`, :attr:`dark`, :attr:`dark_var`, :attr:`proc_var`,
-           :attr:`base_var`).
-        4. Wraps each mosaiced 2-D result in a leading axis so that all arrays
-           have shape ``(1, nspec_mosaic, nspat_mosaic)``, setting
-           :attr:`nimg` to ``1`` and clearing the per-detector internals
-           (:attr:`ronoise`, :attr:`rawimage`, :attr:`rawdatasec_img`,
-           :attr:`oscansec_img`) that are no longer valid after mosaicing.
-
-        :attr:`slit_slices` must have been populated by :func:`process`
-        (and the images trimmed and oriented) before this method is called.
-
-        Raises:
-            :class:`~pypeit.exceptions.PypeItError`:
-                If the images have not yet been trimmed and oriented, or if
-                :attr:`slit_slices` is ``None`` / contains fewer entries than
-                the number of detectors.
-        """
-
-        if self.nimg == 1:
-            # NOTE: This also catches cases where the mosaicing has already been
-            # performed.
-            log.warning('There is only one image, so there is nothing to mosaic!')
-            return
-
-        # Check that the mosaicing is allowed
-        if not self.steps['trim'] or not self.steps['orient']:
-            raise PypeItError('Images must be trimmed and PypeIt-oriented before mosaicing.')
-
-        if self.slit_slices is None or len(self.slit_slices) < self.nimg:
-            raise PypeItError('slit_slices must be set and have the same number '
-                              'of entries as the number of images to mosaic.')
-
-        # get info about the slit slices
-        ss = self.slit_slices
-        spat_offset = ss[1][2] - ss[0][2]
-        detector_gap = int(self.mosaic.detectors[0]['xgap'])
-
-        # update mosaic transformation now that we have more info
-        rotation = [0., 0.]
-        shape = (self.image[0].shape[0] + self.image[1].shape[0] + detector_gap,
-                 np.max([self.image[0].shape[1], self.image[1].shape[1]]) + np.abs(spat_offset))
-        if spat_offset >= 0:
-            # Detector nrs2 starts at a larger spatial value than detector nrs1
-            shift = [(float(spat_offset), 0.), (0, float(self.image[0].shape[0] + detector_gap))]
-        else:
-            # Detector nrs1 starts at larger spatial value than detector nrs2
-            shift = [(0., 0.), (float(np.abs(spat_offset)), float(self.image[0].shape[0] + detector_gap))]
-
-        msc_sft = [None]*self.nimg
-        msc_rot = [None]*self.nimg
-        msc_tfm = [None]*self.nimg
-        for i in range(self.nimg):
-            msc_sft[i] = shift[i]
-            msc_rot[i] = rotation[i]
-            msc_tfm[i] = build_image_mosaic_transform(shape, msc_sft[i], msc_rot[i], (1,1))
-
-        # update
-        if self.mosaic is not None:
-            self.mosaic.shape = shape
-            self.mosaic.shift = np.array(msc_sft)
-            self.mosaic.tform = np.array(msc_tfm)
-
-
-        # Create images that will track which detector contributes to each pixel
-        # in the mosaic.  These images are created here first *before*
-        # `self.image` is mosaiced below. NOTE: This assumes there is no overlap
-        # in the detector mosaic (which should be true).
-        self.det_img = [np.full(img.shape, d.det, dtype=int) for img,d in zip(self.image, self.detector)]
-
-        # Transform the image data to the mosaic frame.  This call determines
-        # the shape of the mosaic image and adjusts the relative transforms to
-        # the absolute mosaic frame.
-        self.image, _, _img_npix, _tforms = build_image_mosaic(self.image, self.mosaic.tform,
-                                                               mosaic_shape=self.mosaic.shape,
-                                                               order=self.mosaic.msc_ord)
-        # Maintain dimensionality
-        self.image = np.expand_dims(self.image, 0)
-
-        # For the remaining transforms, we can use the first call to skip over
-        # the need to determine the output mosaic shape and the adjusted
-        # transforms.
-
-        # Get the pixels associated with each amplifier
-        self.datasec_img = build_image_mosaic([_datasec_img.astype(int) for _datasec_img in self.datasec_img], _tforms,
-                                              mosaic_shape=self.mosaic.shape, order=self.mosaic.msc_ord)[0]
-        self.datasec_img = np.expand_dims(np.round(self.datasec_img).astype(int), 0)
-
-        # Get the pixels associated with each detector
-        self.det_img = build_image_mosaic([_det_img.astype(float) for _det_img in self.det_img], _tforms,
-                                          mosaic_shape=self.mosaic.shape, order=self.mosaic.msc_ord)[0]
-        self.det_img = np.expand_dims(np.round(self.det_img).astype(int), 0)
-
-        # Transform all the variance arrays, as necessary
-        for attr in ['rn2img', 'dark', 'dark_var', 'proc_var', 'base_var']:
-            if getattr(self, attr) is None:
-                continue
-            _img = build_image_mosaic(
-                getattr(self, attr), _tforms, mosaic_shape=self.mosaic.shape,
-                order=self.mosaic.msc_ord
-            )[0]
-            setattr(self, attr, np.expand_dims(_img, 0))
-        # The DQ flags are integers: transform them as floats and round them
-        if self.dq is not None:
-            self.dq = build_image_mosaic(
-                [_dq.astype(float) for _dq in self.dq], _tforms,
-                mosaic_shape=self.mosaic.shape, order=self.mosaic.msc_ord
-            )[0]
-            self.dq = np.expand_dims(np.round(self.dq).astype(int), 0)
-
-        # TODO: Mosaicing means that many of the internals are no longer
-        # valid/useful.  Specifically, I set ronoise, rawimage, rawdatsec_img,
-        # and oscansec_img to None, which will force the code to barf if some of
-        # the methods that use these are called after the mosaicing.
-        self.ronoise = None
-        self.rawimage = None
-        self.rawdatasec_img = None
-        self.oscansec_img = None
-        self.nimg = 1
-        self.steps[inspect.stack()[0][3]] = True
 
     def process(self, par, bpm=None, scattlight=None, flatimages=None, bias=None,
                 slits=None, dark=None, mosaic=False, slit_slices=None, slit_platescale=None,
@@ -2216,13 +1921,15 @@ class NIRSpecRawImage(RawImage):
                ``par['empirical_rn']`` is True).
 
             #. :func:`trim`: Trim to the slit bounding boxes defined by
-               ``slit_slices``.
+               ``slit_slices`` (see :func:`_set_slit_datasec`).
 
             #. :func:`orient`: Orient to the ``PypeIt`` convention
                ``(nspec, nspat)``.
 
             #. :func:`build_mosaic`: Resample per-detector images into a single
-               mosaic (only when ``nimg > 1`` and ``mosaic=True``).
+               mosaic (only when ``nimg > 1`` and ``mosaic=True``), with the
+               geometry of the slit (see
+               :func:`~pypeit.spectrographs.jwst_nirspec.JWSTNIRSpecSpectrograph.set_slit_mosaic`).
 
             #. :func:`counts_per_electron`: Set the count scaling
                (:attr:`img_scale`) to the conversion from electrons to image
@@ -2234,7 +1941,8 @@ class NIRSpecRawImage(RawImage):
 
             #. :func:`build_ivar`: Construct the inverse variance using the
                readnoise variance image and the shot noise of the image
-               counts.
+               counts (the dark current, subtracted by the JWST pipeline, is
+               set to 0).
 
             #. :func:`~pypeit.images.pypeitimage.PypeItImage.build_crmask`:
                Generate a cosmic-ray mask (when ``par['mask_cr']`` is True).
@@ -2268,7 +1976,8 @@ class NIRSpecRawImage(RawImage):
                 List of ``(spat_start, spat_end, spec_start, spec_end)``
                 tuples (0-indexed, exclusive end) giving the bounding box of
                 the slit in the full detector pixel frame, one entry per
-                detector.  Used by :func:`trim`.
+                detector.  Used by :func:`_set_slit_datasec` and to set the
+                geometry of the mosaic.
             slit_platescale (:obj:`float`, optional):
                 Along-slit platescale (arcsec/pixel) of the slit being
                 processed (see
@@ -2314,6 +2023,10 @@ class NIRSpecRawImage(RawImage):
             log.warning('subtract_scattlight=True but NO scattered light subtraction is performed for NIRSpec data!')
         if self.par['spat_flexure_correct']:
             log.warning('spat_flexure_correct=True but NO spatial flexure correction is performed for NIRSpec data!')
+        if self.par['use_illumflat'] or self.par['use_specillum']:
+            raise PypeItError('The slit-illumination and spectral-response corrections are not '
+                              'available for NIRSpec data; set use_illumflat and use_specillum '
+                              'to False.')
         if self.use_flat and flatimages is None:
             raise PypeItError('Flat-field corrections requested but no flat-field images generated '
                               'or provided.  Make sure you have flat-field images in your PypeIt file!')
@@ -2344,9 +2057,10 @@ class NIRSpecRawImage(RawImage):
         if self.par['empirical_rn']:
             self.estimate_readnoise()
 
-        #   - Trim to the data region.  This trims the image, rn2img, proc_var,
-        #     var, and datasec_img.
+        #   - Trim to the region of the slit.  This trims the image, rn2img,
+        #     dq, proc_var, and datasec_img.
         if self.par['trim']:
+            self._set_slit_datasec()
             self.trim()
 
         #   - Re-orient to PypeIt convention. This re-orients the image, rn2img,
@@ -2356,9 +2070,17 @@ class NIRSpecRawImage(RawImage):
 
         # Create the mosaic images.  This *must* come after trimming and
         # orienting and before determining the spatial flexure shift and
-        # applying any flat-fielding.
+        # applying any flat-fielding.  The geometry of the mosaic depends on the
+        # slit, and it is set here (see
+        # JWSTNIRSpecSpectrograph.set_slit_mosaic).
         if self.nimg > 1 and mosaic:
-            self.build_mosaic()
+            if self.slit_slices is None or len(self.slit_slices) < self.nimg:
+                raise PypeItError('slit_slices must be set and have the same number of entries '
+                                  'as the number of images to mosaic.')
+            self.spectrograph.set_slit_mosaic(
+                self.mosaic, [img.shape for img in self.image], self.slit_slices
+            )
+            self.build_mosaic(mosaic_shape=self.mosaic.shape)
 
         # - Load the bpm if provided (this is done here because bpm is already mosaiced)
         if bpm is not None:
@@ -2378,7 +2100,10 @@ class NIRSpecRawImage(RawImage):
         # bitmask below.
         flat_bpm = self.flatfield(flatimages, slits=slits, debug=debug) if self.use_flat else None
 
-        # Calculate the inverse variance
+        # Calculate the inverse variance.  The dark current is subtracted by the
+        # JWST pipeline, and its noise is included in rn2img (see
+        # estimate_readnoise), so the variance has no dark-current term
+        self.dark = 0.
         self.ivar = self.build_ivar()
 
         # Units of the processed image: the flat field includes the photometric

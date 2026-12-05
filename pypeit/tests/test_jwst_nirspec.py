@@ -11,6 +11,7 @@ from astropy.io import fits
 
 from pypeit import PypeItError
 from pypeit.calibrations import NIRSpecSlitCalibrations
+from pypeit.core.mosaic import build_image_mosaic
 from pypeit.images import rawimage
 from pypeit.spectrographs import jwst_nirspec
 from pypeit.spectrographs.util import load_spectrograph
@@ -161,3 +162,107 @@ def test_dither_meta_science_only():
     # Without FILENAME, the frame type is unknown and the dither metadata are kept
     assert spec.get_meta_value([hdr], 'dithpos') == '2', \
         'Without FILENAME, the dither position should be read from the header.'
+
+
+class _MockMetaData:
+    # Minimal stand-in for PypeItMetaData: a dithoff column and the frames
+    # selected by find_frames
+    def __init__(self, dithoff, selected):
+        self.table = {'dithoff': np.array(dithoff, dtype=float)}
+        self.selected = np.array(selected)
+
+    def keys(self):
+        return self.table.keys()
+
+    def __getitem__(self, key):
+        return self.table[key]
+
+    def find_frames(self, ftype, calib_ID=None):
+        return self.selected
+
+
+def test_reduction_slits_base():
+    # By default, all the slits of the detectors selected by the parameters
+    # are reduced together, and the metadata are not changed
+    spec = load_spectrograph('shane_kast_blue')
+    assert spec.reduction_slits(None, '0', spec.default_pypeit_par()) == [(None, None)], \
+        'The base class should return a single (None, None) entry.'
+    fitstbl = _MockMetaData([1., 2.], [True, True])
+    spec.set_slit_metadata(fitstbl, '0', 'science', 'S200A2')
+    assert np.array_equal(fitstbl['dithoff'], [1., 2.]), \
+        'The base class should not change the metadata.'
+
+
+def test_set_slit_metadata(monkeypatch):
+    # The dither offsets of the selected frames are replaced by the
+    # slit-specific values (or kept, if these cannot be computed), and restored
+    # when slitname is None
+    spec = load_spectrograph('jwst_nirspec')
+    slit_dithoff = {0: 0.25, 1: None}
+    monkeypatch.setattr(spec, 'get_slit_dithoff',
+                        lambda fitstbl, frame, slit_name: slit_dithoff.get(frame))
+    fitstbl = _MockMetaData([-0.9, 0.5, 1.5], [True, True, False])
+
+    spec.set_slit_metadata(fitstbl, '1', 'science', 'S200A2')
+    assert fitstbl['dithoff'][0] == 0.25, 'The slit dither offset should be used.'
+    assert fitstbl['dithoff'][1] == 0.5, \
+        'The original dither offset should be kept if the slit offset is not available.'
+    assert fitstbl['dithoff'][2] == 1.5, 'Frames not selected should not change.'
+
+    spec.set_slit_metadata(fitstbl, '1', 'science', None)
+    assert np.array_equal(fitstbl['dithoff'], [-0.9, 0.5, 1.5]), \
+        'The original dither offsets should be restored when slitname is None.'
+
+
+def test_trim_orient_slit_cutouts():
+    # The cutouts of a slit on the two detectors can have different shapes;
+    # trimming to the slit region and orienting must keep them separate
+    spec = load_spectrograph('jwst_nirspec')
+    img = rawimage.NIRSpecRawImage.__new__(rawimage.NIRSpecRawImage)
+    img.spectrograph = spec
+    img.detector = [spec.get_detector_par(1), spec.get_detector_par(2)]
+    img.nimg = 2
+    shape = (2, 256, 256)
+    img.image = np.random.default_rng(11).normal(size=shape)
+    img.rawimage = img.image.copy()
+    img.datasec_img = np.ones(shape, dtype=int)
+    img.rn2img = np.ones(shape)
+    img.dq = np.zeros(shape, dtype=int)
+    img.proc_var = None
+    img.steps = {'trim': False, 'orient': False}
+    img.slit_slices = [(100, 140, 50, 250), (102, 139, 0, 150)]
+
+    img._set_slit_datasec()
+    img.trim()
+    img.orient()
+
+    expected = [spec.orient_image(img.detector[i], img.rawimage[i][sl[2]:sl[3], sl[0]:sl[1]])
+                for i, sl in enumerate(img.slit_slices)]
+    assert img.image.dtype == object and len(img.image) == 2, \
+        'Cutouts with different shapes should be kept in an object array.'
+    for i in range(2):
+        assert np.array_equal(img.image[i], expected[i]), \
+            f'The image of detector {i+1} should be the oriented cutout of the slit.'
+        for attr in ['rn2img', 'dq', 'datasec_img']:
+            assert getattr(img, attr)[i].shape == expected[i].shape, \
+                f'{attr} of detector {i+1} should have the shape of the slit cutout.'
+
+    # The mosaic of the cutouts, with the geometry of the slit, built by the
+    # base-class build_mosaic
+    img.mosaic = spec.get_mosaic_par((1, 2))
+    img.dark = img.dark_var = img.base_var = None
+    img._bpm = None
+    img.steps['build_mosaic'] = False
+    spec.set_slit_mosaic(img.mosaic, [e.shape for e in expected], img.slit_slices)
+    img.build_mosaic(mosaic_shape=img.mosaic.shape)
+    mosaic = build_image_mosaic(expected, img.mosaic.tform, mosaic_shape=img.mosaic.shape,
+                                order=img.mosaic.msc_ord)[0]
+    assert img.nimg == 1 and img.image.shape == (1, *img.mosaic.shape), \
+        'The mosaic should be a single image with the shape set by set_slit_mosaic.'
+    assert np.array_equal(img.image[0], mosaic), \
+        'The mosaic should combine the oriented cutouts with the geometry of the slit.'
+    for attr in ['rn2img', 'dq', 'datasec_img', 'det_img']:
+        assert getattr(img, attr).shape == img.image.shape, \
+            f'{attr} should be mosaiced with the image.'
+    assert set(np.unique(img.det_img)) == {0, 1, 2}, \
+        'det_img should identify the two detectors and the gap.'

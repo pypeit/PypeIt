@@ -66,26 +66,6 @@ class PypeIt:
 
     """
 
-    @staticmethod
-    def get_instance(pypeit_file, **kwargs):
-        """
-        Instantiate and return the :class:`PypeIt` subclass appropriate for
-        the provided spectrograph.
-
-        Args:
-            pypeit_file (:obj:`str`):
-                PypeIt filename.
-            **kwargs:
-                Passed to the constructor.
-
-        Returns:
-            :class:`PypeIt`: The appropriate subclass instance.
-        """
-        spectrograph = inputfiles.PypeItFile.from_file(pypeit_file).get_spectrograph()
-        if spectrograph.pypeline == 'NIRSpecSlit':
-            return NIRSpecSlitPypeIt(pypeit_file, **kwargs)
-        return PypeIt(pypeit_file, **kwargs)
-
     def __init__(
         self, pypeit_file, overwrite=True, reuse_calibs=False, show=False, redux_path=None,
         calib_only=False, ncpu=None
@@ -180,7 +160,8 @@ class PypeIt:
 
         # Check for calibrations
         if not self.calib_only:
-            self._check_calibrations()
+            calibrations.check_for_calibs(self.par, self.fitstbl,
+                                          raise_error=self.par['calibrations']['raise_chk_error'])
 
         # Check for required calibrations
         self.run_state = calibrations.required_calibs(self.par, self.fitstbl, self.spectrograph, self.run_state)
@@ -202,11 +183,6 @@ class PypeIt:
         self.tstart = None
         #self.basename = None
         self.obstime = None
-
-    def _check_calibrations(self):
-        """Check that required calibration frames are available."""
-        calibrations.check_for_calibs(self.par, self.fitstbl,
-                                      raise_error=self.par['calibrations']['raise_chk_error'])
 
     @property
     def science_path(self) -> Path:
@@ -258,28 +234,45 @@ class PypeIt:
             if not any(in_grp):
                 continue
             log.info(f'Working on calibration group {calib_ID}')
-            # Find the detectors to reduce
-            detectors = self.spectrograph.select_detectors(subset=self.par['rdx']['detnum'] if self.par['rdx']['slitspatnum'] is None
-                                              else self.par['rdx']['slitspatnum'])
-            log.info(f'Detectors to work on: {detectors}')
+            # Slits reduced separately: for most spectrographs, a single
+            # (None, None) entry, i.e., all the slits of the detectors selected
+            # by the parameters
+            # TODO: Consolidate this slit loop with the detector loop below
+            # (and the one in exposure.reduce_exposure) by treating each slit
+            # reduced separately as a "virtual detector", with its own image
+            # region, mosaic transform, platescale, and calibration key.  The
+            # slitname argument passed through reduce_calibID, calib_one, and
+            # reduce_exposure would then be absorbed into the detector
+            # identifier.
+            slits = self.spectrograph.reduction_slits(self.fitstbl, calib_ID, self.par)
+            for ii, (slitname, det) in enumerate(slits):
+                if slitname is not None:
+                    log.info(f'Working on slit {slitname} ({ii+1}/{len(slits)})')
+                # Find the detectors to reduce
+                detectors = self.spectrograph.select_detectors(
+                    subset=self.par['rdx']['detnum'] if self.par['rdx']['slitspatnum'] is None
+                           else self.par['rdx']['slitspatnum']
+                ) if det is None else [det]
+                log.info(f'Detectors to work on: {detectors}')
 
-            # Loop on Detectors
-            # TODO: This is a second flat per-detector loop that could be run
-            # concurrently with parallel.map_over_detectors and
-            # pypeit_steps.calib_status_one, exactly as the calibration stage of
-            # exposure.reduce_exposure now is.  It was left serial in the first
-            # version of the detector parallelism because, unlike that stage,
-            # this loop keeps the returned Calibrations object and assigns
-            # self.det as a side effect, so converting it requires auditing what
-            # else reads those.
-            for self.det in detectors:
-                log.info(f'Working on detector {self.det}')
+                # Loop on Detectors
+                # TODO: This is a second flat per-detector loop that could be run
+                # concurrently with parallel.map_over_detectors and
+                # pypeit_steps.calib_status_one, exactly as the calibration stage of
+                # exposure.reduce_exposure now is.  It was left serial in the first
+                # version of the detector parallelism because, unlike that stage,
+                # this loop keeps the returned Calibrations object and assigns
+                # self.det as a side effect, so converting it requires auditing what
+                # else reads those.
+                for self.det in detectors:
+                    log.info(f'Working on detector {self.det}')
 
-                caliBrate = pypeit_steps.calib_one(self.spectrograph, self.fitstbl, self.par,
-                                       self.det, calib_ID, self.calibrations_path,
-                                       run_state=self.run_state,
-                                       status_only=status_only,
-                                       reload_only=reload_only)
+                    caliBrate = pypeit_steps.calib_one(
+                        self.spectrograph, self.fitstbl, self.par, self.det, calib_ID,
+                        self.calibrations_path, slitname=slitname,
+                        reuse_calibs=self.reuse_calibs, run_state=self.run_state,
+                        status_only=status_only, reload_only=reload_only
+                    )
 
             log.info(f'Finished calibration group {calib_ID}')
 
@@ -311,12 +304,23 @@ class PypeIt:
             if not np.any(self.fitstbl.find_frames('standard', calib_ID)):
                 continue
             log.info(f'Working on calibration group {calib_ID}')
-            reduce_calibID(self.spectrograph, self.par, self.fitstbl,
-                           calib_ID, self.calibrations_path,
-                           reduce_standard=True, overwrite=self.overwrite,
-                           show=self.show,
-                           run_state=self.run_state,
-                           reuse_calibs=self.reuse_calibs)
+            # Slits reduced separately: for most spectrographs, a single
+            # (None, None) entry, i.e., all the slits of the detectors selected
+            # by the parameters
+            # TODO: Consolidate the slit and detector loops; see calib_all.
+            slits = self.spectrograph.reduction_slits(self.fitstbl, calib_ID, self.par)
+            for ii, (slitname, det) in enumerate(slits):
+                if slitname is not None:
+                    log.info(f'Processing slit {slitname} ({ii+1}/{len(slits)})')
+                self.spectrograph.set_slit_metadata(self.fitstbl, calib_ID, 'standard', slitname)
+                reduce_calibID(
+                    self.spectrograph, self.par, self.fitstbl, calib_ID, self.calibrations_path,
+                    reduce_standard=True, overwrite=self.overwrite, show=self.show,
+                    run_state=self.run_state, reuse_calibs=self.reuse_calibs,
+                    slitname=slitname, detnum=det
+                )
+            # Restore the metadata changed for the slits
+            self.spectrograph.set_slit_metadata(self.fitstbl, calib_ID, 'standard', None)
             log.info(f'Finished calibration group {calib_ID}')
 
         # ############################################################################
@@ -330,11 +334,19 @@ class PypeIt:
             if not np.any(self.fitstbl.find_frames('science', calib_ID)):
                 continue
             log.info(f'Working on calibration group {calib_ID}')
-            reduce_calibID(self.spectrograph, self.par, self.fitstbl,
-                                        calib_ID, self.calibrations_path,
-                                        reduce_standard=False, overwrite=self.overwrite,
-                                        show=self.show, run_state=self.run_state,
-                                        reuse_calibs=self.reuse_calibs)
+            slits = self.spectrograph.reduction_slits(self.fitstbl, calib_ID, self.par)
+            for ii, (slitname, det) in enumerate(slits):
+                if slitname is not None:
+                    log.info(f'Processing slit {slitname} ({ii+1}/{len(slits)})')
+                self.spectrograph.set_slit_metadata(self.fitstbl, calib_ID, 'science', slitname)
+                reduce_calibID(
+                    self.spectrograph, self.par, self.fitstbl, calib_ID, self.calibrations_path,
+                    reduce_standard=False, overwrite=self.overwrite, show=self.show,
+                    run_state=self.run_state, reuse_calibs=self.reuse_calibs,
+                    slitname=slitname, detnum=det
+                )
+            # Restore the metadata changed for the slits
+            self.spectrograph.set_slit_metadata(self.fitstbl, calib_ID, 'science', None)
             log.info(f'Finished calibration group {calib_ID}')
 
         # Finish
@@ -351,202 +363,6 @@ class PypeIt:
     def __repr__(self):
         # Generate sets string
         return '<{:s}: pypeit_file={}>'.format(self.__class__.__name__, self.pypeit_file)
-
-
-class NIRSpecSlitPypeIt(PypeIt):
-    """
-    Child of :class:`PypeIt` for JWST NIRSpec slit-by-slit reductions.
-
-    This class skips the standard calibration checks that don't apply to
-    NIRSpec and overrides :func:`reduce_all` to call
-    :func:`reduce_calibID` for each slit/calibration-group pair, passing
-    ``slitname`` and ``detnum`` to select the NIRSpec reduction path.
-
-    The slit loop lives here (outermost), wrapping around the calibration
-    group loops.  :func:`reduce_calibID` calls the unified
-    :func:`~pypeit.exposure.reduce_exposure` which handles both
-    standard and NIRSpec pipelines via the ``slitname`` parameter.
-
-    See :class:`PypeIt` for arguments.
-    """
-
-    def _check_calibrations(self):
-        """NIRSpec uses a different calibration workflow -- skip standard checks."""
-        pass
-
-    def _set_slit_dithoff(self, calib_ID, frametype, slit_name, header_dithoff):
-        """
-        Set the dither offsets of the frames to reduce to the values specific
-        to a slit.
-
-        The ``dithoff`` column of the metadata table is set by
-        :func:`~pypeit.spectrographs.jwst_nirspec.JWSTNIRSpecSpectrograph.compound_meta`
-        to the negative of the ``YOFFSET`` header keyword, which is measured
-        from the reference point of the aperture and cannot be used to compare
-        exposures taken in different visits.  Before reducing a slit, this
-        method replaces it, for the frames of the given type in the
-        calibration group, with the offset of the source from the center of
-        that slit (see
-        :func:`~pypeit.spectrographs.jwst_nirspec.JWSTNIRSpecSpectrograph.get_slit_dithoff`),
-        such that this value is recorded in the headers of the output
-        files.  If the latter cannot be computed, the header value is used.
-
-        .. note::
-
-            The ``dithoff`` column is therefore specific to the slit being
-            reduced, and it is reset for every slit.
-
-        Args:
-            calib_ID (:obj:`str`):
-                Calibration group of the frames.
-            frametype (:obj:`str`):
-                Type of the frames to update (``'science'`` or
-                ``'standard'``).
-            slit_name (:obj:`str`):
-                Name of the slit being reduced.
-            header_dithoff (`numpy.ndarray`_):
-                The dither offsets computed from the headers, i.e., the
-                original ``dithoff`` column of the metadata table.
-        """
-        if 'dithoff' not in self.fitstbl.keys():
-            return
-        for frame in np.where(self.fitstbl.find_frames(frametype, calib_ID))[0]:
-            slit_dithoff = self.spectrograph.get_slit_dithoff(self.fitstbl, frame, slit_name)
-            self.fitstbl['dithoff'][frame] = header_dithoff[frame] if slit_dithoff is None \
-                                                else slit_dithoff
-
-    def calib_all(self):
-        """
-        Process all calibration frames for all NIRSpec slits.
-
-        Mirrors the slit-loop structure of :func:`reduce_all` but calls
-        :func:`~pypeit.pypeit_steps.calib_one` for each slit instead of
-        running the full science reduction.  The slit list and detector
-        mapping are obtained once per calibration group via
-        :meth:`~pypeit.spectrographs.jwst_nirspec.JWSTNIRSpecSpectrograph.get_nirspec_slits`.
-
-        Calibration files are written to disk for each slit independently.
-        """
-        self.tstart = time.perf_counter()
-
-        log.info('Starting calibration only reduction')
-
-        for calib_ID in self.fitstbl.calib_groups:
-            log.info(f'Working on calibration group {calib_ID}')
-            gd_slits_sources, slit_det_map = self.spectrograph.get_nirspec_slits(
-                self.fitstbl, calib_ID, self.par)
-            if gd_slits_sources is None:
-                log.warning(f'No slits found for calibration group {calib_ID}. Skipping.')
-                continue
-
-            for ii, (islit, isource, isource_id, isource_alias) in enumerate(gd_slits_sources):
-                det = slit_det_map[islit]
-                log.info(f'Working on detector {det}, slit {islit} ({ii + 1}/{len(gd_slits_sources)})')
-                pypeit_steps.calib_one(
-                    self.spectrograph, self.fitstbl, self.par,
-                    det, calib_ID, self.calibrations_path,
-                    slitname=islit, reuse_calibs=self.reuse_calibs,
-                    qa_path=self.qa_path, show=self.show,
-                    run_state=self.run_state)
-            log.info(f'Finished calibration group {calib_ID}')
-
-        # Finish
-        self.print_end_time()
-
-    def reduce_all(self):
-        """
-        NIRSpec-specific reduction driver.
-
-        Determines slits to reduce via
-        :func:`~pypeit.spectrographs.jwst_nirspec.JWSTNIRSpecSpectrograph.get_nirspec_slits`,
-        then iterates over slits.  For each slit the standard-star and
-        science calibration-group loops call
-        :func:`reduce_calibID` (which internally calls the unified
-        :func:`~pypeit.exposure.reduce_exposure` with ``slitname``
-        and ``detnum`` set for the NIRSpec slit-by-slit path).
-
-        Before reducing each slit, the ``dithoff`` column of the metadata
-        table is set to the dither offsets specific to that slit (see
-        :func:`_set_slit_dithoff`), such that they are recorded in the
-        headers of the output files.  The original values are restored at
-        the end.
-        """
-        self.par.validate_keys(required=['rdx', 'calibrations', 'scienceframe', 'reduce',
-                                         'flexure'])
-        self.tstart = time.perf_counter()
-
-        # The dither offsets computed from the headers; they are replaced by
-        # the slit-specific values while reducing each slit (see
-        # _set_slit_dithoff) and restored at the end.
-        header_dithoff = self.fitstbl['dithoff'].copy() if 'dithoff' in self.fitstbl.keys() \
-                            else None
-
-        # ################################################################
-        # Standard Star(s) Loop
-        # ################################################################
-        if np.any(self.fitstbl.find_frames('standard')):
-            log.info('Starting standard star reduction')
-        for calib_ID in self.fitstbl.calib_groups:
-            # check first if there is any standard stars frame in this group
-            if not np.any(self.fitstbl.find_frames('standard', calib_ID)):
-                continue
-            log.info(f'Working on calibration group {calib_ID}')
-            # get ids of the slits that we want to reduce, could be all (but still the reduction will be separated per slit),
-            # or user input slits passed through the parameter self.par['rdx']['maskIDs']
-            gd_slits_sources, slit_det_map = self.spectrograph.get_nirspec_slits(self.fitstbl, calib_ID, self.par)
-            if gd_slits_sources is None:
-                continue
-            for ii, (islit, isource, isource_id, isource_alias) in enumerate(gd_slits_sources):
-                obj_str = f'Slit name: {islit}' if isource is None \
-                    else f'SRC name: {isource}'
-                log.info(f'Processing {obj_str} ({ii + 1}/{len(gd_slits_sources)})')
-
-                if header_dithoff is not None:
-                    self._set_slit_dithoff(calib_ID, 'standard', islit, header_dithoff)
-                reduce_calibID(
-                    self.spectrograph, self.par, self.fitstbl,
-                    calib_ID, self.calibrations_path,
-                    slitname=islit, detnum=slit_det_map[islit],
-                    reduce_standard=True, overwrite=self.overwrite,
-                    show=self.show, run_state=self.run_state, reuse_calibs=self.reuse_calibs)
-            log.info(f'Finished calibration group {calib_ID}')
-
-        # ################################################################
-        # Science Frame(s) Loop
-        # ################################################################
-        if np.any(self.fitstbl.find_frames('science')):
-            log.info('Starting science frame reduction')
-        for calib_ID in self.fitstbl.calib_groups:
-            # check first if there is any science frames frame in this group
-            if not np.any(self.fitstbl.find_frames('science', calib_ID)):
-                continue
-            log.info(f'Working on calibration group {calib_ID}')
-            # get ids of the slits that we want to reduce, could be all (but still the reduction will be separated per slit),
-            # or user input slits passed through the parameter self.par['rdx']['maskIDs']
-            gd_slits_sources, slit_det_map = self.spectrograph.get_nirspec_slits(self.fitstbl, calib_ID, self.par)
-            if gd_slits_sources is None:
-                continue
-            for ii, (islit, isource, isource_id, isource_alias) in enumerate(gd_slits_sources):
-                obj_str = f'Slit name: {islit}' if isource is None \
-                    else f'SRC name: {isource}'
-                log.info(f'Processing {obj_str} ({ii + 1}/{len(gd_slits_sources)})')
-
-                if header_dithoff is not None:
-                    self._set_slit_dithoff(calib_ID, 'science', islit, header_dithoff)
-                reduce_calibID(
-                    self.spectrograph, self.par, self.fitstbl,
-                    calib_ID, self.calibrations_path,
-                    slitname=islit, detnum=slit_det_map[islit],
-                    reduce_standard=False, overwrite=self.overwrite,
-                    show=self.show, run_state=self.run_state, reuse_calibs=self.reuse_calibs)
-            log.info(f'Finished calibration group {calib_ID}')
-
-        # Restore the dither offsets computed from the headers
-        if header_dithoff is not None:
-            self.fitstbl['dithoff'] = header_dithoff
-
-        # Finish
-        self.print_end_time()
 
 
 def reduce_calibID(spectrograph, par, fitstbl, calib_ID:str,
@@ -649,8 +465,6 @@ def reduce_calibID(spectrograph, par, fitstbl, calib_ID:str,
         #
         frames = np.where(fitstbl['comb_id'] == comb_id)[0]
         # Find all frames whose comb_id matches the current frames bkg_id.
-        # bg_frames = np.where((fitstbl['comb_id'] == fitstbl['bkg_id'][frames][0])
-        #                         & (fitstbl['comb_id'] >= 0))[0]
         # NOTE: The comma-separated parsing handles both single bkg_id values
         # (standard pipeline) and comma-separated lists (NIRSpec).
         bg_frames = np.where(

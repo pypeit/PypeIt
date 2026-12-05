@@ -1579,6 +1579,60 @@ class Spectrograph:
 
         return unique_subset
 
+    def reduction_slits(self, fitstbl, calib_ID, par):
+        """
+        Return the slits of a calibration group that are reduced separately,
+        with the detector (or mosaic) used for each.
+
+        By default, all the slits of a detector (or mosaic) are reduced
+        together, on the detectors selected by the parameters (see
+        :func:`select_detectors`), and this returns a single ``(None, None)``
+        entry.  Spectrographs whose slits are reduced one at a time (e.g.,
+        JWST/NIRSpec) override this method.
+
+        Parameters
+        ----------
+        fitstbl : :class:`~pypeit.metadata.PypeItMetaData`
+            The metadata of the frames to reduce.
+        calib_ID : :obj:`str`
+            The calibration group.
+        par : :class:`~pypeit.par.pypeitpar.PypeItPar`
+            The parameters of the reduction.
+
+        Returns
+        -------
+        :obj:`list`
+            List of ``(slitname, det)`` tuples, with the name of the slit to
+            reduce (None for all the slits) and the detector or mosaic on
+            which to reduce it (None for the detectors selected by the
+            parameters).
+        """
+        return [(None, None)]
+
+    def set_slit_metadata(self, fitstbl, calib_ID, frametype, slitname):
+        """
+        Set the metadata of the frames to reduce to the values specific to a
+        slit.
+
+        This is called before each slit returned by :func:`reduction_slits`
+        is reduced, and with ``slitname=None`` after all the slits of the
+        calibration group have been reduced, to restore the original values.
+        The base class does nothing.
+
+        Parameters
+        ----------
+        fitstbl : :class:`~pypeit.metadata.PypeItMetaData`
+            The metadata of the frames to reduce; changed in place.
+        calib_ID : :obj:`str`
+            The calibration group of the frames.
+        frametype : :obj:`str`
+            The type of the frames to update (e.g., ``'science'``).
+        slitname : :obj:`str`
+            The name of the slit to reduce, or None to restore the original
+            values.
+        """
+        pass
+
     @property
     def default_mosaic(self):
         """

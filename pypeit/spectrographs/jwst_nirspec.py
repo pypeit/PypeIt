@@ -49,6 +49,9 @@ class JWSTNIRSpecSpectrograph(spectrograph.Spectrograph):
         # Full-frame science files used to measure the excess readnoise; set
         # by cache_metadata
         self._rn_excess_files = ()
+        # Dither offsets of the metadata table before they are replaced by
+        # the slit-specific values; set by set_slit_metadata
+        self._header_dithoff = None
 
     def rawfile_basename(self, filename, targname=None, slitname=None, mjd=None):
         """
@@ -159,15 +162,12 @@ class JWSTNIRSpecSpectrograph(spectrograph.Spectrograph):
         :class:`~pypeit.images.mosaic.Mosaic` with **placeholder** shifts and
         transforms computed from a fixed ``(2048, 2048)`` detector shape.
         The placeholder is sufficient to bootstrap the ``RawImage`` and
-        calibration pipelines; the actual geometry is overwritten in-place
-        once the slit extents are known:
-
-        * :func:`~pypeit.images.rawimage.NIRSpecRawImage.build_mosaic`
-          recomputes the transforms from :attr:`~pypeit.images.rawimage.NIRSpecRawImage.slit_slices`
-          before calling :func:`~pypeit.core.mosaic.build_image_mosaic`.
-        * :func:`~pypeit.calibrations.NIRSpecSlitCalibrations._build_calibimage`
-          likewise derives the geometry from ``self.slit_slices`` for each
-          calibration image.
+        calibration pipelines; the actual geometry is overwritten in-place by
+        :func:`set_slit_mosaic` once the slit extents are known, both for the
+        science frames (see
+        :func:`~pypeit.images.rawimage.NIRSpecRawImage.process`) and for the
+        calibration images (see
+        :func:`~pypeit.calibrations.NIRSpecSlitCalibrations._build_calibimage`).
 
         Args:
             mosaic (:obj:`tuple`):
@@ -219,9 +219,48 @@ class JWSTNIRSpecSpectrograph(spectrograph.Spectrograph):
 
         # The shape and shifts are placeholders: the mosaic geometry depends on
         # the slit, and it is recomputed for each slit from the slit cutouts by
-        # NIRSpecRawImage.build_mosaic (science frames) and
-        # NIRSpecSlitCalibrations._build_calibimage (calibration frames).
+        # set_slit_mosaic.
         return Mosaic(mosaic_id, detectors, shape, np.array(msc_sft), np.array(msc_rot), np.array(msc_tfm), msc_ord)
+
+    def set_slit_mosaic(self, mosaic, shapes, slit_slices):
+        """
+        Set the geometry of the NRS1+NRS2 mosaic of a slit.
+
+        The two detectors are stacked along the spectral direction, separated
+        by the detector gap (the ``xgap`` detector parameter), and they are
+        offset along the spatial direction by the offset between the slit
+        cutouts on the two detectors (see
+        :func:`~pypeit.calibrations.NIRSpecSlitCalibrations.get_slit_slices`).
+        Because this offset depends on the slit, the mosaic geometry returned
+        by :func:`get_mosaic_par` is a placeholder, replaced by this method
+        for each slit.
+
+        Parameters
+        ----------
+        mosaic : :class:`~pypeit.images.mosaic.Mosaic`
+            The mosaic of the two detectors; its ``shape``, ``shift``, and
+            ``tform`` are updated in place.
+        shapes : :obj:`list`
+            The shapes of the PypeIt-oriented images of the slit on the two
+            detectors.
+        slit_slices : :obj:`list`
+            The ``(spat_start, spat_end, spec_start, spec_end)`` bounding box
+            of the slit on each detector.
+        """
+        spat_offset = slit_slices[1][2] - slit_slices[0][2]
+        detector_gap = int(mosaic.detectors[0]['xgap'])
+        spec_shift = float(shapes[0][0] + detector_gap)
+        shape = (shapes[0][0] + shapes[1][0] + detector_gap,
+                 max(shapes[0][1], shapes[1][1]) + abs(spat_offset))
+        # The detector that starts at the smaller spatial value is not shifted
+        # along the spatial direction
+        shift = [(float(spat_offset), 0.), (0., spec_shift)] if spat_offset >= 0 \
+                    else [(0., 0.), (float(-spat_offset), spec_shift)]
+        mosaic.shape = shape
+        mosaic.shift = np.array(shift)
+        mosaic.tform = np.array(
+            [build_image_mosaic_transform(shape, s, 0., (1, 1)) for s in shift]
+        )
 
     @classmethod
     def default_pypeit_par(cls):
@@ -1066,6 +1105,77 @@ class JWSTNIRSpecSpectrograph(spectrograph.Spectrograph):
             return None
 
         return float(np.mean(platescales))
+
+    def reduction_slits(self, fitstbl, calib_ID, par):
+        """
+        Return the slits of a calibration group, which are reduced one at a
+        time, with the detector (or mosaic) on which each slit falls.
+
+        The slits are those found by :func:`get_nirspec_slits` (possibly
+        restricted by the ``maskIDs`` parameter).  Overrides the base
+        :func:`~pypeit.spectrographs.spectrograph.Spectrograph.reduction_slits`.
+
+        Parameters
+        ----------
+        fitstbl : :class:`~pypeit.metadata.PypeItMetaData`
+            The metadata of the frames to reduce.
+        calib_ID : :obj:`str`
+            The calibration group.
+        par : :class:`~pypeit.par.pypeitpar.PypeItPar`
+            The parameters of the reduction.
+
+        Returns
+        -------
+        :obj:`list`
+            List of ``(slitname, det)`` tuples; empty if no slits are found.
+        """
+        slits, slit_det_map = self.get_nirspec_slits(fitstbl, calib_ID, par)
+        if slits is None:
+            log.warning(f'No slits found for calibration group {calib_ID}.')
+            return []
+        return [(slitname, slit_det_map[slitname]) for slitname, _, _, _ in slits]
+
+    def set_slit_metadata(self, fitstbl, calib_ID, frametype, slitname):
+        """
+        Set the dither offsets of the frames to reduce to the values specific
+        to a slit.
+
+        The ``dithoff`` column of the metadata table is set by
+        :func:`compound_meta` to the negative of the ``YOFFSET`` header
+        keyword, which is measured from the reference point of the aperture
+        and cannot be used to compare exposures taken in different visits.
+        Before a slit is reduced, this replaces it, for the frames of the
+        given type in the calibration group, with the offset of the source
+        from the center of that slit (see :func:`get_slit_dithoff`), such
+        that this value is recorded in the headers of the output files.  If
+        the latter cannot be computed, or if ``slitname`` is None, the
+        original value is used.  Overrides the base
+        :func:`~pypeit.spectrographs.spectrograph.Spectrograph.set_slit_metadata`.
+
+        Parameters
+        ----------
+        fitstbl : :class:`~pypeit.metadata.PypeItMetaData`
+            The metadata of the frames to reduce; changed in place.
+        calib_ID : :obj:`str`
+            The calibration group of the frames.
+        frametype : :obj:`str`
+            The type of the frames to update (``'science'`` or
+            ``'standard'``).
+        slitname : :obj:`str`
+            The name of the slit to reduce, or None to restore the original
+            values.
+        """
+        if 'dithoff' not in fitstbl.keys():
+            return
+        if self._header_dithoff is None:
+            # Keep the original dither offsets: they are used when the slit
+            # offset cannot be computed, and to restore the table
+            self._header_dithoff = fitstbl['dithoff'].copy()
+        for frame in np.where(fitstbl.find_frames(frametype, calib_ID))[0]:
+            slit_dithoff = None if slitname is None \
+                                else self.get_slit_dithoff(fitstbl, frame, slitname)
+            fitstbl['dithoff'][frame] = self._header_dithoff[frame] if slit_dithoff is None \
+                                            else slit_dithoff
 
     def get_slit_dithoff(self, fitstbl, frame, slit_name):
         """
