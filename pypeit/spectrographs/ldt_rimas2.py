@@ -1724,7 +1724,7 @@ class LDTRIMASVphSpectrograph(LDTRIMASSpectrograph):
         par["calibrations"]["slitedges"]["sobel_enhance"] = 3
         #par["calibrations"]["slitedges"]["trim_spec"] = [1024, 1024]
         par["calibrations"]["wavelengths"]["lamps"] = ["Xe_RIMAS_YJ"]
-        par["calibrations"]["wavelengths"]["method"] = "holy-grail"
+        par["calibrations"]["wavelengths"]["method"] = "full_template"
         par["calibrations"]["wavelengths"]["reid_arxiv"] = "ldt_nihts.fits"
         par["calibrations"]["wavelengths"]["fwhm_fromlines"] = True
         par["calibrations"]["wavelengths"]["nsnippet"] = 1
@@ -1732,21 +1732,36 @@ class LDTRIMASVphSpectrograph(LDTRIMASSpectrograph):
 
         if grating == "Vph30":
             par["calibrations"]["wavelengths"]["xcorr_only"] = True
+            par["calibrations"]["wavelengths"]["lamps"] = ["OH_GNIRS"]
             par["calibrations"]["wavelengths"][
                 "reid_arxiv"
-            ] = "ldt_deveny_150_HgCdAr.fits"
+            ] = "ldt_rimas_YJ_30_OH.fits"
+            par["calibrations"]["wavelengths"]["cc_thresh"] = 0.5
             # Because of the wide wavelength range, split Vph30 arcs in half.
             par["calibrations"]["wavelengths"]["nsnippet"] = 2
             par["calibrations"]["wavelengths"]["n_first"] = 3
             par["calibrations"]["wavelengths"]["n_final"] = 5
             par["sensfunc"]["IR"]["resln_guess"] = 30
 
+            par["calibrations"]["slitedges"]["fit_min_spec_length"] = 0.05
+            par["calibrations"]["slitedges"]["det_min_spec_length"] = 0.05
+            par["calibrations"]["slitedges"]["fit_order"] = 1
+            
+            par["reduce"]["findobj"]["find_fwhm"] = 5
+            par["reduce"]["findobj"]["snr_thresh"] = 7
+            par["reduce"]["findobj"]["find_min_max"] = [70, 103]
+
         elif grating == "Vph300":
             par["calibrations"]["wavelengths"][
                 "reid_arxiv"
-            ] = "ldt_deveny_300_HgCdAr.fits"
+            ] = "ldt_rimas_YJ_300_Xe.fits"
+            par["calibrations"]["wavelengths"]["lamps"] = ["Xe_RIMAS"]
             par["calibrations"]["wavelengths"]["n_first"] = 3
             par["calibrations"]["wavelengths"]["n_final"] = 5
+
+            par["calibrations"]["arcframe"]["process"]["use_darkimage"] = False
+            par["calibrations"]["tiltframe"]["process"]["use_darkimage"] = False
+
             par["sensfunc"]["IR"]["resln_guess"] = 300
 
 
