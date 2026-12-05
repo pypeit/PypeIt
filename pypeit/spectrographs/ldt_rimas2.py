@@ -1749,7 +1749,8 @@ class LDTRIMASVphSpectrograph(LDTRIMASSpectrograph):
             
             par["reduce"]["findobj"]["find_fwhm"] = 5
             par["reduce"]["findobj"]["snr_thresh"] = 7
-            par["reduce"]["findobj"]["find_min_max"] = [70, 103]
+            par["reduce"]["findobj"]["trace_npoly"] = 1
+            par["reduce"]["skysub"]["no_local_sky"] = True
 
         elif grating == "Vph300":
             par["calibrations"]["wavelengths"][
