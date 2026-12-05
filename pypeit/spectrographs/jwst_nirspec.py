@@ -217,8 +217,10 @@ class JWSTNIRSpecSpectrograph(spectrograph.Spectrograph):
             # occur in the raw data frame, which has spatial in y and spectral in x
             msc_tfm[i] = build_image_mosaic_transform(shape, msc_sft[i], msc_rot[i], tuple(reversed(binning)))
 
-
-        # For now, use placeholder values; the mosaic is updated later using slit_slices-based spatial offsets.
+        # The shape and shifts are placeholders: the mosaic geometry depends on
+        # the slit, and it is recomputed for each slit from the slit cutouts by
+        # NIRSpecRawImage.build_mosaic (science frames) and
+        # NIRSpecSlitCalibrations._build_calibimage (calibration frames).
         return Mosaic(mosaic_id, detectors, shape, np.array(msc_sft), np.array(msc_rot), np.array(msc_tfm), msc_ord)
 
     @classmethod
@@ -232,7 +234,6 @@ class JWSTNIRSpecSpectrograph(spectrograph.Spectrograph):
         """
         par = super().default_pypeit_par()
 
-        # turn_off = dict(use_biasimage=False, use_overscan=False, use_darkimage=False, use_illumflat=False)
         turn_off = dict(use_illumflat=False, use_biasimage=False, use_overscan=False, use_darkimage=False,
                         subtract_scattlight=False, spat_flexure_correct=False, use_pixelflat=True,
                         use_specillum=False, apply_gain=False, trim=True)
@@ -340,21 +341,18 @@ class JWSTNIRSpecSpectrograph(spectrograph.Spectrograph):
         Returns:
             object: Metadata value read from the header(s).
         """
-        # get the filename if available, it is used in several cases
-        fname = headarr[0].get('FILENAME')
-
         if meta_key == 'airmass':
             return 0.
 
         if meta_key == 'dithpos':
-            # the dither information is stored in all frame type, but we want it only for science frames
-            if fname is not None and '_assign_wcs' not in fname:
+            # the dither information is stored in all frame types, but we want it only for science frames
+            if self.get_meta_value(headarr, 'idname') not in [None, 'science']:
                 return None
             return headarr[0].get('PATT_NUM')
 
         elif meta_key == 'dithoff':
-            # the dither information is stored in all frame type, but we want it only for science frames
-            if fname is not None and '_assign_wcs' not in fname:
+            # the dither information is stored in all frame types, but we want it only for science frames
+            if self.get_meta_value(headarr, 'idname') not in [None, 'science']:
                 return 0
             # The PypeIt output files (e.g., spec2d) record the dither offset
             # of the reduced slit, measured from the center of the slit (see
@@ -371,8 +369,8 @@ class JWSTNIRSpecSpectrograph(spectrograph.Spectrograph):
             return 0.0 if yoffset is None else -round(yoffset, 3) + 0.0
 
         elif meta_key == 'dithpat':
-            # the dither information is stored in all frame type, but we want it only for science frames
-            if fname is not None and '_assign_wcs' not in fname:
+            # the dither information is stored in all frame types, but we want it only for science frames
+            if self.get_meta_value(headarr, 'idname') not in [None, 'science']:
                 return None
             exp_type = headarr[0].get('EXP_TYPE')
             if exp_type == 'NRS_MSASPEC':
@@ -389,6 +387,7 @@ class JWSTNIRSpecSpectrograph(spectrograph.Spectrograph):
                                                  len(headarr[0].get('TARGNAME').strip()) > 0 \
                                              else headarr[0].get('TARGPROP')
         elif meta_key == 'idname':
+            fname = headarr[0].get('FILENAME')
             if fname is not None:
                 if '_assign_wcs' in fname:
                     return 'science'
@@ -603,11 +602,27 @@ class JWSTNIRSpecSpectrograph(spectrograph.Spectrograph):
             File(s) to read
         det : :obj:`int`, :obj:`tuple`
             1-indexed detector or tuple of detectors (for a mosaic) to read
-        keys : :obj:`list` of or single int, :obj:`str` or :obj:`tuple` of (string, int)
-            A list of keys or a single key identifying the HDU to read.  If a key is a tuple, it is of the
-            form `(name, ver)` where `ver` is an `EXTVER`` value that must
-            match the HDU being searched for. If keys is a list, it has to be of the same length as the number of
-            raw files.
+        keys : :obj:`str`, :obj:`int`, :obj:`tuple`, :obj:`list`, optional
+            The HDU to read from each file.  A single key is used for all
+            the files; a list must provide one key per file.  If None, the
+            ``SCI`` extension is read.  A key can be an extension name or
+            number, or a ``(name, ver)`` tuple, where ``ver`` is the
+            ``EXTVER`` of the HDU, used to select the extension of a slit in
+            the ``_cal.fits`` and ``_interpolatedflat.fits`` files.  For
+            example:
+
+                - ``keys='DQ'``: the ``DQ`` extension of each file (e.g., of
+                  the full-frame ``_assign_wcs.fits`` images);
+                - ``keys=1``: the first extension of each file;
+                - ``keys=('WAVELENGTH', 3)``: the ``WAVELENGTH`` extension
+                  with ``EXTVER = 3`` in each file, i.e., the wavelength map
+                  of the slit stored in the third set of slit extensions;
+                - ``keys=[('SCI', 3), ('SCI', 5)]``: for two files (e.g., the
+                  NRS1 and NRS2 ``_cal.fits`` files of a slit that falls on
+                  both detectors), the ``SCI`` extension with ``EXTVER = 3``
+                  in the first file and ``EXTVER = 5`` in the second, since
+                  the same slit can have a different ``EXTVER`` in each
+                  file.
 
         Returns
         -------
@@ -1407,29 +1422,6 @@ def group_exposures(files):
     return list(groups.values())
 
 
-def _read_rate(file):
-    r"""
-    Read the count rate, ``DQ``, and ``VAR_RNOISE`` arrays of a JWST file,
-    replacing the non-finite values of the count rate and ``VAR_RNOISE`` with
-    0 (they are flagged as ``DO_NOT_USE`` in the ``DQ`` array).
-
-    Args:
-        file (:obj:`str`, `Path`_):
-            JWST ``_assign_wcs.fits`` (or ``_rate.fits``) file.
-
-    Returns:
-        :obj:`tuple`: The count rate (DN/s), the ``DQ`` array, and
-        ``VAR_RNOISE`` ((DN/s)\ :sup:`2`).
-    """
-    with fits.open(file) as hdu:
-        rate = hdu['SCI'].data.astype(float)
-        dq = hdu['DQ'].data.astype(int)
-        var_rnoise = hdu['VAR_RNOISE'].data.astype(float)
-    rate = np.where(np.isfinite(rate), rate, 0.)
-    var_rnoise = np.where(np.isfinite(var_rnoise), var_rnoise, 0.)
-    return rate, dq, var_rnoise
-
-
 def measure_rn_excess(files, min_pixels=10000):
     """
     Measure the readnoise missing from the JWST ``VAR_RNOISE`` arrays of a
@@ -1468,7 +1460,14 @@ def measure_rn_excess(files, min_pixels=10000):
     excess = []
     prev = None
     for f in files:
-        rate, dq, var_rnoise = _read_rate(f)
+        # Read the count rate (DN/s), DQ, and VAR_RNOISE ((DN/s)^2) of the
+        # exposure; the non-finite values (flagged as DO_NOT_USE) are set to 0
+        with fits.open(f) as hdu:
+            rate = hdu['SCI'].data.astype(float)
+            dq = hdu['DQ'].data.astype(int)
+            var_rnoise = hdu['VAR_RNOISE'].data.astype(float)
+        rate = np.where(np.isfinite(rate), rate, 0.)
+        var_rnoise = np.where(np.isfinite(var_rnoise), var_rnoise, 0.)
         gpm = ((dq & do_not_use) == 0) & (var_rnoise > 0)
         free = procimg.signal_free_pixels(rate, gpm, 0.003, box=15, edge=16)
         if prev is not None:

@@ -6,6 +6,7 @@ import os
 from IPython import embed
 
 import numpy as np
+import scipy.stats
 
 from astropy.convolution import convolve
 
@@ -208,6 +209,23 @@ def test_excess_variance_none():
     data = rng.normal(scale=2., size=var.size)
     assert procimg.excess_variance(data, var) == 0., \
         'If the model variance is already large enough, no excess should be added.'
+
+
+def test_excess_variance_zero_mad():
+    rng = np.random.default_rng(seed=10)
+    var = rng.uniform(low=0.01, high=1., size=10000)
+    data = rng.normal(loc=5., size=var.size)
+    # More than half of the values are identical, so their robust standard
+    # deviation is 0, while the normalized residuals still have a large
+    # spread: the initial upper bound of the search must still be positive.
+    data[:6000] = 5.
+    assert scipy.stats.median_abs_deviation(data) == 0., \
+        'The test data should have a median absolute deviation of 0.'
+    excess = procimg.excess_variance(data, var)
+    assert excess > 0, 'An excess variance should be measured.'
+    chi = data / np.sqrt(var + excess)
+    assert np.isclose(scipy.stats.median_abs_deviation(chi, scale='normal'), 1., rtol=1e-4), \
+        'The excess variance should make the robust standard deviation of the residuals unity.'
 
 
 def test_signal_free_pixels():

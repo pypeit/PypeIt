@@ -128,3 +128,36 @@ def test_flux_per_pixel_scale():
     hdr['BUNIT'] = 'DN/s'
     with pytest.raises(PypeItError):
         NIRSpecSlitCalibrations.flux_per_pixel_scale(hdr)
+
+
+def test_dither_meta_science_only():
+    # The dither metadata are only set for the science frames (_assign_wcs
+    # files), identified by the idname metadata
+    spec = load_spectrograph('jwst_nirspec')
+    hdr = fits.Header()
+    hdr.update(EXP_TYPE='NRS_FIXEDSLIT', PATTTYPE='3-POINT-NOD', PATT_NUM=2, YOFFSET=0.5)
+
+    sci = hdr.copy()
+    sci['FILENAME'] = 'jw01967012001_03102_00002_nrs1_assign_wcs.fits'
+    assert spec.get_meta_value([sci], 'idname') == 'science', \
+        'An _assign_wcs file should be identified as a science frame.'
+    assert spec.get_meta_value([sci], 'dithpos') == '2', \
+        'The dither position of a science frame should be PATT_NUM.'
+    assert spec.get_meta_value([sci], 'dithpat') == '3-POINT-NOD', \
+        'The dither pattern of a fixed-slit science frame should be PATTTYPE.'
+    assert spec.get_meta_value([sci], 'dithoff') == -0.5, \
+        'The dither offset of a science frame should be the negative of YOFFSET.'
+
+    for suffix in ['cal', 'interpolatedflat']:
+        calib = hdr.copy()
+        calib['FILENAME'] = f'jw01967012001_03102_00002_nrs1_{suffix}.fits'
+        assert spec.get_meta_value([calib], 'dithpos') is None, \
+            f'The dither position of a _{suffix} file should not be set.'
+        assert spec.get_meta_value([calib], 'dithpat') is None, \
+            f'The dither pattern of a _{suffix} file should not be set.'
+        assert spec.get_meta_value([calib], 'dithoff') == 0., \
+            f'The dither offset of a _{suffix} file should be 0.'
+
+    # Without FILENAME, the frame type is unknown and the dither metadata are kept
+    assert spec.get_meta_value([hdr], 'dithpos') == '2', \
+        'Without FILENAME, the dither position should be read from the header.'

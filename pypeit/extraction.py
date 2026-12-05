@@ -1271,10 +1271,9 @@ class FiberExtract(Extract):
 
 class NIRSpecSlitExtract(MultiSlitExtract):
     """
-    Child of Extract for NIRSpec slit reductions
+    Child of :class:`MultiSlitExtract` for JWST/NIRSpec slit-by-slit
+    reductions (the ``NIRSpecSlit`` pypeline).
 
-    See parent doc string for Args and Attributes
-
+    The processing is the same as for ``MultiSlit``.
     """
-    def __init__(self, sciImg, slits, sobjs_obj, spectrograph, par, objtype, **kwargs):
-        super().__init__(sciImg, slits, sobjs_obj, spectrograph, par, objtype, **kwargs)
+    pass

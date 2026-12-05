@@ -12,6 +12,71 @@ Overview
 This file summarizes the instrument-specific settings and the reduction
 workflow for the JWST/NIRSpec spectrograph (PypeIt name ``jwst_nirspec``).
 
+.. _jwst_nirspec_background:
+
+JWST background
+---------------
+
+This page assumes some familiarity with NIRSpec and the JWST calibration
+pipeline.  For readers new to JWST, relevant background is given in the `JWST User
+Documentation <https://jwst-docs.stsci.edu/>`__ (JDox) and the `jwst`_
+pipeline documentation.
+
+NIRSpec is a near-infrared (0.6--5.3 micron) spectrograph on the James Webb
+Space Telescope. It has two 2048x2048 detectors, NRS1 and NRS2, placed next
+to each other along the dispersion direction; depending on the disperser and
+on the position of the slit, the spectrum of a slit falls on one detector or
+on both.  The light is dispersed by a prism (R ~ 100), used with the CLEAR
+filter, or by one of the medium- (R ~ 1000) or high-resolution (R ~ 2700)
+gratings, each used with a matching filter.
+
+PypeIt reduces two NIRSpec observing modes: `fixed-slit spectroscopy
+<https://jwst-docs.stsci.edu/jwst-near-infrared-spectrograph/nirspec-observing-modes/nirspec-fixed-slits-spectroscopy>`__
+(FS), which uses a few slits with fixed names (e.g., ``S200A2``), and
+`multi-object spectroscopy
+<https://jwst-docs.stsci.edu/jwst-near-infrared-spectrograph/nirspec-observing-modes/nirspec-multi-object-spectroscopy>`__
+(MOS), in which the micro-shutter assembly (MSA) opens a few adjacent shutters
+on each target to form a numbered *slitlet*.  In both modes, the target is
+usually nodded along the slit (e.g., a 3-point nod for FS or a 3-shutter nod
+for the MSA), so that the background can be measured in the other exposures.
+
+The detectors are read "up the ramp": each pixel is sampled many times during
+an exposure without being reset, and its count rate is the slope of the
+resulting ramp.  The raw data are processed by the JWST pipeline in `stages
+<https://jwst-docs.stsci.edu/jwst-science-calibration-pipeline/stages-of-jwst-data-processing>`__,
+and the output of each step is saved in a file whose name ends with a suffix
+identifying the step (see the `file naming convention
+<https://jwst-pipeline.readthedocs.io/en/latest/jwst/data_products/file_naming.html>`__):
+
+    - `Stage 1
+      <https://jwst-pipeline.readthedocs.io/en/latest/jwst/pipeline/calwebb_detector1.html>`__
+      (``calwebb_detector1``) applies the detector-level corrections and fits
+      the ramps of the raw files (``_uncal.fits``), producing a count-rate
+      image for each exposure and detector (``_rate.fits``).
+    - `Stage 2
+      <https://jwst-pipeline.readthedocs.io/en/latest/jwst/pipeline/calwebb_spec2.html>`__
+      (``calwebb_spec2``) attaches to the count-rate image a model of the
+      instrument (the GWCS), which maps each pixel to its wavelength and
+      position in the slit (``_assign_wcs.fits``); it then cuts out each slit
+      and applies the flat-field, path-loss, bar-shadow, and photometric
+      corrections.  The calibrated cutouts of all the slits are saved in the
+      ``_cal.fits`` file (one set of extensions per slit, identified by the
+      ``SLTNAME`` header keyword), and the flat field of each slit in the
+      ``_interpolatedflat.fits`` file.
+    - Stage 3 combines the exposures and extracts the 1D spectra; PypeIt does
+      not use it, since it performs these steps itself.
+
+The pipeline steps use calibration *reference files* (e.g., flat fields and
+the instrument model), selected according to the instrument mode and the date
+of the observation from the `JWST Calibration Reference Data System (CRDS)
+<https://jwst-pipeline.readthedocs.io/en/latest/jwst/user_documentation/reference_files_crds.html>`__;
+a CRDS *context* identifies a consistent set of reference files.
+
+.. _jwst_nirspec_approach:
+
+Reduction with PypeIt
+---------------------
+
 PypeIt can reduce NIRSpec fixed-slit (FS, ``EXP_TYPE = NRS_FIXEDSLIT``) and
 multi-object (MSA, ``EXP_TYPE = NRS_MSASPEC``) spectroscopy (see
 :ref:`jwst_nirspec_tested` for the modes that have been tested so far).
@@ -209,6 +274,13 @@ directory:
    * - ``*_interpolatedflat.fits``
      - ``pixelflat,trace``
      - Flat field.
+
+The ``*`` stands for the name of the exposure and detector, following the JWST
+`file naming convention
+<https://jwst-pipeline.readthedocs.io/en/latest/jwst/data_products/file_naming.html>`__;
+e.g., ``jw01967012001_03102_00001_nrs1``: program 01967, observation 012,
+visit 001, visit group 03, parallel sequence 1, activity 02, exposure 00001,
+detector NRS1.
 
 The full script usage is:
 

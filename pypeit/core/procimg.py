@@ -1564,7 +1564,9 @@ def _excess_variance_resid(excess, data, var):
     """
     Robust standard deviation of ``data / sqrt(var + excess)`` minus unity.
 
-    Used by :func:`excess_variance` to find the root.
+    :func:`excess_variance` finds the value of ``excess`` for which this
+    function is zero, i.e., the excess variance for which the robust standard
+    deviation of the normalized residuals is unity.
 
     Parameters
     ----------
@@ -1632,8 +1634,8 @@ def excess_variance(data, var):
 
     # Find an excess variance large enough that the robust standard deviation
     # of the residuals is below unity.  The variance of the data is a good
-    # first guess.
-    upper = scipy.stats.median_abs_deviation(data, scale='normal')**2
+    # first guess; the median model variance ensures that it is positive.
+    upper = max(scipy.stats.median_abs_deviation(data, scale='normal')**2, np.median(var))
     while _excess_variance_resid(upper, data, var) > 0:
         upper *= 2
     return scipy.optimize.brentq(

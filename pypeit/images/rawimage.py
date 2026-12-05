@@ -52,8 +52,10 @@ class RawImage:
     mosaic; see :func:`process`.
 
     Args:
-        ifile (:obj:`str`):
-            File with the data.
+        ifile (:obj:`str`, :obj:`list`):
+            File with the data.  For a detector mosaic of a spectrograph that
+            stores each detector in a separate file (e.g., JWST/NIRSpec), this
+            is the list of files, one per detector.
         spectrograph (:class:`~pypeit.spectrographs.spectrograph.Spectrograph`):
             The spectrograph from which the data was collected.
         det (:obj:`int`, :obj:`tuple`):
@@ -63,8 +65,8 @@ class RawImage:
             :func:`~pypeit.spectrographs.spectrograph.Spectrograph.allowed_mosaics`.
 
     Attributes:
-        filename (:obj:`str`):
-            Original file name with the data.
+        filename (:obj:`str`, :obj:`list`):
+            Original file name(s) with the data; see ``ifile``.
         spectrograph (:class:`~pypeit.spectrographs.spectrograph.Spectrograph`):
             Spectrograph instance with the instrument-specific properties and
             methods.
@@ -126,8 +128,10 @@ class RawImage:
         the provided spectrograph.
 
         Args:
-            ifile (:obj:`str`):
-                File with the data.
+            ifile (:obj:`str`, :obj:`list`):
+                File with the data.  For a detector mosaic of a spectrograph
+                that stores each detector in a separate file (e.g.,
+                JWST/NIRSpec), this is the list of files, one per detector.
             spectrograph (:class:`~pypeit.spectrographs.spectrograph.Spectrograph`):
                 The spectrograph from which the data was collected.
             det (:obj:`int`, :obj:`tuple`):
@@ -1625,17 +1629,27 @@ class NIRSpecRawImage(RawImage):
             as :attr:`image` (a 1-D object array of 2-D arrays if the
             detectors have different shapes).
         """
+        # Conversion for each detector, keyed by the detector number: the image
+        # counts (count rate times exptime) per detected electron (count rate
+        # times electrons_per_rate)
         scale = {d.det: self.exptime / self.electrons_per_rate(i)
                  for i, d in enumerate(self.detector)}
         if self.det_img is not None:
+            # Mosaic: det_img gives the detector of each pixel; the gaps
+            # between the detectors (det_img = 0) keep a conversion of 1
             out = np.ones(self.image.shape, dtype=float)
             for det, s in scale.items():
                 out[self.det_img == det] = s
             return out
+        # Separate detectors: a constant conversion image for each detector,
+        # with the shape of its image
         out = [np.full(np.shape(img), scale[d.det], dtype=float)
                for img, d in zip(self.image, self.detector)]
         if len(set(o.shape for o in out)) == 1:
+            # Same shape for all the detectors: stack them in a 3-D array
             return np.array(out)
+        # Different shapes: return a 1-D object array of 2-D arrays, as for
+        # the image
         _out = np.empty(self.nimg, dtype=object)
         for i in range(self.nimg):
             _out[i] = out[i]
@@ -2151,24 +2165,21 @@ class NIRSpecRawImage(RawImage):
         self.det_img = np.expand_dims(np.round(self.det_img).astype(int), 0)
 
         # Transform all the variance arrays, as necessary
-        if self.rn2img is not None:
-            self.rn2img = build_image_mosaic(self.rn2img, _tforms, mosaic_shape=self.mosaic.shape, order=self.mosaic.msc_ord)[0]
-            self.rn2img = np.expand_dims(self.rn2img, 0)
+        for attr in ['rn2img', 'dark', 'dark_var', 'proc_var', 'base_var']:
+            if getattr(self, attr) is None:
+                continue
+            _img = build_image_mosaic(
+                getattr(self, attr), _tforms, mosaic_shape=self.mosaic.shape,
+                order=self.mosaic.msc_ord
+            )[0]
+            setattr(self, attr, np.expand_dims(_img, 0))
+        # The DQ flags are integers: transform them as floats and round them
         if self.dq is not None:
-            self.dq = build_image_mosaic([_dq.astype(float) for _dq in self.dq], _tforms, mosaic_shape=self.mosaic.shape, order=self.mosaic.msc_ord)[0]
+            self.dq = build_image_mosaic(
+                [_dq.astype(float) for _dq in self.dq], _tforms,
+                mosaic_shape=self.mosaic.shape, order=self.mosaic.msc_ord
+            )[0]
             self.dq = np.expand_dims(np.round(self.dq).astype(int), 0)
-        if self.dark is not None:
-            self.dark = build_image_mosaic(self.dark, _tforms, mosaic_shape=self.mosaic.shape, order=self.mosaic.msc_ord)[0]
-            self.dark = np.expand_dims(self.dark, 0)
-        if self.dark_var is not None:
-            self.dark_var = build_image_mosaic(self.dark_var, _tforms, mosaic_shape=self.mosaic.shape, order=self.mosaic.msc_ord)[0]
-            self.dark_var = np.expand_dims(self.dark_var, 0)
-        if self.proc_var is not None:
-            self.proc_var = build_image_mosaic(self.proc_var, _tforms, mosaic_shape=self.mosaic.shape, order=self.mosaic.msc_ord)[0]
-            self.proc_var = np.expand_dims(self.proc_var, 0)
-        if self.base_var is not None:
-            self.base_var = build_image_mosaic(self.base_var, _tforms, mosaic_shape=self.mosaic.shape, order=self.mosaic.msc_ord)[0]
-            self.base_var = np.expand_dims(self.base_var, 0)
 
         # TODO: Mosaicing means that many of the internals are no longer
         # valid/useful.  Specifically, I set ronoise, rawimage, rawdatsec_img,
@@ -2355,7 +2366,7 @@ class NIRSpecRawImage(RawImage):
             if self._bpm.ndim == 2:
                 self._bpm = np.expand_dims(self._bpm, 0)
         # set to zero the value of self.image where the bpm is true
-        self.image[self.bpm == 1.] = 0.0
+        self.image[self.bpm.astype(bool)] = 0.
 
         # The variance images are in electrons^2, while the image is the count
         # rate times the exposure time: set the count scaling to the conversion
@@ -2376,9 +2387,7 @@ class NIRSpecRawImage(RawImage):
         if not self.use_flat:
             units = 'ADU'
         elif slit_units is None:
-            log.warning('The units of the slit are not known; the units of the flat-fielded '
-                        'image are recorded as unknown.')
-            units = 'unknown'
+            raise PypeItError('CODING ERROR: The units of the slit were not provided.')
         else:
             units = slit_units
 
@@ -2408,10 +2417,8 @@ class NIRSpecRawImage(RawImage):
         # update mask with the bits from jwst
         bit = self.spectrograph.bitmask()
         pypeitImage.update_mask('BPM', indx=(_dq&bit['DO_NOT_USE']).astype(bool))
-        # pypeitImage.update_mask('BPM', indx=(_dq & bit['JUMP_DET']).astype(bool))
         pypeitImage.update_mask('BPM', indx=(_dq & bit['HOT']).astype(bool))
         pypeitImage.update_mask('BPM', indx=(_dq & bit['DEAD']).astype(bool))
-        # pypeitImage.update_mask('SATURATION', indx=(_dq&bit['SATURATED']).astype(bool))
 
         if flat_bpm is not None:
             pypeitImage.update_mask('BADSCALE', indx=flat_bpm)

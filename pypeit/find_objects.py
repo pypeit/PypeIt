@@ -2714,11 +2714,9 @@ class FiberFindObjects(FindObjects):
 
 class NIRSpecSlitFindObjects(MultiSlitFindObjects):
     """
-    Child of Reduce for NIRSpec Slit reductions
+    Child of :class:`MultiSlitFindObjects` for JWST/NIRSpec slit-by-slit
+    reductions (the ``NIRSpecSlit`` pypeline).
 
-    See parent doc string for Args and Attributes
-
+    The processing is the same as for ``MultiSlit``.
     """
-
-    def __init__(self, sciImg, slits, spectrograph, par, objtype, **kwargs):
-        super().__init__(sciImg, slits, spectrograph, par, objtype, **kwargs)
+    pass
