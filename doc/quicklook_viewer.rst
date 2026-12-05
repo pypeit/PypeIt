@@ -294,6 +294,23 @@ The following instruments are currently supported:
   browser is inferred from the lamp and trapdoor status, so standard stars
   are shown as science frames.
 - Keck/MOSFIRE (``keck_mosfire``)
+- LDT/RIMAS VPH (``ldt_rimas_vph``) and grism (``ldt_rimas_grism``).
+  Select the mode explicitly: both use ``INSTRUME=RIMAS``, so this keyword
+  alone cannot identify which viewer mode to offer when switching instruments.
+  The raw browser shows the target, image type, arm, disperser, slit,
+  auxiliary filter, binning, effective exposure time, and dither pattern and
+  position. Calibration columns show the arm, disperser, and normalized slit
+  name, matching the setup configuration keys. YJ raw images use DET01 and
+  HK images use DET02, with the spectral orientation appropriate to each
+  arm and disperser. Raw display does not require dark or flat calibrations.
+
+For RIMAS, prepare calibrations as described in :doc:`tutorials/rimas_howto`,
+then select the matching mode and raw file in the viewer. Choose the setup
+directory (or its ``Calibrations`` subdirectory) for that arm, disperser, and
+slit, render the slit traces, and select the slit/order to reduce. Calibrations
+must have compatible datamodel versions. "Detect AB Pair" uses the existing
+metadata matching for ABBA sequences; enter a background file directly for
+other sequences.
 
 
 Settings Dialog
