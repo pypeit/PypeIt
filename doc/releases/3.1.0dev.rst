@@ -35,7 +35,11 @@ Instrument-specific Updates
 Script Changes
 --------------
 
-- placeholder
+- Added ``run_pypeit --calib-groups`` (also ``--calib_groups``) to run only
+  selected calibration groups in calibration-only or full reductions. Accepts
+  comma-separated IDs and inclusive ranges such as ``8-10,13``. Calibration
+  checks and automatic standard-star trace selection use only selected groups;
+  an explicitly configured ``std_spec1d`` remains available.
 
 
 Testing

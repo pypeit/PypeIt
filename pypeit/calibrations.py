@@ -2357,7 +2357,7 @@ class IFUCalibrations(Calibrations):
         return self.flatimages
 
 
-def check_for_calibs(par, fitstbl, raise_error=True, cut_cfg=None):
+def check_for_calibs(par, fitstbl, raise_error=True, cut_cfg=None, calib_groups=None):
     """
     Perform a somewhat quick and dirty check to see if the user
     has provided all of the calibration frametype's to reduce
@@ -2372,6 +2372,8 @@ def check_for_calibs(par, fitstbl, raise_error=True, cut_cfg=None):
             If True, crash out
         cut_cfg (`numpy.ndarray`_, optional):
             Also cut on this restricted configuration (mainly for chk_calibs)
+        calib_groups (:obj:`list`, optional):
+            Only check these calibration groups. If None, check all groups.
 
     Returns:
         bool: True if we passed all checks
@@ -2382,7 +2384,7 @@ def check_for_calibs(par, fitstbl, raise_error=True, cut_cfg=None):
     # Find the science frames
     is_science = fitstbl.find_frames('science')
 
-    for calib_ID in fitstbl.calib_groups:
+    for calib_ID in fitstbl.calib_groups if calib_groups is None else calib_groups:
         in_grp = fitstbl.find_calib_group(calib_ID)
         if not np.any(is_science & in_grp & cut_cfg):
             continue
