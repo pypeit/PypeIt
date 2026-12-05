@@ -59,24 +59,6 @@ The script usage can be displayed by calling the script with the
 
 .. include:: help/run_pypeit.rst
 
-Selecting calibration groups
-~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-
-Use ``--calib-groups`` (or ``--calib_groups``) to process a subset of the
-calibration groups in a PypeIt file. IDs are comma-separated and ranges are
-inclusive: ``8-10,13`` selects groups 8, 9, 10, and 13. Unknown IDs are rejected.
-Omitting the option processes all groups. Calibration checks are restricted to
-the selected groups.
-For example, run calibrations only for groups 8, 9, and 10 with::
-
-    run_pypeit -c --calib_groups 8-10 setup.pypeit
-
-In a full reduction, only standard frames from the selected groups are
-considered for object tracing. If no selected group contains a standard,
-science frames are reduced without a standard trace unless ``std_spec1d``
-explicitly names one.
-
-
 Standard Call
 -------------
 
@@ -96,6 +78,25 @@ There are a few standard options that you should consider.
 These are listed in the :ref:`run-pypeit-usage` and we
 describe them in a bit more detail here with guidance on
 when to (or not to) use them.
+
+Selecting calibration groups
+++++++++++++++++++++++++++++
+
+Use ``--calib-groups`` (or ``--calib_groups``) to process a subset of the
+calibration groups in a PypeIt file. IDs are comma-separated and ranges are
+inclusive: ``8-10,13`` selects groups 8, 9, 10, and 13. Unknown IDs are rejected.
+Omitting the option processes all groups. Calibration checks are restricted to
+the selected groups.
+
+For example, run calibrations only for groups 8, 9, and 10 with::
+
+    run_pypeit -c --calib_groups 8-10 setup.pypeit
+
+In a full reduction, only standard frames from the selected groups are
+considered for object tracing. If no selected group contains a standard,
+science frames are reduced without a standard trace unless ``std_spec1d``
+explicitly names one.
+
 
 -o
 ++
