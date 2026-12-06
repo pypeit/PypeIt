@@ -4,6 +4,7 @@ Module for VLT FORS (1 and 2)
 .. include:: ../include/links.rst
 """
 from pathlib import Path
+import re
 
 import numpy as np
 from astropy.coordinates import SkyCoord
@@ -18,6 +19,7 @@ from pypeit.core import parse
 from pypeit.core import framematch
 from pypeit.core import meta
 from pypeit.spectrographs import spectrograph
+from pypeit.spectrographs.slitmask import SlitMask
 from pypeit.images import detector_container
 from pypeit.par import parset
 
@@ -234,6 +236,11 @@ class VLTFORS2Spectrograph(VLTFORSSpectrograph):
     header_name = 'FORS2'
     supported = True
     comment = '300I, 300V gratings. Supports LSS, MOS, and MXU modes.'
+    focal_plane_scale = 528.
+    """
+    Scale of the VLT Cassegrain focal plane, where the MXU masks sit, in
+    micron per arcsec (FORS2 User Manual, Section 2.3.1).
+    """
 
     def get_detector_par(self, det, hdu=None):
         """
@@ -469,6 +476,228 @@ class VLTFORS2Spectrograph(VLTFORSSpectrograph):
         """
         return ['HIERARCH ESO INS GRIS1 NAME', 'HIERARCH ESO INS GRIS1 WLEN',
                 'HIERARCH ESO INS SLIT NAME', 'HIERARCH ESO SEQ SPEC TARG']
+
+    def get_slitmask(self, filename, det=1):
+        r"""
+        Parse the MXU slit-mask design from a raw file header into
+        :attr:`slitmask`.
+
+        The design of an MXU mask is recorded in the primary header of every
+        raw frame taken with it, as one set of ``HIERARCH ESO INS MOSn`` cards
+        per aperture ``n`` (``RA``, ``DEC``, ``XPOS``, ``YPOS``, ``LEN``,
+        ``WID``, ``WIDTH``, ``POSANG``, ``SHAPE``), along with the target name
+        in ``HIERARCH ESO INS TARGn NAME``.  These cards are interpreted as
+        follows:
+
+            - ``RA``/``DEC`` are the sky coordinates of the slit center.  The
+              header does not record where the target sits within the slit,
+              so the expected object position is taken to be the slit center.
+            - ``XPOS``/``YPOS`` are the slit center in the focal plane, in mm.
+              ``XPOS`` runs along the dispersion direction and ``YPOS`` along
+              the spatial direction; increasing ``YPOS`` corresponds to
+              decreasing spatial pixel in the PypeIt frame.
+            - ``LEN`` and ``WID`` are the slit length and width in arcsec,
+              ``WIDTH`` is the slit width in mm, and ``POSANG`` is the tilt of
+              the slit in degrees.
+
+        An aperture is an alignment (reference) slit if its target name is
+        ``refslit``; if the target-name card is absent, apertures with
+        ``LEN`` :math:`\leq 1` arcsec are taken to be alignment slits.  All
+        other apertures are science slits.  Only rectangular (``STRAIGHT``)
+        slits are included; apertures of any other shape are skipped with a
+        warning.
+
+        The :class:`~pypeit.spectrographs.slitmask.SlitMask` is built as
+        follows:
+
+            - The slit IDs are the aperture numbers ``n``.
+            - The ``corners`` are given in the focal plane, in mm, with
+              :math:`x = -{\rm YPOS}` (increasing with spatial pixel) and
+              :math:`y = {\rm XPOS}`.  The slit extends
+              :math:`\pm {\rm LEN} \cos({\rm POSANG}) / 2` along :math:`x`
+              (converted to mm with :attr:`focal_plane_scale`) and
+              :math:`\pm {\rm WIDTH} / 2` along :math:`y`.
+            - There is one object per science slit, at the slit center (top
+              and bottom distances of :math:`{\rm LEN}/2`), named
+              ``<mask ID>_<n>_<target name>`` (``<mask ID>_<n>`` if the target
+              name is not available).  No magnitudes are available, so they
+              are set to 0 with band ``'None'``.
+            - The sky position angle of increasing spatial pixel,
+              ``posx_pa``, is derived by fitting the slit ``RA``/``DEC`` as a
+              rotation and scale of ``XPOS``/``YPOS``.  The header keyword
+              ``INS MASK POSANG`` cannot be used for this because it is null
+              (9999) in daytime calibration frames; where it is available,
+              ``posx_pa`` should equal ``INS MASK POSANG`` :math:`-
+              90^\circ`, and a warning is issued if it does not.  The
+              position angle of each slit is ``posx_pa`` plus the slit
+              ``POSANG``; the sign of the latter has not been verified
+              against data with tilted slits.
+            - ``mask_radec`` is the mean of the slit coordinates; the
+              telescope pointing is not used because it is not recorded in
+              the calibration frames.
+
+        Parameters
+        ----------
+        filename : :obj:`str`, `Path`_
+            Name of the raw file to read.
+        det : :obj:`int`, optional
+            1-indexed detector number.  Ignored for VLT/FORS2, because each
+            chip is written to a separate file and the mask design is the same
+            in both.
+
+        Returns
+        -------
+        :class:`~pypeit.spectrographs.slitmask.SlitMask`
+            The slit-mask design read from the file; the same object is
+            assigned to :attr:`slitmask`.
+
+        Raises
+        ------
+        PypeItError
+            Raised if the file was not taken in MXU mode, or if it has no
+            usable slits.
+        """
+        hdr = self.get_headarr(filename)[0]
+        mode = hdr['HIERARCH ESO INS MODE']
+        if mode != 'MXU':
+            raise PypeItError(
+                f'Slit-mask design information is only available for VLT/FORS2 MXU data; '
+                f'{filename} was taken in {mode} mode.'
+            )
+        mask_id = str(hdr['HIERARCH ESO INS MASK ID']).lstrip('+')
+        mask_posang = float(hdr['HIERARCH ESO INS MASK POSANG'])
+
+        # Aperture numbers, from the cards with the slit RA
+        aperture_ids = []
+        for key in hdr.keys():
+            match = re.fullmatch(r'ESO INS MOS(\d+) RA', key)
+            if match is not None:
+                aperture_ids.append(int(match.group(1)))
+        aperture_ids = sorted(aperture_ids)
+
+        slitid, align, ra, dec, length, width, posang, xpos, ypos, width_mm, names = \
+            [], [], [], [], [], [], [], [], [], [], []
+        for n in aperture_ids:
+            card = f'HIERARCH ESO INS MOS{n}'
+            shape = str(hdr[f'{card} SHAPE']).strip()
+            if shape != 'STRAIGHT':
+                log.warning(
+                    f'VLT/FORS2 MXU aperture {n} has shape {shape}; only STRAIGHT slits are '
+                    'included in the slit-mask design.'
+                )
+                continue
+            slitid.append(n)
+            ra.append(float(hdr[f'{card} RA']))
+            dec.append(float(hdr[f'{card} DEC']))
+            length.append(float(hdr[f'{card} LEN']))
+            width.append(float(hdr[f'{card} WID']))
+            posang.append(float(hdr[f'{card} POSANG']))
+            xpos.append(float(hdr[f'{card} XPOS']))
+            ypos.append(float(hdr[f'{card} YPOS']))
+            width_mm.append(float(hdr[f'{card} WIDTH']))
+            name_card = f'HIERARCH ESO INS TARG{n} NAME'
+            names.append(None if name_card not in hdr else str(hdr[name_card]).strip())
+            align.append(length[-1] <= 1. if names[-1] is None else names[-1] == 'refslit')
+
+        if len(slitid) == 0:
+            raise PypeItError(f'No usable MXU slits found in the header of {filename}.')
+
+        slitid = np.array(slitid, dtype=int)
+        align = np.array(align, dtype=bool)
+        science = np.logical_not(align)
+        ra = np.array(ra)
+        dec = np.array(dec)
+        length = np.array(length)
+        width = np.array(width)
+        posang = np.array(posang)
+        xpos = np.array(xpos)
+        ypos = np.array(ypos)
+        width_mm = np.array(width_mm)
+
+        # Slit corners in the focal plane (mm), with x along increasing
+        # spatial pixel and y along the dispersion direction.  The order is
+        # clockwise from the top-right corner, as expected by SlitMask.
+        half_len = length * np.cos(np.radians(posang)) / 2. * self.focal_plane_scale / 1e3
+        half_wid = width_mm / 2.
+        x = -ypos
+        corners = np.stack(
+            [np.column_stack([x + half_len, xpos - half_wid]),
+             np.column_stack([x - half_len, xpos - half_wid]),
+             np.column_stack([x - half_len, xpos + half_wid]),
+             np.column_stack([x + half_len, xpos + half_wid])], axis=1
+        )
+
+        # Sky PA of increasing spatial pixel.  INS MASK POSANG is not usable
+        # for this: it is a null value (9999) in daytime calibration frames,
+        # which are the frames used to trace the slits.  Instead, fit the
+        # tangent-plane offsets of the slit centers as a rotation and scale
+        # of their focal-plane positions:
+        #   xi = a x - b y + c,  eta = b x + a y + d,
+        # where (xi, eta) are the offsets to the east and north, and
+        # (x, y) = (XPOS, YPOS).  +YPOS then points along (xi, eta) = (-b, a).
+        if slitid.size < 2:
+            raise PypeItError(
+                f'At least two MXU slits are needed to orient the mask in {filename}.'
+            )
+        center = SkyCoord(np.mean(ra)*units.deg, np.mean(dec)*units.deg)
+        offsets = SkyCoord(ra*units.deg, dec*units.deg).transform_to(center.skyoffset_frame())
+        design = np.zeros((2*slitid.size, 4), dtype=float)
+        design[0::2] = np.column_stack(
+            [xpos, -ypos, np.ones(slitid.size), np.zeros(slitid.size)]
+        )
+        design[1::2] = np.column_stack(
+            [ypos, xpos, np.zeros(slitid.size), np.ones(slitid.size)]
+        )
+        observed = np.empty(2*slitid.size, dtype=float)
+        observed[0::2] = offsets.lon.to('arcsec').value
+        observed[1::2] = offsets.lat.to('arcsec').value
+        coeff = np.linalg.lstsq(design, observed, rcond=None)[0]
+        rms = np.sqrt(np.mean((observed - design @ coeff)**2))
+        if rms > 1.:
+            log.warning(
+                f'The MXU slit coordinates in {filename} are poorly described by a rotation and '
+                f'scale of their mask positions (rms = {rms:.2f} arcsec); the slit-mask sky '
+                'orientation may be inaccurate.'
+            )
+        # Increasing spatial pixel is along -YPOS
+        posx_pa = (np.degrees(np.arctan2(-coeff[1], coeff[0])) + 180.) % 360.
+        # Cross-check against the mask PA where it is recorded (science frames)
+        if (
+            mask_posang < 360.
+            and np.absolute((posx_pa - mask_posang + 90. + 180.) % 360. - 180.) > 1.
+        ):
+            log.warning(
+                f'The MXU mask orientation derived from the slit coordinates (posx_pa = '
+                f'{posx_pa:.2f} deg) does not match INS MASK POSANG - 90 = '
+                f'{(mask_posang - 90.) % 360.:.2f} deg in {filename}.'
+            )
+        slit_pa = (posx_pa + posang) % 360.
+
+        # One expected object per science slit, at the slit center
+        indx = np.where(science)[0]
+        objnames = [
+            f'{mask_id}_{slitid[i]}' if names[i] is None else f'{mask_id}_{slitid[i]}_{names[i]}'
+            for i in indx
+        ]
+        objects = np.array([
+            slitid[indx],
+            np.zeros(indx.size, dtype=int),        # no object ID
+            ra[indx],
+            dec[indx],
+            np.array(objnames, dtype=object),
+            np.zeros(indx.size, dtype=float),      # no magnitude
+            np.array(['None'] * indx.size, dtype=object),   # no magnitude band
+            length[indx] / 2.,
+            length[indx] / 2.
+        ], dtype=object).T
+
+        self.slitmask = SlitMask(
+            corners, slitid=slitid, align=align, science=science,
+            onsky=np.column_stack([ra, dec, length, width, slit_pa]), objects=objects,
+            posx_pa=posx_pa, object_names=np.array(objnames),
+            mask_radec=(np.mean(ra), np.mean(dec))
+        )
+        return self.slitmask
 
     # TODO -- Convert this into get_comb_group()
     def parse_dither_pattern(self, file_list, ext=None):
