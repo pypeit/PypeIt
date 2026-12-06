@@ -107,6 +107,8 @@ class VLTFORSSpectrograph(spectrograph.Spectrograph):
         self.meta['idname'] = dict(ext=0, card='HIERARCH ESO DPR CATG')
         self.meta['detector'] = dict(ext=0, card='EXTNAME')
         self.meta['instrument'] = dict(ext=0, card='INSTRUME')
+        # Observing mode: LSS, MOS, MXU, IMG, ...
+        self.meta['mode'] = dict(ext=0, card='HIERARCH ESO INS MODE')
 
     def compound_meta(self, headarr, meta_key):
         """
@@ -130,21 +132,29 @@ class VLTFORSSpectrograph(spectrograph.Spectrograph):
         elif meta_key == 'decker':
             if 'DECKER' in headarr[0]:
                 return headarr[0]['DECKER']
-            else:
-                mode = headarr[0]['HIERARCH ESO INS MODE']
-                if mode in ['LSS', 'MOS']:
-                    try:  # Science
-                        return headarr[0]['HIERARCH ESO INS SLIT NAME']
-                    except KeyError:  # Standard!
-                        try:
-                            return headarr[0]['HIERARCH ESO SEQ SPEC TARG']
-                        except KeyError:
-                            return headarr[0]['HIERARCH ESO INS MOS CHECKSUM']
-                elif mode == 'IMG':
-                    # This is for the bias frames
-                    return None
-                else:
-                    raise PypeItError(f"PypeIt does not currently support VLT/FORS2 '{mode}' data reduction.")
+            mode = headarr[0]['HIERARCH ESO INS MODE']
+            if mode in ['LSS', 'MOS']:
+                # In order of precedence: the slit name (science frames), the
+                # sequence target (e.g., standards observed with the MOS
+                # slitlets), and the MOS configuration checksum.
+                for card in [
+                    'HIERARCH ESO INS SLIT NAME', 'HIERARCH ESO SEQ SPEC TARG',
+                    'HIERARCH ESO INS MOS CHECKSUM'
+                ]:
+                    if card in headarr[0]:
+                        return headarr[0][card]
+                # Raise a KeyError so that get_meta_value handles a missing
+                # decker the same way it handles any other missing header card.
+                raise KeyError(f'No VLT/FORS2 {mode} decker card found in the header.')
+            if mode == 'MXU':
+                # The unique ID of the laser-cut mask
+                return headarr[0]['HIERARCH ESO INS MASK ID']
+            if mode == 'IMG':
+                # This is for the bias frames
+                return None
+            raise PypeItError(
+                f"PypeIt does not currently support VLT/FORS2 '{mode}' data reduction."
+            )
         else:
             raise PypeItError("Not ready for this compound meta")
 
@@ -223,7 +233,7 @@ class VLTFORS2Spectrograph(VLTFORSSpectrograph):
     camera = 'FORS2'
     header_name = 'FORS2'
     supported = True
-    comment = '300I, 300V gratings. Supports LSS and MOS mode only.'
+    comment = '300I, 300V gratings. Supports LSS, MOS, and MXU modes.'
 
     def get_detector_par(self, det, hdu=None):
         """
@@ -369,7 +379,21 @@ class VLTFORS2Spectrograph(VLTFORSSpectrograph):
                 par['calibrations']['wavelengths']['reid_arxiv'] = 'vlt_fors2_1400V.fits'
                 par['calibrations']['wavelengths']['method'] = 'full_template'
 
-        if 'lSlit' in decker or 'LSS' in decker:
+        # Observing mode.  PypeIt output files (e.g., spec1d files passed by
+        # pypeit_sensfunc) written before ``mode`` was added to the metadata
+        # do not include it.  The mode-specific parameters below only affect
+        # the calibrations, so they are not needed in that case.
+        try:
+            mode = self.get_meta_value(inp, 'mode')
+        except KeyError:
+            mode = None
+
+        # Long-slit observations: LSS mode, or MOS slitlets aligned to emulate
+        # a long slit (used, e.g., for standard stars), whose decker names
+        # follow the long-slit naming (``lSlit*`` or ``LSS*``).
+        if mode == 'LSS' or (
+            mode == 'MOS' and decker is not None and ('lSlit' in decker or 'LSS' in decker)
+        ):
             par['calibrations']['slitedges']['sync_predict'] = 'nearest'
 
         return par
@@ -409,6 +433,21 @@ class VLTFORS2Spectrograph(VLTFORSSpectrograph):
             object.
         """
         return ['dispname', 'dispangle', 'decker', 'detector']
+
+    def pypeit_file_keys(self):
+        """
+        Define the list of keys to be output into a standard PypeIt file.
+
+        The observing ``mode`` is added to the default keys so that it is
+        listed in the :ref:`pypeit_file` and propagated to the headers of the
+        output files, where :func:`config_specific_par` can read it.
+
+        Returns:
+            :obj:`list`: The list of keywords in the relevant
+            :class:`~pypeit.metadata.PypeItMetaData` instance to print to the
+            :ref:`pypeit_file`.
+        """
+        return super().pypeit_file_keys() + ['mode']
 
     def raw_header_cards(self):
         """
