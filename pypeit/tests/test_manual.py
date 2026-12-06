@@ -9,7 +9,7 @@ from astropy.table import Table
 from pypeit.manual_extract import ManualExtractionObj
 from pypeit.spectrographs.util import load_spectrograph
 from pypeit import PypeItError
-from pypeit.pypeit_steps import get_manual_flexure
+from pypeit.pypeit_steps import get_manual_spat_flexure
 from pypeit.metadata import PypeItMetaData, parse_manual_spat_flexure
 
 def test_instantiate():
@@ -76,22 +76,22 @@ def test_manual_flexure():
     tbl['shift'] = ['', '2.5', '0.', 'None']
 
     # Blank default -> no manual flexure
-    assert get_manual_flexure(tbl, 0) is None, \
+    assert get_manual_spat_flexure(tbl, 0) is None, \
         'Blank shift should mean no manual flexure'
     # Numeric value -> manual flexure
-    assert get_manual_flexure(tbl, 1) == 2.5, \
+    assert get_manual_spat_flexure(tbl, 1) == 2.5, \
         'Numeric shift should be returned as the manual flexure'
     # 0. is numeric and therefore a valid manual override
-    assert get_manual_flexure(tbl, 2) == 0., \
+    assert get_manual_spat_flexure(tbl, 2) == 0., \
         'A shift of 0. should still count as a manual flexure'
     # Literal None -> no manual flexure
-    assert get_manual_flexure(tbl, 3) is None, \
+    assert get_manual_spat_flexure(tbl, 3) is None, \
         'A shift of "None" should mean no manual flexure'
 
     # Missing column -> no manual flexure
     tbl_noshift = Table()
     tbl_noshift['filename'] = ['a.fits']
-    assert get_manual_flexure(tbl_noshift, 0) is None, \
+    assert get_manual_spat_flexure(tbl_noshift, 0) is None, \
         'Missing shift column should mean no manual flexure'
 
     # A non-numeric entry raises an error
@@ -99,7 +99,7 @@ def test_manual_flexure():
     tbl_bad['filename'] = ['a.fits']
     tbl_bad['shift'] = ['bad']
     with pytest.raises(PypeItError):
-        get_manual_flexure(tbl_bad, 0)
+        get_manual_spat_flexure(tbl_bad, 0)
 
 
 def test_parse_manual_spat_flexure():

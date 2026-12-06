@@ -880,7 +880,7 @@ class RawImage:
             # the initial (traced) slit edges, which are the edges of the slits
             # in the image; the tweaked edges are defined by the slit
             # illumination profile, and can be inset by a few pixels.
-            spat_flexure, flexure_gpm \
+            spat_flexure, spat_flexure_gpm \
                     = flexure.spat_flexure_shift(self.image[0], slits, bpm=self._bpm[0],
                                                  method=self.par['spat_flexure_method'],
                                                  maxlag=self.par['spat_flexure_maxlag'],
@@ -894,14 +894,14 @@ class RawImage:
         # measured spatial flexure).  A manual value is used as is, and there
         # is nothing to fit if the spatial flexure was not measured for any
         # slit edge (e.g. because the slit edges were not detected).
-        if self.par['spat_flexure_polyord'] is None or manual or not np.any(flexure_gpm):
+        if self.par['spat_flexure_polyord'] is None or manual or not np.any(spat_flexure_gpm):
             _spat_flexure = spat_flexure
         else:
             left, right, _ = slits.select_edges(initial=True, pad=-slits.get_pad())
             slit_cen = 0.5 * (left + right)[left.shape[0] // 2, :]
             _spat_flexure = self.spectrograph.spatial_flexure(spat_flexure,
                                                               polyord=self.par['spat_flexure_polyord'],
-                                                              slit_cen=slit_cen, gpm=flexure_gpm)
+                                                              slit_cen=slit_cen, gpm=spat_flexure_gpm)
 
         # Print the flexure values
         if np.all(_spat_flexure == _spat_flexure[0, 0]):

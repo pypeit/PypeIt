@@ -944,9 +944,87 @@ def spec_flexure_corrQA(ax:plt.Axes, this_flex_dict:dict, cntr:int, name:str):
         ax.set_xlabel('Lag')
 
 
+def _annotate_spat_flexure(ax, left_flex, right_flex, spat_flexure, mode, xlim, ylim):
+    """
+    Print the spatial flexure of each slit, or of each slit edge, in a panel of
+    the spatial flexure QA.
+
+    The values are printed in the middle of each slit (in the visible part of
+    the slit, if it is cut by the panel boundary), at the middle of the panel
+    in the spectral direction.  The values of neighboring slits are offset
+    alternately up and down (a zig-zag), so that the values of adjacent narrow
+    slits do not overlap.  Slits of which less than half is visible are
+    skipped.
+
+    For ``mode='slit'``, a single value is printed for each slit.  For
+    ``mode='edge'``, the spatial flexure of the left edge (red) is printed
+    above that of the right edge (orange), with a red arrow above them that
+    points from the middle of the slit to the shifted left edge, and an orange
+    arrow below them that points to the shifted right edge.  The value and
+    arrow of an edge are only shown if the edge is within the panel.
+
+    Args:
+        ax (:class:`matplotlib.axes.Axes`):
+            The panel.
+        left_flex (:class:`numpy.ndarray`):
+            The shifted left edges, with shape (nspec, nslits).
+        right_flex (:class:`numpy.ndarray`):
+            The shifted right edges, with shape (nspec, nslits).
+        spat_flexure (:class:`numpy.ndarray`):
+            The spatial flexure of each slit edge, with shape (nslits, 2).
+        mode (:obj:`str`):
+            ``'slit'`` to print one value for each slit, or ``'edge'`` to
+            print one value for each slit edge.
+        xlim (:obj:`tuple`):
+            The spatial range of the panel (in pixels).
+        ylim (:obj:`tuple`):
+            The spectral range of the panel (in pixels).
+    """
+    nspec = left_flex.shape[0]
+    height = ylim[1] - ylim[0]
+    # Vertical positions, as fractions of the panel height, relative to the
+    # middle of the zig-zag: the zig-zag offset, the values, and the arrows
+    zigzag = 0.06 if mode == 'slit' else 0.15
+    dtext, darrow = 0.045, 0.1
+    text_kw = dict(ha='center', va='center', fontsize=8, zorder=8, clip_on=True,
+                   bbox=dict(boxstyle='round,pad=0.15', fc='white', ec='none', alpha=0.7))
+    for i in range(spat_flexure.shape[0]):
+        ymid = 0.5 + (zigzag if i % 2 == 0 else -zigzag)
+        row = int(np.clip(np.round(ylim[0] + ymid*height), 0, nspec-1))
+        left, right = left_flex[row,i], right_flex[row,i]
+        # The visible part of the slit
+        vis_left, vis_right = max(left, xlim[0]), min(right, xlim[1])
+        if vis_right - vis_left < 0.5*min(right - left, xlim[1] - xlim[0]):
+            continue
+        xtext = 0.5*(vis_left + vis_right)
+        if mode == 'slit':
+            ax.text(xtext, ylim[0] + ymid*height, f'{spat_flexure[i,0]:+.2f}', color='k',
+                    **text_kw)
+            continue
+        for side, edge, color, sign in zip([0, 1], [left_flex, right_flex], ['C3', 'C1'],
+                                           [1, -1]):
+            # The (curved) edge at the spectral position of its arrow
+            yarrow = ylim[0] + (ymid + sign*darrow)*height
+            xedge = edge[int(np.clip(np.round(yarrow), 0, nspec-1)),i]
+            if xedge < xlim[0] or xedge > xlim[1]:
+                continue
+            ax.text(xtext, ylim[0] + (ymid + sign*dtext)*height,
+                    f'{spat_flexure[i,side]:+.2f}', color=color, **text_kw)
+            ax.annotate(
+                '', xy=(xedge, yarrow), xytext=(xtext, yarrow), zorder=8,
+                arrowprops=dict(arrowstyle='->', color=color, lw=1.2, shrinkA=0, shrinkB=0)
+            )
+
+
 def spat_flexure_qa(img, slits, spat_flexure, gpm=None, vrange=None, outfile=None, manual=False):
     """
     Generate QA for the spatial flexure
+
+    If all slit edges have the same spatial flexure (e.g. a detector-level or
+    manual spatial flexure), it is given in the title.  Otherwise, the spatial
+    flexure of each slit (if the left and right edges of each slit have the
+    same spatial flexure) or of each slit edge is printed in the panels, in the
+    middle of each slit.
 
     Args:
         img (`numpy.ndarray`_):
@@ -983,6 +1061,20 @@ def spat_flexure_qa(img, slits, spat_flexure, gpm=None, vrange=None, outfile=Non
                                                              pad=nopad)
     left_flex, right_flex, mask = slits.select_edges(initial=True, spat_flexure=spat_flexure,
                                                      pad=nopad)
+
+    # The title gives a single (detector-level) spatial flexure; otherwise, the
+    # spatial flexure of each slit or slit edge is printed in the panels
+    if np.all(spat_flexure == spat_flexure[0,0]):
+        mode = 'detector'
+        title = f'L/R spatial flexure = {spat_flexure[0,0]:.1f}/{spat_flexure[0,1]:.1f} pixels'
+        if manual:
+            title += ' (manual)'
+    elif np.array_equal(spat_flexure[:,0], spat_flexure[:,1]):
+        mode = 'slit'
+        title = 'Spatial flexure of each slit (pixels)'
+    else:
+        mode = 'edge'
+        title = 'Spatial flexure of each slit edge (pixels)'
 
     if debug:
         # where to start and end the plot in the spatial&spectral direction
@@ -1072,13 +1164,14 @@ def spat_flexure_qa(img, slits, spat_flexure, gpm=None, vrange=None, outfile=Non
                 ax.plot(left_flex[::thin, i], spec[::thin, i], color='C3', lw=1, ls='solid', zorder=6)
                 ax.plot(right_flex[::thin, i], spec[::thin, i], color='C1', lw=1, ls='solid', zorder=6)
             ax.tick_params(axis='both', labelsize=6)
+            if mode != 'detector':
+                _annotate_spat_flexure(
+                    ax, left_flex, right_flex, spat_flexure, mode, (spat_starts[s], spat_ends[s]),
+                    (_ystar, _yend)
+                )
             if r == 0 and s == 0:
-                shifts = f'{spat_flexure[i,0]:.1f}/{spat_flexure[i,1]:.1f}'
-                title = f'L/R spatial flexure = {shifts} pixels'
-                if manual:
-                    title += ' (manual)'
                 fig.suptitle(title, fontsize=18)
-                ax.legend(handles=legend_elements, fontsize=7)
+                ax.legend(handles=legend_elements, fontsize=7, loc='upper right')
                 if not debug:
                     ax.set_ylabel('Upper snippets', fontsize=18)
             elif r == 1 and s == 0:

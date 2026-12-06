@@ -34,7 +34,7 @@ from pypeit import calibrations
 
 from IPython import embed
 
-def get_manual_flexure(fitstbl, frame:int):
+def get_manual_spat_flexure(fitstbl, frame:int):
     """
     Return the user-supplied manual spatial flexure for a frame, if any.
 

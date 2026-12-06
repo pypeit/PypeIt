@@ -128,11 +128,22 @@ If a spatial flexure correction was performed, the result of the correction
 is shown in a plot like the one below.  The plot shows a few snippets of the
 science/standard spectral image with overlaid the slit edges as traced in the
 ``trace`` image (dashed lines) and after applying the spatial flexure correction
-(solid lines). The value of the shift of the left and right edges (L/R) of each slit is
-also reported on the top of each panel.  The same plot is generated for a
-manual spatial flexure correction (see :ref:`flexure-spatial-manual`), with
-"(manual)" added to the title, so that you can check that the shifted slit
-edges match the slits in the frame.
+(solid lines).
+
+If all slit edges have the same spatial flexure (e.g., with the ``detector``
+method), the shift of the left and right edges (L/R) is given in the title.
+Otherwise, the spatial flexure is printed in the middle of each slit in the
+panels: a single value for each slit, if the left and right edges of each slit
+have the same spatial flexure, or a value for each slit edge.  In the latter
+case, the value for the left edge (red) is printed above the value for the
+right edge (orange), with a red arrow above them that points to the shifted
+left edge and an orange arrow below them that points to the shifted right edge.
+The values of neighboring slits are offset alternately up and down, so that
+the values of adjacent narrow slits do not overlap.
+
+The same plot is generated for a manual spatial flexure correction (see
+:ref:`flexure-spatial-manual`), with "(manual)" added to the title, so that you
+can check that the shifted slit edges match the slits in the frame.
 
 .. figure:: figures/r230417_01033_DET01_spat_flex_corr.png
    :align: center

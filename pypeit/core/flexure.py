@@ -30,7 +30,7 @@ from pypeit.core import trace
 from pypeit.core.wavecal import autoid
 
 
-def spat_flexure_edge_match(sci_edges, slits_edges, shift, tol=2):
+def spat_flexure_edge_match(sci_edges, slits_edges, spat_flexure, tol=2):
     """
     Calculate the fraction of the traced slit-edge pixels that coincide with
     an edge detected in an image, after shifting the traced edges by the
@@ -48,7 +48,7 @@ def spat_flexure_edge_match(sci_edges, slits_edges, shift, tol=2):
         slits_edges (`numpy.ndarray`_):
             Image of the traced slit edges, with the same format and shape
             as ``sci_edges``.
-        shift (:obj:`float`):
+        spat_flexure (:obj:`float`):
             The spatial flexure (in pixels) of the slits in the image,
             relative to the traced slits.
         tol (:obj:`int`, optional):
@@ -61,7 +61,7 @@ def spat_flexure_edge_match(sci_edges, slits_edges, shift, tol=2):
     ntrace = np.sum(slits_edges != 0)
     if ntrace == 0:
         return 0.
-    ishift = int(np.round(shift))
+    ishift = int(np.round(spat_flexure))
     nspat = slits_edges.shape[1]
     nmatch = 0
     for side in [-1, 1]:
@@ -253,7 +253,7 @@ def spat_flexure_shift(sciimg, slits, method="detector", bpm=None, maxlag=20, si
             their (robust) scatter, or by more than ``outlier_min_tol``
             pixels if that is larger, are rejected, and their spatial
             flexure is interpolated from the other edges; see
-            :func:`reject_edge_flexure_outliers`.
+            :func:`reject_edge_spat_flexure_outliers`.
         outlier_min_tol (:obj:`float`, optional):
             Minimum difference (in pixels) for a refined slit edge to be
             rejected; see ``outlier_nsig``.
@@ -296,7 +296,7 @@ def spat_flexure_shift(sciimg, slits, method="detector", bpm=None, maxlag=20, si
     log.info("Measuring spatial flexure")
 
     # Slits excluded from the flexure calculation
-    bad_slits = slits.bitmask.flagged(slits.mask, and_not=slits.bitmask.exclude_for_flexure)
+    bad_slits = slits.bitmask.flagged(slits.mask, and_not=slits.bitmask.exclude_for_spat_flexure)
     # The slit edges (of the slits used to measure the flexure) that were
     # traced, as opposed to inserted (e.g. at the detector boundary).  Only
     # the traced edges can be expected to be visible in the image.
@@ -322,7 +322,7 @@ def spat_flexure_shift(sciimg, slits, method="detector", bpm=None, maxlag=20, si
     # edges.
     nopad = -slits.get_pad()
     slitmask = slits.slit_img(pad=nopad, initial=True,
-                              exclude_flag=slits.bitmask.exclude_for_flexure)
+                              exclude_flag=slits.bitmask.exclude_for_spat_flexure)
     onslits = slitmask != -1
 
     # The factor of 1000 is for the significance of detection below (sigdetect=1).
@@ -599,7 +599,7 @@ def spat_flexure_shift(sciimg, slits, method="detector", bpm=None, maxlag=20, si
         delta_flexure = np.full((slits.nslits, 2), np.nan)
         for slit_idx in np.where(traced[:, iside])[0]:
             delta_flexure[slit_idx, iside] = _refine(slit_idx, iside)
-        delta_flexure, rejected = reject_edge_flexure_outliers(delta_flexure, edge_pos,
+        delta_flexure, rejected = reject_edge_spat_flexure_outliers(delta_flexure, edge_pos,
                                                                nsig=outlier_nsig,
                                                                min_tol=outlier_min_tol)
         if np.any(rejected):
@@ -680,7 +680,7 @@ def spat_flexure_shift(sciimg, slits, method="detector", bpm=None, maxlag=20, si
     # other edges on the same side of the slits (e.g. because an object or the
     # sky lines near the edge shift the refined position), and interpolate
     # their flexure from the remaining edges
-    delta_flexure, rejected = reject_edge_flexure_outliers(delta_flexure, edge_pos,
+    delta_flexure, rejected = reject_edge_spat_flexure_outliers(delta_flexure, edge_pos,
                                                            nsig=outlier_nsig,
                                                            min_tol=outlier_min_tol)
     if np.any(rejected):
@@ -722,8 +722,9 @@ def spat_flexure_shift(sciimg, slits, method="detector", bpm=None, maxlag=20, si
     return (total_flexure, gpm) if return_gpm else total_flexure
 
 
-def reject_edge_flexure_outliers(delta_flexure, edge_pos, nsig=4., min_tol=0.25, min_edges=5,
-                                 maxiter=10):
+def reject_edge_spat_flexure_outliers(
+    delta_spat_flexure, edge_pos, nsig=4., min_tol=0.25, min_edges=5, maxiter=10
+):
     """
     Reject slit edges whose refined spatial flexure is inconsistent with that
     of the other slit edges, and interpolate their spatial flexure from the
@@ -741,14 +742,14 @@ def reject_edge_flexure_outliers(delta_flexure, edge_pos, nsig=4., min_tol=0.25,
     remaining edges).
 
     Args:
-        delta_flexure (`numpy.ndarray`_):
+        delta_spat_flexure (`numpy.ndarray`_):
             The (refined) spatial flexure of each slit edge, with shape
             (nslits, 2), where the first (second) column provides the
             flexure of the left (right) edge of each slit.  NaN values (e.g.
             edges that could not be refined) are ignored and returned as is.
         edge_pos (`numpy.ndarray`_):
             The spatial position of each slit edge (e.g. in the middle of the
-            spectral range), with the same shape as ``delta_flexure``.
+            spectral range), with the same shape as ``delta_spat_flexure``.
         nsig (:obj:`float`, optional):
             Rejection threshold, in units of the robust standard deviation of
             the differences from the fit.
@@ -761,11 +762,11 @@ def reject_edge_flexure_outliers(delta_flexure, edge_pos, nsig=4., min_tol=0.25,
             Maximum number of rejection iterations.
 
     Returns:
-        :obj:`tuple`: A copy of ``delta_flexure`` in which the rejected edges
+        :obj:`tuple`: A copy of ``delta_spat_flexure`` in which the rejected edges
         are assigned the interpolated spatial flexure, and a boolean array
         with the same shape, which is True for the rejected edges.
     """
-    _delta = np.array(delta_flexure, dtype=float)
+    _delta = np.array(delta_spat_flexure, dtype=float)
     rejected = np.zeros(_delta.shape, dtype=bool)
     for ii in range(_delta.shape[1]):
         meas = np.where(np.isfinite(_delta[:, ii]))[0]
@@ -1255,7 +1256,7 @@ def get_fwhm_gauss_smooth(arx_skyspec, obj_skyspec, arx_fwhm_pix, spec_fwhm_pix=
     return smooth_fwhm_pix
 
 
-def flexure_interp(spec_flexure, wave):
+def spec_flexure_interp(spec_flexure, wave):
     """
     Perform interpolation on wave given a shift in pixels
 
@@ -1339,7 +1340,7 @@ def spec_flex_shift_global(slit_specs, islit, sky_file, empty_flex_dict,
         for key in keys_to_update[:-1]:
             flex_dict[key].append(fdict[key])
         # Interpolate
-        sky_wave_new = flexure_interp(fdict['spec_flexure'], slit_specs[islit].wave)
+        sky_wave_new = spec_flexure_interp(fdict['spec_flexure'], slit_specs[islit].wave)
         flex_dict['sky_spec'].append(onespec.OneSpec(sky_wave_new, None, slit_specs[islit].flux))
     else:
         # No success, come back to it later
@@ -1471,7 +1472,7 @@ def spec_flex_shift_local(slits, slitord, specobjs, islit, sky_file, empty_flex_
                 # insert the median value at the location of the object that failed the calculation
                 flex_dict[key].insert(obj_idx, flex_dict[key][idx_med_shift])
             # Interpolate
-            sky_wave_new = flexure_interp(flex_dict['spec_flexure'][obj_idx], this_specobjs[obj_idx].BOX_WAVE)
+            sky_wave_new = spec_flexure_interp(flex_dict['spec_flexure'][obj_idx], this_specobjs[obj_idx].BOX_WAVE)
             flex_dict['sky_spec'].insert(
                 obj_idx,
                 onespec.OneSpec(sky_wave_new, None, this_specobjs[obj_idx].BOX_COUNTS_SKY)
@@ -1627,7 +1628,7 @@ def spec_flexure_slit(slits, slitord, slit_bpm, sky_file, method="boxcar", speco
                     for key in keys_to_update[:-1]:
                         flex_dict[key].append(fdict[key][0])
                     # Interpolate
-                    sky_wave_new = flexure_interp(fdict['spec_flexure'][0], slit_specs[sidx].wave)
+                    sky_wave_new = spec_flexure_interp(fdict['spec_flexure'][0], slit_specs[sidx].wave)
                     flex_dict['sky_spec'].append(
                         onespec.OneSpec(sky_wave_new, None, slit_specs[sidx].flux)
                     )
@@ -1655,7 +1656,7 @@ def spec_flexure_slit(slits, slitord, slit_bpm, sky_file, method="boxcar", speco
                         for key in keys_to_update[:-1]:
                             flex_dict[key].append(fdict[key][0])
                         # Interpolate
-                        sky_wave_new = flexure_interp(fdict['spec_flexure'][0], specobjs[indx][i].BOX_WAVE)
+                        sky_wave_new = spec_flexure_interp(fdict['spec_flexure'][0], specobjs[indx][i].BOX_WAVE)
                         flex_dict['sky_spec'].append(
                             onespec.OneSpec(sky_wave_new, None, specobjs[indx][i].BOX_COUNTS_SKY)
                         )

@@ -1860,12 +1860,12 @@ def test_spat_flexure_header(tmp_path):
     hdr = make_test_cube_wcs().to_header()
     datacube.spat_flexure_header(hdr, np.array([[1.0, 2.0], [0.5, 1.5]]), 1)
     datacube.spat_flexure_header(hdr, None, 2)
-    assert np.isclose(hdr['SPFLX001'], 1.25), 'Incorrect mean spatial flexure'
-    assert '0.50 to 2.00' in hdr.comments['SPFLX001'], 'Incorrect spatial flexure range'
-    assert hdr['SPFLX002'] == 0.0, 'Undetermined spatial flexure should be recorded as zero'
+    assert np.isclose(hdr['SPATF001'], 1.25), 'Incorrect mean spatial flexure'
+    assert '0.50 to 2.00' in hdr.comments['SPATF001'], 'Incorrect spatial flexure range'
+    assert hdr['SPATF002'] == 0.0, 'Undetermined spatial flexure should be recorded as zero'
     # The keywords are written to the datacube file
     ofile = tmp_path / 'spec3d_test.fits'
     make_test_datacube().to_file(str(ofile), hdr=hdr, overwrite=True)
     with fits.open(ofile) as hdus:
-        assert np.isclose(hdus['FLUX'].header['SPFLX001'], 1.25), \
+        assert np.isclose(hdus['FLUX'].header['SPATF001'], 1.25), \
             'Spatial flexure not written to the datacube'

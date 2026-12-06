@@ -77,7 +77,7 @@ def show_trace(sobjs, det, viewer, ch):
         log.warning('spec1d file found, but no objects were extracted for this detector.')
 
 
-def wave_rms_image(slits, wavesol, flexure=None):
+def wave_rms_image(slits, wavesol, spat_flexure=None):
     """
     Construct an image with the RMS of the wavelength solution of each slit.
 
@@ -91,7 +91,7 @@ def wave_rms_image(slits, wavesol, flexure=None):
     wavesol : `astropy.table.Table`_
         Wavelength-calibration diagnostics table, as constructed by
         :func:`~pypeit.wavecalib.WaveCalib.wave_diagnostics`.  Can be None.
-    flexure : `numpy.ndarray`_, optional
+    spat_flexure : `numpy.ndarray`_, optional
         Spatial flexure shift, in pixels, applied to the slit edges.  The shape
         must be (nslits, 2), providing the shift of the left and right edge of
         each slit; see :func:`~pypeit.slittrace.SlitTraceSet.select_edges`.
@@ -117,7 +117,7 @@ def wave_rms_image(slits, wavesol, flexure=None):
             slit_rms[i] = wave_rms[indx[0]]
 
     # Pixels outside of all (unmasked) slits have an index of -1
-    slitidx_img = slits.slit_img(spat_flexure=flexure, use_spatial=False)
+    slitidx_img = slits.slit_img(spat_flexure=spat_flexure, use_spatial=False)
     return np.where(slitidx_img >= 0, slit_rms[slitidx_img], 0.)
 
 
@@ -333,7 +333,7 @@ class Show2DSpec(scriptbase.ScriptBase):
             rms_img = None
             if args.show_wave_rms and waveimg is not None:
                 rms_img = wave_rms_image(spec2DObj.slits, spec2DObj.wavesol,
-                                         flexure=spec2DObj.sci_spat_flexure)
+                                         spat_flexure=spec2DObj.sci_spat_flexure)
                 if rms_img is None:
                     log.warning(f'{args.file} does not include the wavelength-calibration '
                                 'diagnostics; cannot show the wavelength RMS.')

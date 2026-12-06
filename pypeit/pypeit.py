@@ -149,7 +149,7 @@ class PypeIt:
         # The edge-based spatial flexure methods measure the flexure of each
         # slit edge relative to the steepest flux gradient, so the traced slit
         # edges should be refined to the steepest flux gradient
-        edge_frames = self.par.edge_flexure_frames()
+        edge_frames = self.par.edge_spat_flexure_frames()
         if len(edge_frames) > 0 and not self.par['calibrations']['slitedges']['refine_edges']:
             log.warning(
                 'The spatial flexure of the following frame types is measured with an edge-based '

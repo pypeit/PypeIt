@@ -66,7 +66,7 @@ class SlitTraceBitMask(BitMask):
         return ['SKIPFLATCALIB']
 
     @property
-    def exclude_for_flexure(self):
+    def exclude_for_spat_flexure(self):
         # Ignore these flags when performing a flexure calculation
         #  Currently they are *all* of the flags..
         return ['SHORTSLIT', 'BOXSLIT', 'USERIGNORE', 'BADWVCALIB', 'BADTILTCALIB', 'BADALIGNCALIB',
@@ -1319,10 +1319,10 @@ class SlitTraceSet(calibframe.CalibFrame):
                 # The measured object position includes the spatial flexure,
                 # but the slit center predicted by the slitmask design does not.
                 # Shift the slit center by the spatial flexure of the slit.
-                slitcen_flexure = 0. if spat_flexure is None else np.mean(spat_flexure[this_slit])
+                slitcen_spat_flexure = 0. if spat_flexure is None else np.mean(spat_flexure[this_slit])
                 # Measured coordinates
                 offset = measured[ss] - (self.maskdef_slitcen + self.maskdef_offset - left_init)[specmid, this_slit][0] \
-                            - slitcen_flexure
+                            - slitcen_spat_flexure
                 new_obj_coord = obj_slit_coords[sidx].directional_offset_by(
                     np.radians(obj_slit_pa[sidx]), (offset*plate_scale)*units.arcsec)
                 # Assign

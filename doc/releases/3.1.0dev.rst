@@ -63,7 +63,7 @@ Functionality/Performance Improvements and Additions
   spatial flexure can only be determined for frame types that are processed
   with the slit edges; requesting it for other frame types now raises an error.
 - The spatial flexure of each input frame is recorded in the header of the
-  datacubes constructed by ``pypeit_coadd_datacube`` (``SPFLXnnn`` keywords);
+  datacubes constructed by ``pypeit_coadd_datacube`` (``SPATFnnn`` keywords);
   see :ref:`coadd3d_spatflex`.
 - Added the ``refine_edges`` slit-edge tracing parameter, which shifts each
   traced slit edge to the position of the steepest flux gradient (the traced
@@ -131,6 +131,10 @@ Functionality/Performance Improvements and Additions
   to science and standard frames.  The spatial flexure QA plot
   (:ref:`qa-spat-flex`) is now also generated for frames with a manual
   correction.
+- The spatial flexure QA plot (:ref:`qa-spat-flex`) now prints the spatial
+  flexure of each slit, or of each slit edge, in the middle of each slit when
+  the slits (or edges) have different spatial flexures; previously, only the
+  values of one slit were given in the title.
 - Added the ``cc_synth_arc`` wavelength-calibration parameter.  If False, the
   arc spectra are cross-correlated directly with the archived arc spectra (by
   the ``full_template`` and ``holy-grail`` methods, and for the ``echelle``
