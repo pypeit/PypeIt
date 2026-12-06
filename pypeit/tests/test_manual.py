@@ -145,9 +145,9 @@ def test_get_shifts():
 
 
 @pytest.mark.remote_data
-def test_process_manual_flexure_with_skip():
+def test_process_manual_flexure_with_skip(tmp_path):
     # A manual spatial flexure is applied when processing a frame, even if the
-    # spatial flexure method is 'skip'
+    # spatial flexure method is 'skip', and its QA plot is written
     from pypeit import dataPaths
     from pypeit.images.rawimage import RawImage
     from pypeit.slittrace import SlitTraceSet
@@ -167,10 +167,17 @@ def test_process_manual_flexure_with_skip():
     left = np.full((nspec, 1), 0.3 * nspat)
     slits = SlitTraceSet(left_init=left, right_init=left + 0.4 * nspat, pypeline='MultiSlit',
                          nspat=nspat, PYP_SPEC=spectrograph.name)
+    # The QA plots are written to the QA directory next to the calibrations
+    slits.calib_dir = str(tmp_path / 'Calibrations')
+    qa_file = tmp_path / 'QA' / 'PNGs' / 'b24_DET01_spat_flex_corr.png'
+    qa_file.parent.mkdir(parents=True)
     image = RawImage(raw_file, spectrograph, 1).process(par, slits=slits)
     assert image.spat_flexure is None, 'No spatial flexure should be determined'
+    assert not qa_file.exists(), 'No spatial flexure QA should be written without a manual value'
     for manual in [1.5, 0.0]:
         image = RawImage(raw_file, spectrograph, 1).process(par, slits=slits,
                                                             manual_spat_flexure=manual)
         assert np.array_equal(image.spat_flexure, np.full((1, 2), manual)), \
             f'The manual spatial flexure ({manual}) should be applied with method=skip'
+        assert qa_file.exists(), f'The QA of the manual spatial flexure ({manual}) is missing'
+        qa_file.unlink()

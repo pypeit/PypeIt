@@ -326,7 +326,10 @@ works for any frame type that is processed using the slit traces, i.e.,
 science, standard, and background frames, as well as arc, tilt, and flat-field
 (pixel, illumination, and lamp-off) calibration frames.  Values set for frames
 that are processed without the slit traces (e.g., the trace frames used to
-define the slits) are ignored.
+define the slits) are ignored.  The spatial flexure QA plot (see
+:ref:`qa-spat-flex`) is also generated for each frame with a manual
+correction, so that you can check that the correction has been applied as
+intended.
 
 .. code-block:: console
 

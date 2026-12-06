@@ -944,7 +944,7 @@ def spec_flexure_corrQA(ax:plt.Axes, this_flex_dict:dict, cntr:int, name:str):
         ax.set_xlabel('Lag')
 
 
-def spat_flexure_qa(img, slits, spat_flexure, gpm=None, vrange=None, outfile=None):
+def spat_flexure_qa(img, slits, spat_flexure, gpm=None, vrange=None, outfile=None, manual=False):
     """
     Generate QA for the spatial flexure
 
@@ -963,6 +963,10 @@ def spat_flexure_qa(img, slits, spat_flexure, gpm=None, vrange=None, outfile=Non
         outfile (:obj:`str`, optional):
             Path to the output file where the QA is saved.  If None, the QA is
             shown on screen and not saved.
+        manual (:obj:`bool`, optional):
+            The spatial flexure was set manually by the user (see
+            :ref:`flexure-spatial-manual`), not measured.  This is noted in
+            the title of the plot.
     """
     debug = True if outfile is None else False
 
@@ -1069,7 +1073,11 @@ def spat_flexure_qa(img, slits, spat_flexure, gpm=None, vrange=None, outfile=Non
                 ax.plot(right_flex[::thin, i], spec[::thin, i], color='C1', lw=1, ls='solid', zorder=6)
             ax.tick_params(axis='both', labelsize=6)
             if r == 0 and s == 0:
-                fig.suptitle(f'L/R spatial flexure = {spat_flexure[i,0]:.1f}/{spat_flexure[i,1]:.1f} pixels', fontsize=18)
+                shifts = f'{spat_flexure[i,0]:.1f}/{spat_flexure[i,1]:.1f}'
+                title = f'L/R spatial flexure = {shifts} pixels'
+                if manual:
+                    title += ' (manual)'
+                fig.suptitle(title, fontsize=18)
                 ax.legend(handles=legend_elements, fontsize=7)
                 if not debug:
                     ax.set_ylabel('Upper snippets', fontsize=18)

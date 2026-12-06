@@ -822,7 +822,9 @@ class RawImage:
 
         This is a simple wrapper for
         :func:`~pypeit.core.flexure.spat_flexure_shift`.  The shift is measured
-        relative to the initial (traced) slit edges.
+        relative to the initial (traced) slit edges.  A QA plot of the slit
+        edges, before and after the shift, is written for both a measured and a
+        manual spatial flexure.
 
         Args:
             slits (:class:`~pypeit.slittrace.SlitTraceSet`):
@@ -861,17 +863,19 @@ class RawImage:
                 log.warning('Cannot calculate spatial flexure without slits - assuming no spatial flexure.')
             return None
 
+        # Get the filename for the QA, which is generated for both a measured
+        # and a manual spatial flexure, so that the user can check either
+        root = outputfiles.strip_raw_extension(self.filename, self.spectrograph.allowed_extensions)
+        basename = f'{root}_{self.spectrograph.get_det_name(self.det)}'
+        outdir = None if slits.calib_dir is None else str(Path(slits.calib_dir).parent)
+        qa_outfile = qa.set_qa_filename(basename, 'spat_flexure_qa_corr', out_dir=outdir)
+
         # First check for manual flexure
-        qa_outfile = None
-        if not np.ma.is_masked(manual_spat_flexure):
+        manual = not np.ma.is_masked(manual_spat_flexure)
+        if manual:
             log.info(f'Adopting a manual spatial flexure of {manual_spat_flexure} pixels')
             spat_flexure = np.full((slits.nslits, 2), np.float64(manual_spat_flexure))
         else:
-            # get filename for QA
-            root = outputfiles.strip_raw_extension(self.filename, self.spectrograph.allowed_extensions)
-            basename = f'{root}_{self.spectrograph.get_det_name(self.det)}'
-            outdir = str(Path(slits.calib_dir).parent) if slits.calib_dir is not None else None
-            qa_outfile = qa.set_qa_filename(basename, 'spat_flexure_qa_corr', out_dir=outdir)
             # Now compute the spatial flexure shift.  NOTE: This is relative to
             # the initial (traced) slit edges, which are the edges of the slits
             # in the image; the tweaked edges are defined by the slit
@@ -890,8 +894,7 @@ class RawImage:
         # measured spatial flexure).  A manual value is used as is, and there
         # is nothing to fit if the spatial flexure was not measured for any
         # slit edge (e.g. because the slit edges were not detected).
-        if self.par['spat_flexure_polyord'] is None or not np.ma.is_masked(manual_spat_flexure) \
-                or not np.any(flexure_gpm):
+        if self.par['spat_flexure_polyord'] is None or manual or not np.any(flexure_gpm):
             _spat_flexure = spat_flexure
         else:
             left, right, _ = slits.select_edges(initial=True, pad=-slits.get_pad())
@@ -919,16 +922,17 @@ class RawImage:
         # 2D plot
         if debug:
             # Display QA as a debug plot
-            qa.spat_flexure_qa(self.image[0], slits, _spat_flexure, gpm=np.logical_not(self._bpm[0]), vrange=self.par['spat_flexure_vrange'])
+            qa.spat_flexure_qa(
+                self.image[0], slits, _spat_flexure, gpm=np.logical_not(self._bpm[0]),
+                vrange=self.par['spat_flexure_vrange'], manual=manual
+            )
 
-        # Save QA to file
-        if qa_outfile is not None:
-            # Generate the QA plot
-            qa.spat_flexure_qa(self.image[0], slits, _spat_flexure,
-                               gpm=np.logical_not(self._bpm[0]),
-                               vrange=self.par['spat_flexure_vrange'],
-                               outfile=qa_outfile)
-            log.info(f"Generated QA plot for spatial flexure:\n{qa_outfile}")
+        # Save the QA to file
+        qa.spat_flexure_qa(
+            self.image[0], slits, _spat_flexure, gpm=np.logical_not(self._bpm[0]),
+            vrange=self.par['spat_flexure_vrange'], outfile=qa_outfile, manual=manual
+        )
+        log.info(f"Generated QA plot for spatial flexure:\n{qa_outfile}")
 
         self.steps[step] = True
         # Return

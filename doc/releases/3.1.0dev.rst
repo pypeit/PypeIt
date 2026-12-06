@@ -128,7 +128,9 @@ Functionality/Performance Improvements and Additions
   column; see :ref:`flexure-spatial-manual`) now applies to any frame type
   that is processed using the slit traces, including background and
   calibration (arc, tilt, and flat-field) frames; it previously only applied
-  to science and standard frames.
+  to science and standard frames.  The spatial flexure QA plot
+  (:ref:`qa-spat-flex`) is now also generated for frames with a manual
+  correction.
 - Added the ``cc_synth_arc`` wavelength-calibration parameter.  If False, the
   arc spectra are cross-correlated directly with the archived arc spectra (by
   the ``full_template`` and ``holy-grail`` methods, and for the ``echelle``
