@@ -5731,7 +5731,7 @@ class EdgeTraceSet(calibframe.CalibFrame):
                           "They will not be included in the design table")
 
             # Store the matched slit-design and object information in a table.
-            self._fill_design_table(_maskdef_id, self.cc_params_b, self.cc_params_b, self.omodel_bspat,
+            self._fill_design_table(_maskdef_id, self.cc_params_b, self.cc_params_t, self.omodel_bspat,
                                     self.omodel_tspat, spat_id)
             self._fill_objects_table(_maskdef_id)
             # TODO - instead of merging the two tables, just create a single one

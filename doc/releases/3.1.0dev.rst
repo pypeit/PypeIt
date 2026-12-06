@@ -11,7 +11,9 @@ Breaking Changes
 Documentation Updates
 ---------------------
 
-- placeholder
+- Added a :ref:`vlt_fors2` page describing the supported
+  modes, the ``mode`` and ``decker`` metadata, and the MXU slit-mask design
+  matching and object naming.
 
 
 Dependency Changes
@@ -29,7 +31,13 @@ Functionality/Performance Improvements and Additions
 Instrument-specific Updates
 ---------------------------
 
-- placeholder
+- VLT/FORS2: added support for MXU (mask) spectroscopy, including slit-mask
+  design matching from the ``INS MOSn`` header cards.  For MXU data, the
+  ``decker`` is now the mask ID (``INS MASK ID``), and ``use_maskdesign``
+  and ``assign_obj`` are on by default.  The observing mode (``INS MODE``)
+  is now available as the ``mode`` metadata key and is written to
+  ``vlt_fors2`` PypeIt files and to output headers.  PypeIt files without
+  the ``mode`` column remain valid.
 
 
 Script Changes
@@ -41,7 +49,9 @@ Script Changes
 Testing
 -------
 
-- placeholder
+- Added unit tests for the VLT/FORS2 MXU slit-mask design, using the new
+  header-only test file ``pypeit/data/tests/vlt_fors2_mxu_science_header.fits``.
+- Added the VLT/FORS2 ``MXU`` setup to the development suite.
 
 
 Under-the-hood Improvements
@@ -53,5 +63,7 @@ Under-the-hood Improvements
 Bug Fixes
 ---------
 
-- placeholder
+- Fixed the slit-mask design table so that the right-edge cross-correlation
+  parameters (``MASKOFFR``, ``MASKSCLR``, ``MASKRMSR``) are no longer copies
+  of the left-edge values.
 

@@ -52,6 +52,7 @@ Slit-mask design Spectrographs
 - :doc:`../spectrographs/mosfire`
 - :doc:`../spectrographs/lris` (limited)
 - :doc:`../spectrographs/gemini_gmos` (limited)
+- :doc:`../spectrographs/vlt_fors2` (MXU only)
 
 Viewing
 =======
