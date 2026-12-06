@@ -968,7 +968,7 @@ def spat_flexure_qa(img, slits, spat_flexure, gpm=None, vrange=None, outfile=Non
 
     # check that vrange is a tuple
     if vrange is not None and not isinstance(vrange, tuple):
-        #log.warning('vrange must be a tuple with the min and max values for the imshow plot. Ignoring vrange.')
+        log.warning('vrange must be a tuple with the min and max values for the imshow plot. Ignoring vrange.')
         vrange = None
 
     # Spatial flexure is *always* relative to the initial slits, otherwise it pushes the tilts
