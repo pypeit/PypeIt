@@ -393,25 +393,36 @@ def test_reject_edge_spat_flexure_outliers():
     delta = truth + rng.normal(0, 0.02, truth.shape)
     delta[4, 0] += 1.5
     delta[9, 1] -= 0.8
-    delta[2, 1] = np.nan
-    new, rejected = flexure.reject_edge_spat_flexure_outliers(delta, pos)
+    # The unrefined edge has a value that would be an outlier, but it is
+    # excluded by the mask
+    delta[2, 1] = 5.
+    gpm = np.ones(delta.shape, dtype=bool)
+    gpm[2, 1] = False
+    new, rejected = flexure.reject_edge_spat_flexure_outliers(delta, pos, gpm=gpm)
     assert np.array_equal(np.where(rejected), ([4, 9], [0, 1])), 'Wrong edges rejected'
     # The rejected edges are interpolated from the neighbouring edges on the same side
-    assert np.isclose(new[4, 0], 0.5 * (delta[3, 0] + delta[5, 0]), atol=1e-6)
-    assert np.isclose(new[9, 1], 0.5 * (delta[8, 1] + delta[10, 1]), atol=1e-6)
-    assert np.allclose(new[rejected], truth[rejected], atol=0.05)
-    # The other edges are unchanged, and unrefined edges stay unrefined
-    keep = np.logical_not(rejected) & np.isfinite(delta)
-    assert np.array_equal(new[keep], delta[keep]) and np.isnan(new[2, 1])
+    assert np.isclose(new[4, 0], 0.5 * (delta[3, 0] + delta[5, 0]), atol=1e-6), \
+        'Rejected left edge not interpolated from its neighbours'
+    assert np.isclose(new[9, 1], 0.5 * (delta[8, 1] + delta[10, 1]), atol=1e-6), \
+        'Rejected right edge not interpolated from its neighbours'
+    assert np.allclose(new[rejected], truth[rejected], atol=0.05), \
+        'Interpolated values should be close to the true trend'
+    # The other edges are unchanged, including the masked (unrefined) edge
+    keep = np.logical_not(rejected)
+    assert np.array_equal(new[keep], delta[keep]), 'Edges that are not rejected should not change'
+    assert new[2, 1] == 5. and not rejected[2, 1], 'The masked edge should be returned as is'
     # Differences smaller than the minimum tolerance are not rejected
     delta[4, 0] = truth[4, 0] + 0.2
     delta[9, 1] = truth[9, 1]
-    assert not np.any(flexure.reject_edge_spat_flexure_outliers(delta, pos)[1])
+    assert not np.any(flexure.reject_edge_spat_flexure_outliers(delta, pos, gpm=gpm)[1]), \
+        'Differences below the minimum tolerance should not be rejected'
     # Too few edges on one side to reject outliers
-    few = np.full(delta.shape, np.nan)
-    few[:4] = delta[:4]
+    few = delta.copy()
     few[1, 0] += 2.
-    assert not np.any(flexure.reject_edge_spat_flexure_outliers(few, pos)[1])
+    few_gpm = np.zeros(delta.shape, dtype=bool)
+    few_gpm[:4] = True
+    assert not np.any(flexure.reject_edge_spat_flexure_outliers(few, pos, gpm=few_gpm)[1]), \
+        'No edges should be rejected with fewer than min_edges edges on a side'
 
 
 @pytest.mark.parametrize('method', ['slit', 'edge'])

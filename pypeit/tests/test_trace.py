@@ -212,7 +212,9 @@ def test_facing_edges():
     left_nbr, right_nbr = trace.facing_edges(left, right)
     assert np.all(left_nbr[:, 0] == 40.) and np.all(left_nbr[:, 2] == 80.) \
            and np.all(left_nbr[:, 3] == 120.), 'Incorrect neighbouring right edges'
-    assert np.all(np.isnan(left_nbr[:, 1])), 'The first slit has no neighbour on the left'
+    assert np.all(np.ma.getmaskarray(left_nbr)[:, 1]), 'The first slit has no neighbour on the left'
+    assert not np.any(np.ma.getmaskarray(left_nbr)[:, [0, 2, 3]]) \
+           and not np.any(np.ma.getmaskarray(right_nbr)), 'Only the missing neighbour should be masked'
     assert np.all(right_nbr[:, 0] == 90.) and np.all(right_nbr[:, 1] == 50.) \
            and np.all(right_nbr[:, 2] == 130.), 'Incorrect neighbouring left edges'
     # Slits that touch (edges crossing by less than 1 pixel) are still neighbours

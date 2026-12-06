@@ -82,12 +82,6 @@ class SlitTraceSet(calibframe.CalibFrame):
     The datamodel attributes are:
 
     .. include:: ../include/class_datamodel_slittraceset.rst
-
-    Attributes:
-        left_flexure (`numpy.ndarray`_):
-            Convenient spot to hold flexure corrected left
-        right_flexure (`numpy.ndarray`_):
-            Convenient spot to hold flexure corrected right
     """
     calib_type = 'Slits'
     """Name for type of calibration frame."""
@@ -101,11 +95,6 @@ class SlitTraceSet(calibframe.CalibFrame):
     bitmask = SlitTraceBitMask()
     """
     Bit interpreter for slit masks.
-    """
-
-    internals = calibframe.CalibFrame.internals + ['left_flexure', 'right_flexure']
-    """
-    Attributes kept separate from the datamodel.
     """
 
     # Define the data model
@@ -723,16 +712,13 @@ class SlitTraceSet(calibframe.CalibFrame):
             left, right = self.left_init, self.right_init
 
         # Add in spatial flexure?
-        self.left_flexure = left.copy()
-        self.right_flexure = right.copy()
         if spat_flexure is not None:
-            for slit in range(self.nslits):
-                self.left_flexure[:,slit] += spat_flexure[slit, 0]
-                self.right_flexure[:,slit] += spat_flexure[slit, 1]
-            left, right = self.left_flexure, self.right_flexure
+            _spat_flexure = np.asarray(spat_flexure)
+            left = left + _spat_flexure[None,:,0]
+            right = right + _spat_flexure[None,:,1]
 
-        # Return
-        return left.copy()-_pad[0], right.copy()+_pad[1], self.mask.copy()
+        # Return (these are new arrays, not views of the stored edges)
+        return left - _pad[0], right + _pad[1], self.mask.copy()
 
     def slit_img(self, pad=None, slitidx=None, initial=False, spat_flexure=None, exclude_flag=None,
                  use_spatial=True, split_overlap=False):

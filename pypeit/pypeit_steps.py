@@ -16,7 +16,6 @@ from pypeit import log
 from pypeit import PypeItError
 from pypeit import qaWriter
 from pypeit.calibframe import CalibFrame
-from pypeit.metadata import parse_manual_spat_flexure
 from pypeit.images import buildimage
 from pypeit import specobjs
 from pypeit import find_objects
@@ -33,46 +32,6 @@ from pypeit import slittrace
 from pypeit import calibrations
 
 from IPython import embed
-
-def get_manual_spat_flexure(fitstbl, frame:int):
-    """
-    Return the user-supplied manual spatial flexure for a frame, if any.
-
-    The manual value is taken from the ``shift`` column of the pypeit
-    file.  A blank entry (or ``None``) means no manual value; any
-    numeric entry -- including ``0.`` -- is a user request to override
-    the automatically computed spatial flexure.  See Issue #2180 and
-    :func:`~pypeit.metadata.parse_manual_spat_flexure`.
-
-    .. note::
-
-        During the reduction, the manual values of all frames (science,
-        standard, background, and calibration frames) are collected using
-        :func:`~pypeit.metadata.PypeItMetaData.get_shifts` and applied when
-        each raw frame is processed; see
-        :func:`~pypeit.images.rawimage.RawImage.spatial_flexure_shift`.
-
-    Parameters
-    ----------
-    fitstbl : :class:`~pypeit.metadata.PypeItMetaData`
-        The class holding the metadata for all the frames in this
-        PypeIt run.  Any object supporting ``fitstbl[frame]['shift']``
-        row access (e.g., an `astropy.table.Table`_) may be used.
-    frame : :obj:`int`
-        The index of the frame in ``fitstbl``.
-
-    Returns
-    -------
-    :obj:`float` or None
-        The manual spatial flexure shift in pixels, or None if the
-        user did not provide one.
-    """
-    # The 'shift' column may be absent entirely, e.g. for metadata
-    # built without the user-added columns.
-    if 'shift' not in fitstbl.keys():
-        return None
-    return parse_manual_spat_flexure(fitstbl[frame]['shift'])
-
 
 def get_sci_metadata(spectrograph, fitstbl, frame:int, det):
     """

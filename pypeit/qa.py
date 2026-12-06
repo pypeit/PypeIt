@@ -390,16 +390,18 @@ def html_exp_pngs(exp_name:str, det:int) -> tuple[str,str]:
         'prof': dict(
             fname='obj_profile_qa', ext='', slit=True, href='oprofile', label='Object Profiles'
         ),
-        'flex_corr': dict(
-            fname='spec_flexure_qa_corr', ext='', slit=True, href='flex_corr', label='Flexure Cross Correlation'
+        'spec_flex_corr': dict(
+            fname='spec_flexure_qa_corr', ext='', slit=True, href='spec_flex_corr',
+            label='Spectral Flexure Cross Correlation'
         ),
-        'flex_sky': dict(
-            fname='spec_flexure_qa_sky', ext='', slit=True, href='flex_sky', label='Flexure Sky'
+        'spec_flex_sky': dict(
+            fname='spec_flexure_qa_sky', ext='', slit=True, href='spec_flex_sky',
+            label='Spectral Flexure Sky'
         ),
     }
 
     # Generate HTML
-    for key in ['trace', 'prof', 'flex_corr', 'flex_sky']:
+    for key in ['trace', 'prof', 'spec_flex_corr', 'spec_flex_sky']:
         # PNG Root
         png_fileroot = set_qa_filename(exp_name, html_dict[key]['fname'], det=det_str, slit=9999, mode="*", out_dir='QA')
         if html_dict[key]['slit']:  # Kludge to handle multiple slits
