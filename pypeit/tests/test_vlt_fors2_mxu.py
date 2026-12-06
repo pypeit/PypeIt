@@ -152,3 +152,38 @@ def test_slitmask_not_mxu(header_file, tmp_path):
     )
     with pytest.raises(PypeItError):
         spec.get_slitmask(ofile)
+
+
+def test_maskdef_slitedges(header_file, tmp_path):
+    # get_maskdef_slitedges needs the image dimensions, so attach a blank
+    # image with the raw-frame dimensions (1034 x 2048; 2x2 binning) to the
+    # stored header.
+    hdr = fits.getheader(header_file)
+    rawfile = tmp_path / 'blank_raw.fits'
+    fits.PrimaryHDU(data=np.zeros((1034, 2048), dtype=np.uint16), header=hdr).writeto(rawfile)
+
+    spec = load_spectrograph('vlt_fors2')
+    left, right, sortindx, slitmask = spec.get_maskdef_slitedges(
+        filename=[str(rawfile)], det=1, binning='2,2'
+    )
+
+    # Slits expected on CHIP2, ordered by spatial position
+    on_det = left[sortindx] != -1
+    expected_ids = [120, 121, 109, 122, 123, 108, 107, 111, 126]
+    assert np.array_equal(slitmask.slitid[sortindx][on_det], expected_ids), \
+        'The nine slits seen on CHIP2 should be predicted, in spatial order'
+    assert np.all(left[slitmask.alignment_slit] == -1), \
+        'Alignment slits should not be expected on the detector'
+    on = left != -1
+    assert np.all(right[on] > left[on]), \
+        'Right edges should lie at larger spatial pixels than left edges'
+
+    # Slit centers (spatial pixel at the central spectral row) traced in the
+    # flat field of the development-suite data set for this mask
+    traced = np.array([336., 396., 446., 522., 560., 665., 718., 850., 998.])
+    predicted = ((left + right) / 2.)[sortindx][on_det]
+    assert np.all(np.absolute(predicted - traced) < 3.), \
+        'Predicted slit centers should match the traced slits to within a few pixels'
+    # Slit lengths: LEN at 0.126 x 2 arcsec per binned pixel
+    assert np.allclose(right[on] - left[on], slitmask.onsky[on,2] / 0.252, rtol=0.01), \
+        'Predicted slit lengths should be LEN converted to binned pixels'

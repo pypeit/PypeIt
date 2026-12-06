@@ -403,6 +403,14 @@ class VLTFORS2Spectrograph(VLTFORSSpectrograph):
         ):
             par['calibrations']['slitedges']['sync_predict'] = 'nearest'
 
+        # MXU: match the traced slits to the slit-mask design in the header,
+        # and assign the design object names and coordinates to the detected
+        # objects.  The design does not record where the targets sit within the
+        # slits, so undetected objects are not force-extracted.
+        if mode == 'MXU':
+            par['calibrations']['slitedges']['use_maskdesign'] = True
+            par['reduce']['slitmask']['assign_obj'] = True
+
         return par
 
     def config_independent_frames(self):
@@ -698,6 +706,126 @@ class VLTFORS2Spectrograph(VLTFORSSpectrograph):
             mask_radec=(np.mean(ra), np.mean(dec))
         )
         return self.slitmask
+
+    def get_maskdef_slitedges(
+        self, filename=None, det=None, debug=False, binning=None, trc_path=None
+    ):
+        r"""
+        Provides the slit edges positions predicted by the MXU slit-mask design.
+
+        The slit-mask design is read from the header of ``filename`` using
+        :func:`get_slitmask`.  The spatial position of each slit center is
+        predicted from its focal-plane position, :math:`x = -{\rm YPOS}` in mm
+        (see :func:`get_slitmask`), using the world-coordinate reference pixel
+        of the frame, which marks the optical axis (:math:`{\rm YPOS} = 0`):
+
+        .. math::
+
+            s_{\rm cen} = ({\rm CRPIX2} - 1) - r_0
+                            + x\, \frac{10^3}{f\, p\, b_{\rm spat}}
+
+        where :math:`r_0` is the first raw row of the data section, :math:`f`
+        is :attr:`focal_plane_scale` (micron per arcsec), :math:`p` is the
+        unbinned platescale (arcsec per pixel), and :math:`b_{\rm spat}` is the
+        spatial binning.  The edges are offset from the center by half the
+        projected slit length, :math:`\pm {\rm LEN} \cos({\rm POSANG}) / 2`.
+        This relies on the spatial direction being along the raw rows
+        (``specaxis = 1``) without a flip, as for both FORS2 chips.  Any
+        residual offset and scale (e.g., from field distortion) is removed by
+        the cross-correlation in
+        :func:`~pypeit.edgetrace.EdgeTraceSet.maskdesign_matching`.
+
+        Following the convention of the other spectrographs, both edges of
+        slits whose predicted centers fall off the detector, and of the
+        alignment (reference) slits, which are too short to trace, are set to
+        -1.  Slits that straddle the detector edge have their off-detector edge
+        moved to the detector edge.
+
+        Parameters
+        ----------
+        filename : :obj:`str`, :obj:`list`, optional
+            Name of the raw file (or a list of files, in which case the first
+            is used) with the slit-mask design in its header; this is
+            typically the first trace (flat-field) frame.  Required.
+        det : :obj:`int`, optional
+            1-indexed detector number.  Each FORS2 chip is written to a
+            separate file, so this is only used to read the detector
+            parameters from ``filename``.
+        debug : :obj:`bool`, optional
+            Print the predicted edges for all slits.
+        binning : :obj:`str`, optional
+            Comma-separated binning of the trace image, spectral then spatial.
+            If None, it is read from the header of ``filename``.
+        trc_path : :obj:`str`, optional
+            Directory with the trace files, used if ``filename`` does not
+            include the path.
+
+        Returns
+        -------
+        left_edges : `numpy.ndarray`_
+            Predicted spatial pixel of the left (bottom) edge of each slit in
+            :attr:`slitmask`; -1 if the slit is not expected on the detector.
+        right_edges : `numpy.ndarray`_
+            Predicted spatial pixel of the right (top) edge of each slit; -1
+            if the slit is not expected on the detector.
+        sortindx : `numpy.ndarray`_
+            Indices that order the slits in :attr:`slitmask` from left to
+            right in the PypeIt orientation.
+        slitmask : :class:`~pypeit.spectrographs.slitmask.SlitMask`
+            The slit-mask design read from ``filename``.
+        """
+        if filename is None:
+            raise PypeItError(
+                'A raw VLT/FORS2 MXU file must be provided to predict the slit edges.'
+            )
+        _filename = Path(filename[0] if isinstance(filename, list) else filename)
+        if not _filename.exists() and trc_path is not None:
+            _filename = Path(trc_path) / _filename
+        self.get_slitmask(_filename)
+
+        # Detector geometry: spatial pixel 0 is the first raw row of the data
+        # section
+        detpar, _, hdu, _, rawdatasec_img, _ = self.get_rawimage(
+            _filename, 1 if det is None else det
+        )
+        data_rows = np.where(np.any(rawdatasec_img > 0, axis=1))[0]
+        first_row = data_rows[0]
+        nspat = data_rows.size
+        crpix2 = hdu[0].header['CRPIX2']
+        _binning = self.get_meta_value(self.get_headarr(hdu), 'binning') \
+                    if binning is None else binning
+        _, bin_spat = parse.parse_binning(_binning)
+        # Focal-plane mm to binned spatial pixels
+        mm_to_pix = 1e3 / self.focal_plane_scale / (detpar['platescale'] * bin_spat)
+
+        centers = (crpix2 - 1 - first_row) + self.slitmask.center[:,0] * mm_to_pix
+        half_length = self.slitmask.length / 2. * mm_to_pix
+        left_edges = centers - half_length
+        right_edges = centers + half_length
+
+        # Slits not expected on this detector
+        off = (centers < 0) | (centers > nspat - 1) | self.slitmask.alignment_slit
+        left_edges[off] = -1
+        right_edges[off] = -1
+        # Slits straddling the detector edges
+        left_edges[np.logical_not(off) & (left_edges < 0)] = 0
+        right_edges[np.logical_not(off) & (right_edges > nspat - 1)] = nspat - 1
+
+        # Order from left to right; spatial pixel increases with x
+        sortindx = np.argsort(self.slitmask.center[:,0], kind='stable')
+
+        log.info(
+            f'{np.sum(np.logical_not(off))} of the {self.slitmask.nslits} MXU slits are expected '
+            f'on {hdu[0].header["EXTNAME"]}.'
+        )
+        if debug:
+            log.info('Slit   left edge   right edge')
+            for i in sortindx:
+                log.info(
+                    f'{self.slitmask.slitid[i]:4d} {left_edges[i]:11.1f} {right_edges[i]:12.1f}'
+                )
+
+        return left_edges, right_edges, sortindx, self.slitmask
 
     # TODO -- Convert this into get_comb_group()
     def parse_dither_pattern(self, file_list, ext=None):
