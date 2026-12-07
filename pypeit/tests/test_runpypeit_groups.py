@@ -14,21 +14,22 @@ from pypeit.scripts.run_pypeit import RunPypeIt
 
 @pytest.mark.parametrize(
     'selection,expected',
-    [('20', [20]), ('8-10', [8, 9, 10]), ('10,8-9,9,13', [8, 9, 10, 13])]
+    [('20', [20]), ('8:11', [8, 9, 10]), ('10,8:10,9,13', [8, 9, 10, 13])]
 )
 def test_calib_groups_argument(selection, expected):
     args = RunPypeIt.parse_args(['test.pypeit', '-c', '--calib_groups', selection])
     assert args.calib_groups == expected, \
-        'IDs and inclusive ranges should expand into sorted unique group IDs.'
+        'IDs and half-open ranges should expand into sorted unique group IDs.'
 
 
-def test_calib_groups_argument_alias():
-    args = RunPypeIt.parse_args(['test.pypeit', '--calib-groups', '20'])
-    assert args.calib_groups == [20], \
-        'The hyphenated option should select the requested group.'
+def test_calib_groups_rejects_hyphenated_option():
+    with pytest.raises(SystemExit):
+        RunPypeIt.parse_args(['test.pypeit', '--calib-groups', '20'])
 
 
-@pytest.mark.parametrize('selection', ['', '8-', '10-8', '8:10', '8,,10', '-1'])
+@pytest.mark.parametrize(
+    'selection', ['', '8-10', '10:8', '8:8', '8:', ':10', '8,,10', '-1', 'None', 'all']
+)
 def test_calib_groups_argument_rejects_invalid(selection):
     with pytest.raises(SystemExit):
         RunPypeIt.parse_args(['test.pypeit', '--calib_groups', selection])

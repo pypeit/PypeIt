@@ -6,19 +6,18 @@ Main execution script for ``PypeIt`` reduction pipelines.
 """
 
 import argparse
-import re
 
 from pypeit.scripts import scriptbase
 
 
 def parse_calib_groups(value):
     """
-    Expand comma-separated calibration IDs and inclusive ranges.
+    Expand calibration IDs using the metadata calibration-group parser.
 
     Parameters
     ----------
     value : str
-        IDs and inclusive ranges, for example ``8-10,13``.
+        IDs and bounded half-open ranges, for example ``8:11,13``.
 
     Returns
     -------
@@ -28,25 +27,22 @@ def parse_calib_groups(value):
     Raises
     ------
     argparse.ArgumentTypeError
-        If the selection is malformed or a range is reversed.
+        If the selection is malformed, empty, or includes negative IDs.
     """
-    groups = set()
-    for item in value.split(','):
-        item = item.strip()
-        match = re.fullmatch(r'(\d+)(?:\s*-\s*(\d+))?', item)
-        if match is None:
-            raise argparse.ArgumentTypeError(
-                f'Invalid calibration group selection {value!r}. Use IDs and '
-                'inclusive ranges, e.g. 8-10,13.'
-            )
-        first = int(match.group(1))
-        last = first if match.group(2) is None else int(match.group(2))
-        if last < first:
-            raise argparse.ArgumentTypeError(
-                f'Invalid calibration group range {item!r}: end precedes start.'
-            )
-        groups.update(range(first, last + 1))
-    return sorted(groups)
+    from pypeit.core import parse
+
+    try:
+        groups = parse.str2list(value)
+    except ValueError as error:
+        raise argparse.ArgumentTypeError(
+            f'Invalid calibration group selection {value!r}. Use comma-separated IDs '
+            'and bounded half-open ranges, e.g. 8:11,13.'
+        ) from error
+    if groups is None or len(groups) == 0 or any(group < 0 for group in groups):
+        raise argparse.ArgumentTypeError(
+            'Select at least one nonnegative calibration group ID.'
+        )
+    return groups
 
 
 class RunPypeIt(scriptbase.ScriptBase):
@@ -101,10 +97,10 @@ class RunPypeIt(scriptbase.ScriptBase):
         parser.add_argument('-c', '--calib_only', default=False, action='store_true',
                             help='Only run on calibrations')
         parser.add_argument(
-            '--calib_groups', '--calib-groups', type=parse_calib_groups,
+            '--calib_groups', type=parse_calib_groups,
             default=None, metavar='GROUPS',
             help='Run only these calibration groups. Use comma-separated IDs '
-                 'and inclusive ranges, e.g. 8-10,13 runs groups 8, 9, 10, '
+                 'and half-open ranges, e.g. 8:11,13 runs groups 8, 9, 10, '
                  'and 13. Applies to calibration-only and full reductions.'
         )
         parser.add_argument('--ncpu', type=int, default=None,

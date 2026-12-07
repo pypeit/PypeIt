@@ -61,9 +61,9 @@
                             --modules=RC,SlitWavelength &"
       -o, --overwrite       Overwrite any existing files/directories
       -c, --calib_only      Only run on calibrations
-      --calib_groups, --calib-groups GROUPS
+      --calib_groups GROUPS
                             Run only these calibration groups. Use comma-separated
-                            IDs and inclusive ranges, e.g. 8-10,13 runs groups 8, 9,
+                            IDs and half-open ranges, e.g. 8:11,13 runs groups 8, 9,
                             10, and 13. Applies to calibration-only and full
                             reductions.
       --ncpu NCPU           Number of CPUs to use. Overrides the [rdx] ncpu
