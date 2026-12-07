@@ -82,7 +82,7 @@ when to (or not to) use them.
 Selecting calibration groups
 ++++++++++++++++++++++++++++
 
-Use ``--calib_groups`` to process a subset of the
+Use ``-g`` or ``--calib_groups`` to process a subset of the
 calibration groups in a PypeIt file. IDs are comma-separated and ranges are
 half-open: ``8:11,13`` selects groups 8, 9, 10, and 13. Unknown IDs are rejected.
 Omitting the option processes all groups. Calibration checks are restricted to
@@ -90,7 +90,7 @@ the selected groups.
 
 For example, run calibrations only for groups 8, 9, and 10 with::
 
-    run_pypeit -c --calib_groups 8:11 setup.pypeit
+    run_pypeit -c -g 8:11 setup.pypeit
 
 In a full reduction, only standard frames from the selected groups are
 considered for object tracing. If no selected group contains a standard,

@@ -97,7 +97,7 @@ class RunPypeIt(scriptbase.ScriptBase):
         parser.add_argument('-c', '--calib_only', default=False, action='store_true',
                             help='Only run on calibrations')
         parser.add_argument(
-            '--calib_groups', type=parse_calib_groups,
+            '-g', '--calib_groups', type=parse_calib_groups,
             default=None, metavar='GROUPS',
             help='Run only these calibration groups. Use comma-separated IDs '
                  'and half-open ranges, e.g. 8:11,13 runs groups 8, 9, 10, '
