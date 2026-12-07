@@ -212,14 +212,11 @@ Make a test run of pypeit in which only the flats and the first pair of science 
 
    pypeit_chk_wavecalib Calibrations/WaveCalib_A_0_DET01.fits                                      
 
+  N. SpatOrderID minWave Wave_cen maxWave dWave Nlin     IDs_Wave_range    IDs_Wave_cov(%) measured_fwhm  RMS 
+ --- ----------- ------- -------- ------- ----- ---- --------------------- --------------- ------------- -----
+   0        1015 20213.5  21960.1 23509.4 1.615   35 20275.839 - 23498.020            97.8           5.9 0.209
 
-    [INFO] - datamodel.py:from_file:1559 - Loading WaveCalib from /Users/olga/Library/CloudStorage/Dropbox/Data/LUCI_Sample_Datasets/NGC1289_G210K/pypeit_rdx/lbt_luci2_A/lbt_luci2_bpm/Calibrations/WaveCalib_A_0_DET01.fits
-
-    N. SpatOrderID minWave Wave_cen maxWave dWave Nlin     IDs_Wave_range    IDs_Wave_cov(%) measured_fwhm  RMS 
-   --- ----------- ------- -------- ------- ----- ---- --------------------- --------------- ------------- -----
-     0        1015 20214.9  21961.4 23509.0 1.615   35 20275.839 - 23498.020            97.8           5.5 0.266
-
-Ideally the RMS should be below 0.1 pixels, but 0.266 is acceptable. You can verify that the line identifications are correct, and add or remove identifications to improve the RMS, using :ref:``pypeit_identify``.
+Ideally the RMS should be below 0.1 pixel, but this is acceptable. You can verify that the line identifications are correct, and add or remove identifications to improve the RMS, using :ref:``pypeit_identify``.
 
 .. code-block:: bash
 
