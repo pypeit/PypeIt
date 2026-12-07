@@ -41,7 +41,7 @@ Script Changes
   checks and automatic standard-star trace selection use only selected groups;
   a previously reduced standard spectrum can still be supplied by setting
   ``std_spec1d`` to its PypeIt ``spec1d`` file path in ``[reduce]`` / ``[[findobj]]``,
-  with ``use_std_trace = True``. See :ref:`pypeit_par:FindObjPar Keywords`.
+  with ``use_std_trace = True``. See :ref:`findobjpar`.
 
 
 Testing

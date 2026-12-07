@@ -98,7 +98,7 @@ science frames are reduced without a standard trace. To use a previously
 reduced standard spectrum instead, set ``std_spec1d`` to its PypeIt ``spec1d``
 file path in the ``[reduce]`` / ``[[findobj]]`` parameter section, with
 ``use_std_trace = True``. This file takes precedence over standards in the
-selected groups. See :ref:`pypeit_par:FindObjPar Keywords` for both parameters.
+selected groups. See :ref:`findobjpar` for both parameters.
 
 
 -o
