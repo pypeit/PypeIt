@@ -47,7 +47,10 @@ Script Changes
 Testing
 -------
 
-- placeholder
+- Calibration-group selection tests now exercise real Kast frame metadata,
+  shared calibrations, incomplete groups, and standard-trace selection.
+  Reduction dispatch tests use real metadata and parameter objects with
+  pytest monkeypatching instead of mocks.
 
 
 Under-the-hood Improvements

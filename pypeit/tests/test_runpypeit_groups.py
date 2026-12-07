@@ -1,15 +1,18 @@
 """Calibration-group selection in run_pypeit."""
 
-from unittest.mock import MagicMock, Mock
+import shutil
 
 import numpy as np
 import pytest
 
-from pypeit import PypeItError
+from pypeit import PypeItError, dataPaths
 from pypeit import calibrations
 from pypeit import outputfiles
 from pypeit import pypeit
 from pypeit.scripts.run_pypeit import RunPypeIt
+from pypeit.metadata import PypeItMetaData
+from pypeit.spectrographs.util import load_spectrograph
+from pypeit.tests import tstutils
 
 
 @pytest.mark.parametrize(
@@ -48,78 +51,98 @@ def test_select_calib_groups():
 def test_selected_groups_used_by_both_reduction_modes(monkeypatch, tmp_path):
     runner = object.__new__(pypeit.PypeIt)
     runner.calib_groups = [8, 9, 10]
-    runner.fitstbl = Mock()
-    runner.fitstbl.find_calib_group.return_value = [True]
-    runner.spectrograph = Mock()
-    runner.spectrograph.select_detectors.return_value = [2]
-    runner.par = {'rdx': {'detnum': 2, 'slitspatnum': None}}
+    runner.fitstbl = tstutils.dummy_fitstbl(notype=True)
+    runner.fitstbl['calib'] = np.array(
+        ['0,8,9,10'] * 4 + ['0', '8', '9', '10', '0', '0'], dtype=object
+    )
+    runner.fitstbl.finalize_usr_build(None, 'A')
+    runner.spectrograph = load_spectrograph('shane_kast_blue')
+    runner.par = runner.spectrograph.default_pypeit_par()
+    runner.par['rdx']['detnum'] = 1
     runner.calibrations_path = tmp_path
-    runner.run_state = Mock()
+    runner.run_state = None
     runner.show = False
     runner.overwrite = False
     runner.reuse_calibs = True
-    runner.print_end_time = Mock()
-    monkeypatch.setattr(pypeit.qaWriter, 'flush', Mock())
+    monkeypatch.setattr(pypeit.qaWriter, 'flush', lambda: None)
 
-    calib_one = Mock()
-    monkeypatch.setattr(pypeit.pypeit_steps, 'calib_one', calib_one)
+    calibration_calls = []
+
+    def record_calibration(spectrograph, fitstbl, par, det, calib_ID, calib_path, **kwargs):
+        calibration_calls.append((calib_ID, det))
+
+    monkeypatch.setattr(pypeit.pypeit_steps, 'calib_one', record_calibration)
     runner.calib_all()
-    assert [call.args[4] for call in calib_one.call_args_list] == [8, 9, 10], \
-        'Calibration-only runs should process only selected groups.'
+    assert calibration_calls == [(8, 1), (9, 1), (10, 1)], \
+        'Calibration-only runs should process only selected groups on the requested detector.'
 
-    runner.par = Mock()
-    reduce_calibID = Mock()
-    monkeypatch.setattr(pypeit, 'reduce_calibID', reduce_calibID)
+    reduction_calls = []
+
+    def record_reduction(spectrograph, par, fitstbl, calib_ID, calib_path, **kwargs):
+        reduction_calls.append(
+            (calib_ID, kwargs['reduce_standard'], kwargs.get('standard_groups'))
+        )
+
+    monkeypatch.setattr(pypeit, 'reduce_calibID', record_reduction)
     runner.reduce_all()
-    assert [call.args[3] for call in reduce_calibID.call_args_list] == [
-        8, 9, 10, 8, 9, 10
-    ], \
-        'Full reductions should process selected standards before selected science.'
-    assert all(
-        call.kwargs['standard_groups'] == [8, 9, 10]
-        for call in reduce_calibID.call_args_list[3:]
-    ), \
-        'Science passes should restrict standard traces to selected groups.'
+    assert reduction_calls == [
+        (8, True, None), (9, True, None), (10, True, None),
+        (8, False, [8, 9, 10]), (9, False, [8, 9, 10]), (10, False, [8, 9, 10])
+    ], 'Full reductions should run selected standards first and scope science trace selection.'
 
 
-def test_standard_trace_stays_within_selected_groups():
-    fitstbl = MagicMock()
-    fitstbl.__len__.return_value = 2
-    fitstbl.find_frames.return_value = np.array([True, False])
-    fitstbl.find_calib_group.side_effect = lambda group: np.array(
-        [group == 0, group == 20]
-    )
+@pytest.fixture
+def kast_group_metadata(tmp_path):
+    files = [
+        dataPaths.tests.get_file_path(name)
+        for name in ['b1.fits.gz', 'b11.fits.gz', 'b21.fits.gz', 'b24.fits.gz', 'b27.fits.gz']
+    ]
+    # A second science exposure lets preflight encounter an incomplete group.
+    science8 = tmp_path / 'science8.fits.gz'
+    shutil.copyfile(files[-1], science8)
+    spec = load_spectrograph('shane_kast_blue')
+    metadata = PypeItMetaData(spec, spec.default_pypeit_par(), files=files + [science8])
+    groups = {
+        'b1.fits.gz': '9', 'b11.fits.gz': '8,9', 'b21.fits.gz': '8,9',
+        'b24.fits.gz': '8', 'b27.fits.gz': '9', 'science8.fits.gz': '8'
+    }
+    metadata['calib'] = np.array([groups[name] for name in metadata['filename']], dtype=object)
+    metadata.finalize_usr_build(None, 'A')
+    return metadata
 
-    assert pypeit.standard_frames_in_groups(fitstbl).tolist() == [0], \
+
+@pytest.mark.remote_data
+def test_standard_trace_stays_within_selected_groups(kast_group_metadata):
+    fitstbl = kast_group_metadata
+    standards = fitstbl.find_frames('standard', index=True)
+    assert len(standards) == 1, 'The real Kast headers should identify one standard.'
+    assert np.array_equal(pypeit.standard_frames_in_groups(fitstbl), standards), \
         'Without selection all standards should remain eligible.'
-    assert pypeit.standard_frames_in_groups(fitstbl, calib_groups=[20]).tolist() == [], \
-        'Unselected groups should not supply a standard trace.'
-    assert pypeit.standard_frames_in_groups(fitstbl, calib_groups=[0, 20]).tolist() == [0], \
-        'Standards in selected groups should remain eligible.'
+    assert pypeit.standard_frames_in_groups(fitstbl, calib_groups=[9]).size == 0, \
+        'Science-only group 9 should not use the group 8 standard.'
+    assert np.array_equal(
+        pypeit.standard_frames_in_groups(fitstbl, calib_groups=[8, 9]), standards
+    ), 'Selecting the standard group should retain its trace candidate.'
+    assert pypeit.PypeIt.select_calib_groups(fitstbl.calib_groups, [9]) == [9], \
+        'Selection should accept integer calibration IDs from real metadata.'
+    shared = fitstbl.find_frames('pixelflat')
+    assert np.all(fitstbl.find_calib_group(8)[shared] & fitstbl.find_calib_group(9)[shared]), \
+        'Shared flats should remain available to both calibration groups.'
     par = {'reduce': {'findobj': {'std_spec1d': None, 'use_std_trace': True}}}
     assert outputfiles.get_std_outfile(
-        fitstbl, par, pypeit.standard_frames_in_groups(fitstbl, calib_groups=[20])
-    ) is None, \
-        'A selection without standards should allow reduction without a standard trace.'
+        fitstbl, par, pypeit.standard_frames_in_groups(fitstbl, calib_groups=[9])
+    ) is None, 'A science-only selection should proceed without a standard trace.'
 
 
-def test_preflight_checks_only_selected_groups():
-    fitstbl = MagicMock()
-    fitstbl.__len__.return_value = 2
-    fitstbl.calib_groups = [8, 9]
-    fitstbl.find_calib_group.side_effect = lambda group: np.array([group == 8, group == 9])
-    fitstbl.find_frames.side_effect = lambda frame_type, calib_ID=None, index=False: (
-        np.array([True, True]) if calib_ID is None else
-        np.array([0]) if calib_ID == 8 else np.array([], dtype=int)
-    )
-    process = {
+@pytest.mark.remote_data
+def test_preflight_checks_only_selected_groups(kast_group_metadata):
+    fitstbl = kast_group_metadata
+    par = {'scienceframe': {'process': {
         key: False
         for key in ('use_biasimage', 'use_darkimage', 'use_pixelflat', 'use_illumflat')
-    }
-    par = {'scienceframe': {'process': process}}
-
-    assert calibrations.check_for_calibs(par, fitstbl, calib_groups=[8]), \
-        'Unselected incomplete groups should not fail preflight checks.'
+    }}}
+    assert calibrations.check_for_calibs(par, fitstbl, calib_groups=[9]), \
+        'The complete selected group should pass despite an incomplete unselected group.'
     with pytest.raises(PypeItError, match='No frames of type=arc'):
         calibrations.check_for_calibs(par, fitstbl)
 
@@ -128,5 +151,5 @@ def test_explicit_standard_trace_with_selected_groups(tmp_path):
     standard = tmp_path / 'standard.fits'
     standard.touch()
     par = {'reduce': {'findobj': {'std_spec1d': str(standard), 'use_std_trace': True}}}
-    assert outputfiles.get_std_outfile(Mock(), par, []) == str(standard), \
+    assert outputfiles.get_std_outfile(None, par, []) == str(standard), \
         'An explicit standard spectrum should remain usable without selected standards.'
