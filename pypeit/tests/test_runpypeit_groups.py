@@ -116,13 +116,18 @@ def test_standard_trace_stays_within_selected_groups(kast_group_metadata):
     fitstbl = kast_group_metadata
     standards = fitstbl.find_frames('standard', index=True)
     assert len(standards) == 1, 'The real Kast headers should identify one standard.'
-    assert np.array_equal(pypeit.standard_frames_in_groups(fitstbl), standards), \
+    assert np.array_equal(fitstbl.standard_frames_in_groups(), standards), \
         'Without selection all standards should remain eligible.'
-    assert pypeit.standard_frames_in_groups(fitstbl, calib_groups=[9]).size == 0, \
+    assert fitstbl.standard_frames_in_groups(calib_groups=[9]).size == 0, \
         'Science-only group 9 should not use the group 8 standard.'
     assert np.array_equal(
-        pypeit.standard_frames_in_groups(fitstbl, calib_groups=[8, 9]), standards
+        fitstbl.standard_frames_in_groups(calib_groups=[8, 9]), standards
     ), 'Selecting the standard group should retain its trace candidate.'
+    assert fitstbl.standard_frames_in_groups(calib_groups=[]).size == 0, \
+        'An empty group selection should return no standard frames.'
+    assert np.array_equal(
+        fitstbl.standard_frames_in_groups(calib_groups=[8, 8]), standards
+    ), 'Repeated group IDs should not duplicate standard frame indices.'
     assert pypeit.PypeIt.select_calib_groups(fitstbl.calib_groups, [9]) == [9], \
         'Selection should accept integer calibration IDs from real metadata.'
     shared = fitstbl.find_frames('pixelflat')
@@ -130,7 +135,7 @@ def test_standard_trace_stays_within_selected_groups(kast_group_metadata):
         'Shared flats should remain available to both calibration groups.'
     par = {'reduce': {'findobj': {'std_spec1d': None, 'use_std_trace': True}}}
     assert outputfiles.get_std_outfile(
-        fitstbl, par, pypeit.standard_frames_in_groups(fitstbl, calib_groups=[9])
+        fitstbl, par, fitstbl.standard_frames_in_groups(calib_groups=[9])
     ) is None, 'A science-only selection should proceed without a standard trace.'
 
 

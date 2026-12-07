@@ -351,31 +351,6 @@ class PypeIt:
         return '<{:s}: pypeit_file={}>'.format(self.__class__.__name__, self.pypeit_file)
 
 
-def standard_frames_in_groups(fitstbl, calib_groups=None):
-    """
-    Return indices of standard frames in the selected calibration groups.
-
-    Parameters
-    ----------
-    fitstbl : :class:`~pypeit.metadata.PypeItMetaData`
-        Frame metadata with assigned frame types and calibration groups.
-    calib_groups : sequence of int, optional
-        Groups whose standards can supply a trace. None includes all groups.
-
-    Returns
-    -------
-    :class:`numpy.ndarray`
-        Indices of eligible standard frames in metadata order.
-    """
-    is_standard = fitstbl.find_frames('standard')
-    if calib_groups is not None:
-        in_selected = np.zeros(len(fitstbl), dtype=bool)
-        for group in calib_groups:
-            in_selected |= fitstbl.find_calib_group(group)
-        is_standard = is_standard & in_selected
-    return np.flatnonzero(is_standard)
-
-
 def reduce_calibID(
     spectrograph, par, fitstbl, calib_ID:str, calibrations_path:str,
     reduce_standard:bool=False, overwrite:bool=False, show:bool=False, run_state=None,
@@ -443,7 +418,7 @@ def reduce_calibID(
 
     # Associate standards (previously reduced above) for this setup
     if not reduce_standard:
-        standard_frames = standard_frames_in_groups(fitstbl, calib_groups=standard_groups)
+        standard_frames = fitstbl.standard_frames_in_groups(calib_groups=standard_groups)
         if (
             len(standard_frames) == 0 and par['reduce']['findobj']['use_std_trace']
             and par['reduce']['findobj']['std_spec1d'] is None
