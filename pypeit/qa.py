@@ -20,6 +20,7 @@ from IPython import embed
 
 from pypeit import log
 from pypeit import qaWriter
+from pypeit import utils
 
 # TODO: Move these names to the appropriate class.  This always writes
 # to QA directory, even if the user sets something else...
@@ -1000,8 +1001,8 @@ def _annotate_spat_flexure(ax, left_flex, right_flex, spat_flexure, mode, xlim, 
             continue
         xtext = 0.5*(vis_left + vis_right)
         if mode == 'slit':
-            ax.text(xtext, ylim[0] + ymid*height, f'{spat_flexure[i,0]:+.2f}', color='k',
-                    **text_kw)
+            ax.text(xtext, ylim[0] + ymid*height, utils.format_float(spat_flexure[i,0], '+.2f'),
+                    color='k', **text_kw)
             continue
         for side, edge, color, sign in zip([0, 1], [left_flex, right_flex], ['C3', 'C1'],
                                            [1, -1]):
@@ -1011,7 +1012,7 @@ def _annotate_spat_flexure(ax, left_flex, right_flex, spat_flexure, mode, xlim, 
             if xedge < xlim[0] or xedge > xlim[1]:
                 continue
             ax.text(xtext, ylim[0] + (ymid + sign*dtext)*height,
-                    f'{spat_flexure[i,side]:+.2f}', color=color, **text_kw)
+                    utils.format_float(spat_flexure[i,side], '+.2f'), color=color, **text_kw)
             ax.annotate(
                 '', xy=(xedge, yarrow), xytext=(xtext, yarrow), zorder=8,
                 arrowprops=dict(arrowstyle='->', color=color, lw=1.2, shrinkA=0, shrinkB=0)
@@ -1068,7 +1069,8 @@ def spat_flexure_qa(img, slits, spat_flexure, gpm=None, vrange=None, outfile=Non
     # spatial flexure of each slit or slit edge is printed in the panels
     if np.all(spat_flexure == spat_flexure[0,0]):
         mode = 'detector'
-        title = f'L/R spatial flexure = {spat_flexure[0,0]:.1f}/{spat_flexure[0,1]:.1f} pixels'
+        title = f'L/R spatial flexure = {utils.format_float(spat_flexure[0,0], ".1f")}/' \
+                f'{utils.format_float(spat_flexure[0,1], ".1f")} pixels'
         if manual:
             title += ' (manual)'
     elif np.array_equal(spat_flexure[:,0], spat_flexure[:,1]):

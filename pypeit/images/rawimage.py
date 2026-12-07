@@ -905,18 +905,17 @@ class RawImage:
 
         # Print the flexure values
         if np.all(_spat_flexure == _spat_flexure[0, 0]):
-            log.info(f'Spatial flexure: {_spat_flexure[0, 0]} pixels')
+            log.info(f'Spatial flexure: {utils.format_float(_spat_flexure[0, 0], ".3f")} pixels')
         else:
             # Print the flexure values for each slit separately
             for slit in range(_spat_flexure.shape[0]):
+                left, right = [utils.format_float(f, '.2f') for f in _spat_flexure[slit]]
                 if _spat_flexure[slit, 0] == _spat_flexure[slit, 1]:
-                    log.info(f'Spatial flexure (Slit {slits.spat_id[slit]}): '
-                             f'{_spat_flexure[slit, 0]:.2f} pixels')
+                    log.info(f'Spatial flexure (Slit {slits.spat_id[slit]}): {left} pixels')
                 else:
                     log.info(
-                        f'Spatial flexure (Slit {slits.spat_id[slit]}): '
-                        f'left={_spat_flexure[slit, 0]:.2f} pixels; '
-                        f'right={_spat_flexure[slit, 1]:.2f} pixels'
+                        f'Spatial flexure (Slit {slits.spat_id[slit]}): left={left} pixels; '
+                        f'right={right} pixels'
                     )
 
         # 2D plot

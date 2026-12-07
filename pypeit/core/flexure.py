@@ -19,6 +19,7 @@ from scipy import signal
 from pypeit import log
 from pypeit import onespec
 from pypeit import PypeItError
+from pypeit import utils
 from pypeit import wavemodel
 from pypeit.core import arc
 from pypeit.core import extract
@@ -472,8 +473,9 @@ def spat_flexure_shift(sciimg, slits, method="detector", bpm=None, maxlag=20, si
         log.warning(
             f'Only {100*match_frac:.1f}% of the traced slit-edge pixels coincide with an edge '
             f'detected in the science/calibration image at the measured spatial flexure '
-            f'({det_spat_flexure:.3f} pixels).\nThe minimum is {100*minfrac:.1f}% (set by the '
-            '"spat_flexure_minfrac" parameter), so the slit edges are deemed to be undetected.\n'
+            f'({utils.format_float(det_spat_flexure, ".3f")} pixels).\nThe minimum is '
+            f'{100*minfrac:.1f}% (set by the "spat_flexure_minfrac" parameter), so the slit '
+            'edges are deemed to be undetected.\n'
             'Assuming there is NO SPATIAL FLEXURE.\nIf the slit edges are visible in this frame, '
             'consider either:\n'
             '  (1) decreasing the "spat_flexure_minfrac" parameter\n'
@@ -497,7 +499,8 @@ def spat_flexure_shift(sciimg, slits, method="detector", bpm=None, maxlag=20, si
         det_measured = False
     else:
         det_measured = True
-        msg = f'Detector spatial flexure measured: {det_spat_flexure:5.3f} pixels ' \
+        msg = 'Detector spatial flexure measured: ' \
+              f'{utils.format_float(det_spat_flexure, ".3f")} pixels ' \
               f'({100*match_frac:.1f}% of the traced slit-edge pixels are matched)'
         if use_all_edges:
             msg += '; peak of the cross-correlation of all slit edges'
@@ -591,7 +594,8 @@ def spat_flexure_shift(sciimg, slits, method="detector", bpm=None, maxlag=20, si
         refined = refined[:, iside]
         if not np.any(refined):
             msg = f'None of the {side_names[iside]} slit edges could be refined, starting from ' \
-                  f'the detector-level spatial flexure ({total_flexure[0, 0]:.3f} pixels).'
+                  'the detector-level spatial flexure ' \
+                  f'({utils.format_float(total_flexure[0, 0], ".3f")} pixels).'
             if det_measured and match_frac >= fallback_match_frac:
                 # The cross-correlation clearly detected the slit edges: use
                 # the detector-level flexure
@@ -636,7 +640,8 @@ def spat_flexure_shift(sciimg, slits, method="detector", bpm=None, maxlag=20, si
     nrefined = np.sum(refined & attempted)
     if nattempted > 0 and nrefined < min_refined_frac * nattempted:
         msg = (f'Only {nrefined} of the {nattempted} slit edges could be refined, starting from '
-               f'the detector-level spatial flexure ({total_flexure[0, 0]:.3f} pixels).\nAt least '
+               'the detector-level spatial flexure '
+               f'({utils.format_float(total_flexure[0, 0], ".3f")} pixels).\nAt least '
                f'{100*min_refined_frac:.0f}% are required.')
         if det_measured and match_frac >= fallback_match_frac:
             # The cross-correlation clearly detected the slit edges, which are
