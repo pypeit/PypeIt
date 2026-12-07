@@ -1014,6 +1014,7 @@ class IRSensFunc(SensFunc):
                                                    teltype=self.par['IR']['teltype'],
                                                    tell_npca=self.par['IR']['tell_npca'],
                                                    mask_hydrogen_lines=self.par['mask_hydrogen_lines'],
+                                                   hydrogen_mask_wid=self.par['hydrogen_mask_wid'],
                                                    maxiter=self.par['IR']['maxiter'],
                                                    lower=self.par['IR']['lower'],
                                                    upper=self.par['IR']['upper'],
