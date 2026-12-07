@@ -1870,6 +1870,8 @@ class LDTRIMASVphSpectrograph(LDTRIMASSpectrograph):
             par["calibrations"]["wavelengths"]["n_final"] = 5
             par["sensfunc"]["IR"]["resln_guess"] = 30
 
+            par["calibrations"]["tiltframe"]["process"]["use_darkimage"] = False
+
             par["calibrations"]["slitedges"]["fit_min_spec_length"] = 0.05
             par["calibrations"]["slitedges"]["det_min_spec_length"] = 0.05
             par["calibrations"]["slitedges"]["fit_order"] = 1
@@ -1877,6 +1879,7 @@ class LDTRIMASVphSpectrograph(LDTRIMASSpectrograph):
             par["reduce"]["findobj"]["find_fwhm"] = 5
             par["reduce"]["findobj"]["snr_thresh"] = 7
             par["reduce"]["findobj"]["trace_npoly"] = 1
+            par["reduce"]["findobj"]["find_min_max"] = [50, 133]
             par["reduce"]["skysub"]["no_local_sky"] = True
 
         elif grating == "Vph300":
