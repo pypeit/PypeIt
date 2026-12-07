@@ -35,22 +35,21 @@ Instrument-specific Updates
 Script Changes
 --------------
 
-- Added ``run_pypeit --calib_groups`` to run only
-  selected calibration groups in calibration-only or full reductions. Accepts
-  comma-separated IDs and half-open ranges such as ``8:11,13``. Calibration
-  checks and automatic standard-star trace selection use only selected groups;
-  a previously reduced standard spectrum can still be supplied by setting
-  ``std_spec1d`` to its PypeIt ``spec1d`` file path in ``[reduce]`` / ``[[findobj]]``,
-  with ``use_std_trace = True``. See :ref:`findobjpar`.
+- Added ``run_pypeit --calib_groups`` to process selected calibration groups
+  without editing the input PypeIt file. The option accepts comma-separated IDs
+  and half-open ranges such as ``8:11,13`` and applies to calibration-only and
+  full reductions. When selecting groups, calibration checks and automatic
+  standard-star trace selection are restricted to those groups. The existing
+  ``std_spec1d`` parameter can supply a previously reduced standard spectrum
+  independently of the selection; see :ref:`findobjpar`.
 
 
 Testing
 -------
 
-- Calibration-group selection tests now exercise real Kast frame metadata,
-  shared calibrations, incomplete groups, and standard-trace selection.
-  Reduction dispatch tests use real metadata and parameter objects with
-  pytest monkeypatching instead of mocks.
+- Added tests for calibration-group argument parsing, validation, and execution
+  in calibration-only and full reductions, including shared calibration frames,
+  incomplete unselected groups, and standard-star trace selection.
 
 
 Under-the-hood Improvements
