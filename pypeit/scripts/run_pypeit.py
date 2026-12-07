@@ -5,7 +5,44 @@ Main execution script for ``PypeIt`` reduction pipelines.
 .. include:: ../include/links.rst
 """
 
+import argparse
+
 from pypeit.scripts import scriptbase
+
+
+def parse_calib_groups(value):
+    """
+    Expand calibration IDs using the metadata calibration-group parser.
+
+    Parameters
+    ----------
+    value : str
+        IDs and bounded half-open ranges, for example ``8:11,13``.
+
+    Returns
+    -------
+    list of int
+        Sorted, unique calibration group IDs.
+
+    Raises
+    ------
+    argparse.ArgumentTypeError
+        If the selection is malformed, empty, or includes negative IDs.
+    """
+    from pypeit.core import parse
+
+    try:
+        groups = parse.str2list(value)
+    except ValueError as error:
+        raise argparse.ArgumentTypeError(
+            f'Invalid calibration group selection {value!r}. Use comma-separated IDs '
+            'and bounded half-open ranges, e.g. 8:11,13.'
+        ) from error
+    if groups is None or len(groups) == 0 or any(group < 0 for group in groups):
+        raise argparse.ArgumentTypeError(
+            'Select at least one nonnegative calibration group ID.'
+        )
+    return groups
 
 
 class RunPypeIt(scriptbase.ScriptBase):
@@ -37,8 +74,6 @@ class RunPypeIt(scriptbase.ScriptBase):
 
     @classmethod
     def get_parser(cls, width=None):
-        import argparse
-
         parser = super().get_parser(description=cls.usage(),
                                     width=width, formatter=argparse.RawDescriptionHelpFormatter,
                                     default_log_file=True)
@@ -61,6 +96,13 @@ class RunPypeIt(scriptbase.ScriptBase):
                             help='Overwrite any existing files/directories')
         parser.add_argument('-c', '--calib_only', default=False, action='store_true',
                             help='Only run on calibrations')
+        parser.add_argument(
+            '-g', '--calib_groups', type=parse_calib_groups,
+            default=None, metavar='GROUPS',
+            help='Run only these calibration groups. Use comma-separated IDs '
+                 'and half-open ranges, e.g. 8:11,13 runs groups 8, 9, 10, '
+                 'and 13. Applies to calibration-only and full reductions.'
+        )
         parser.add_argument('--ncpu', type=int, default=None,
                             help='Number of CPUs to use.  Overrides the [rdx] ncpu '
                                  'parameter.  The default (None) uses the parameter value, '
@@ -98,7 +140,7 @@ class RunPypeIt(scriptbase.ScriptBase):
         pypeIt = pypeit.PypeIt(
             args.pypeit_file, reuse_calibs=args.reuse_calibs, overwrite=args.overwrite,
             redux_path=args.redux_path, calib_only=args.calib_only, show=args.show,
-            ncpu=args.ncpu
+            ncpu=args.ncpu, calib_groups=args.calib_groups
         )
 
         if args.calib_only:
