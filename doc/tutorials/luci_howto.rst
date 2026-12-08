@@ -4,48 +4,49 @@
 LBT/LUCI HOWTO
 ==============
 
-This tutorial guides the user through the reduction of near-infrared (NIR) long-slit spectroscopic data from **LBT/LUCI2** (``lbt_luci2``), using the ``luci2_G210K`` dataset from the :ref: `PypeIt Development Suite shared google drive <dev-suite>`.
-This dataset contains 4 150-sec exposures of the science target, NGC1289 between which the telescope was dithered in a "fuzzy" ABBA pattern, in which there is a small random jitter about the A and B positions, and 
-2 60-sec (6 x 10-sec integrations) of the A0V telluric standard, HIP13917.  
+This tutorial guides the user through the reduction of near-infrared (NIR) long-slit spectroscopic data from **LBT/LUCI2** (``lbt_luci2``), using the *luci2_G210K* dataset from the shared google drive that is linked from :ref:`this page <dev-suite>`.
+This dataset contains 4 150-sec exposures of the science target, NGC1289, between which the telescope was dithered in a "fuzzy" ABBA pattern, in which there is a small random jitter about the A and B positions, and 
+2 dithered exposures of the A0V telluric standard, HIP13917.  
 LUCI2 was configured with the high resolution G210 grating, the K filter, the 1.00 arcsecond longslit and the N1.8 Camera.
 
 Setup
 =====
 
-Preparation
------------
+Prepare the data and workspace
+------------------------------
 
-Download the lbt_luci/luci2_G210K folder from the RAW_DATA directory of the `shared google drive <https://drive.google.com/drive/folders/1oh19siB1-F0jjmY-F_jr73eA-TQYEiFW?usp=drive_link>`_
-The tutorial will guide the user through creating the pypeit reduction file, but you may download the pypeit file from the Pypeit-development-suite github <https://github.com/pypeit/PypeIt-development-suite/blob/main/pypeit_files/lbt_luci_luci2_g210k.pypeit>`_.
+Download the *lbt_luci/luci2_G210K* folder from the RAW_DATA directory of the `shared google drive <https://drive.google.com/drive/folders/1oh19siB1-F0jjmY-F_jr73eA-TQYEiFW?usp=drive_link>`_. 
+Although the tutorial will guide the user through creating the pypeit reduction file, it can be downloaded directly from the `Pypeit-development-suite github <https://github.com/pypeit/PypeIt-development-suite/blob/main/pypeit_files/lbt_luci_luci2_g210k.pypeit>`_.
 
-Create a working directory, e.g. pypeit_rdx, in which you will run pypeit. The directory which contains the raw data should not be touched.
+Create a working directory, e.g. *pypeit_rdx/*, in which you will run pypeit. The directory which contains the raw data should not be touched.
 
-The raw data may need some preprocessing. In particular, the LUCI H2RG detectors have crosstalk and are non-linear throughout the range and raw data should be corrected first for crosstalk and then for non-linearity. 
+The raw data may need some preprocessing. In particular, the LUCI H2RG detectors have crosstalk and are non-linear, and raw data should be corrected first for crosstalk and then for non-linearity. 
 See the `LBTO SciOps webpages under LUCI -> Detector <https://scienceops.lbto.org/luci/instrument-characteristics/detector/>`_ for a discussion of these
-effects and the prescriptions for their correction. Pypeit does not make any correction for crosstalk, but it does apply the non-linearity description as formulated on the LUCI webpages.
+effects and the prescriptions for their correction. Pypeit does not make any correction for crosstalk, but it does apply the non-linearity correction as formulated on the LUCI webpages.
+
+Create the ``.pypeit`` Reduction File
+---------------------------------------
 
 Run pypeit_setup
-----------------
+++++++++++++++++
 
-Run :ref:`pypeit_setup` to check that the frame types are correctly assigned and the configurations are grouped properly. 
+Run :ref:`pypeit_setup` to check that the frame types (:doc:`../frametype`) are correctly assigned and the configurations (:doc:`../setup`) are grouped properly. 
 
 .. code-block:: bash
 
  pypeit_setup -r /path/to/RAW_DATA/lbt_luci/luci2_G210K -s lbt_luci2
 
-This will create a directory, setup_files/, and write 3 files into it: an ``.obslog``, ``.sorted`` and ``.calib`` file. View the ``.sorted`` file with any text editor to insure that the different instrument configurations are grouped properly and that the frametypes are correctly assigned. The ``calib`` file lists all of the images that will be used for each type of calibration.
+This will create a directory, *setup_files/* and write 3 files into it: *lbt_luci2.obslog*, *lbt_luci2.sorted* and *lbt_luci2.calib*. View the *lbt_luci2.sorted* file with any text editor to insure that the different instrument configurations are grouped properly and that the frametypes are correctly assigned. 
+This dataset uses only one configuration of the spectrograph, but some datasets might use 2, e.g. the low resolution G200 grating at 1st and 2nd order to cover the z+J bands and H+K bands, respectively.  The file *lbt_luci2.calib* lists all of the images that will be used for each type of calibration.
 
-This dataset uses only one configuration of the spectrograph, but some datasets might use 2, e.g. the low resolution G200 grating at first and second orders to cover the z+J bands and H+K bands, respectively.
 The frametypes tell pypeit how to use each file.  Here, 
 
-   * the science images are assigned the types: arc and tilt in addition to science, because the night sky OH emission lines will be used for the wavelength and tilt calibration. Note that the wavelength and tilt solution will be made on the combination of _all_ frames of frametype arc and tilt; the *.calib file written by pypeit_setup lists the sets of images used for each type of calibration. 
+   * the science images are assigned the types: ``arc`` and ``tilt`` in addition to ``science``, because the night sky OH emission lines will be used for the wavelength and tilt calibration. Note that the wavelength and tilt solution will be made on the combination of *all* frames of frametype ``arc`` and ``tilt``.
 
    * the standard star is typed as ``standard``; and 
 
-   * the 5 continuum lamp-off and 5 lamp-on flats are typed as ``lampoffflats`` and ``pixelflat, trace``, respectively. The pixelflat is generated by combining the differenced lamp-on and lamp-off flats, and it is used both to correct for pixel to pixel variations in quantum effiency and to trace the slit edges.
+   * the 5 continuum lamp-off and 5 lamp-on flats are typed as ``lampoffflats`` and ``pixelflat, trace``, respectively. The pixelflat is generated by combining the differenced lamp-on and lamp-off flats, and it is used both to correct for pixel to pixel variations in quantum efficiency and to trace the slit edges.
 
-Generate the ``.pypeit`` Reduction File
----------------------------------------
 
 Now run :ref:`pypeit_setup` once again, but this time with ``-c A`` appended to specify configuration A. 
 
@@ -53,15 +54,14 @@ Now run :ref:`pypeit_setup` once again, but this time with ``-c A`` appended to 
 
  pypeit_setup -r /path/to/RAW_DATA/lbt_luci/luci2_G210K -s lbt_luci2 -c A
 
-This will create the directory ``lbt_luci2_A/`` containing the pypeit reduction file, ``lbt_luci2_A.pypeit``. 
+This will create the directory *lbt_luci2_A/* containing the pypeit reduction file, *lbt_luci2_A.pypeit*. 
 
-Review and Edit the ``.pypeit`` File 
-------------------------------------
+Review and Edit the *lbt_luci2_A.pypeit* File 
+++++++++++++++++++++++++++++++++++++
 
-Open ``lbt_luci2_A/lbt_luci2_A.pypeit`` in a text editor and modify the parameter, setup and data blocks to conform to the example pypeit file available from the Pypeit-development-suite github <https://github.com/pypeit/PypeIt-development-suite/blob/main/pypeit_files/lbt_luci_luci2_g210k.pypeit>`_.  See :ref:`pypeit_file` for full syntax details.
+Open *lbt_luci2_A/lbt_luci2_A.pypeit* in a text editor and modify the parameter, setup and data blocks to conform to the example pypeit file available from the `Pypeit-development-suite github <https://github.com/pypeit/PypeIt-development-suite/blob/main/pypeit_files/lbt_luci_luci2_g210k.pypeit>`_.  See :ref:`pypeit_file` for full syntax details.
 
-Parameter Block
-+++++++++++++++
+**Parameter Block:**
 
 The parameter block used in the example pypeit file is below. 
 
@@ -74,6 +74,7 @@ The parameter block used in the example pypeit file is below.
       [[wavelengths]]
            reid_arxiv = lbt_luci2_G210K_22000.fits
            method = full_template
+           n_final = 5 # increases the highest order tried from the default 4 to 5, which works better for this G210K configuration
       [[standardframe]]
            [[[process]]]
                spat_flexure_correct = True # True is the default
@@ -95,34 +96,28 @@ The parameter block used in the example pypeit file is below.
           spec_method = boxcar
           spectrum = model
 
-Most of the parameters remain at the `instrument-specific defaults for LUCI2 <https://pypeit.readthedocs.io/en/release/pypeit_par.html#lbt-luci2-lbt-luci2>_`, but a few which may need to be adjusted for other datasets or configurations are noted. 
+Most of the parameters remain at the `instrument-specific defaults for LUCI2 <https://pypeit.readthedocs.io/en/release/pypeit_par.html#lbt-luci2-lbt-luci2>`_, but a few which may need to be adjusted for other datasets or configurations are noted. 
 
 The wavelength method ``full_template`` cross-correlates the K-band OH sky lines against the archived LUCI2 G210 2.2 μm template. Templates currently exist for the LUCI1 and LUCI2 G200 gratings at zJ and HK and the LUCI2 
-G210 gratting at K. The G200 templates are included in the default `instrument-specific parameter set <https://pypeit.readthedocs.io/en/release/pypeit_par.html#lbt-luci2-lbt-luci2>`_ and do not need to be added to the pypeit file; the LUCI2 G210 K-band template does, but it and other templates will be added to the 
-instrument specific parameter set soon. 
+G210 gratting at K. The G200 templates are included in the default `instrument-specific parameter set <https://pypeit.readthedocs.io/en/release/pypeit_par.html#lbt-luci2-lbt-luci2>`_ and do not need to be added to the pypeit file; the LUCI2 G210 K-band template does, but it and other templates will be added to the instrument-specific parameter set soon. 
 
-When a template does not exist, then use wavelength method ``holy grail`` as described in :ref:`wave_calib`. Note that uncorrected flexure in the instrument may increase the FWHM of the sky lines in the combined science frames, particularly if these frame span a long period of time and if the target transited at high elevation. For very high resolution work, you may want to make the wavelength solution with only a single sky spectrum
-(i.e. remove arc, tilt from all the science frames but one) --- or the arc spectra in case the sky lines are too weak ---
-and then correct for spectral flexure on each science frame by setting the flexure parameters ``spec_method = boxcar`` and ``spectrum = model``, as in the pypeit file above. This is only one of several approaches to consider to improve the wavelength calibration.
+#When a template does not exist, then use the wavelength method ``holy grail`` as described in :ref:`wave_calib`. Note that uncorrected flexure in the instrument may increase the FWHM of the sky lines in the combined science frames, particularly if these frame span a long period of time and there was a large change in parallactic angle and, thus, the instrument rotator angle. For very high resolution work, you may want to make the wavelength solution with only a single sky spectrum (i.e. remove arc, tilt from all the science frames but one) --- or the arc spectra, in case the sky lines are too weak --- and then correct for spectral flexure on each science frame by setting the flexure parameters ``spec_method = boxcar`` and ``spectrum = model``, as in the pypeit file above. This is only one of several approaches to consider to improve the wavelength calibration.
 
-LUCI2 has a channel near the top of the detector (rows 1917-1980) with reduced gain, and this can appear to pypeit's edge finding algorithm as a slit edge. By setting the slitedges parameter, ``exclude_regions = 1:1917:1980``, 
+LUCI2 has a channel near the top of the detector (rows 1917-1980 after the unilluminated 4-pixel border has been removed) with reduced gain (see the `LUCI->Detector webpage <https://scienceops.lbto.org/luci/instrument-characteristics/detector/#TOC-Other-Issues>`_), and this can appear to pypeit's edge finding algorithm as a slit edge. By setting the ``slitedges`` parameter, ``exclude_regions = 1:1917:1980``, 
 (don't forget the trailing comma), you force the edge-finding routine to ignore this region. 
 
-By default, cosmic rays are masked with the process parameter, mask_cr = True, but for standard stars, this often leads to overly aggressive masking. 
+By default, cosmic rays are masked with the process parameter, ``mask_cr = True``, but for standard stars, this often leads to overly aggressive masking. 
 
-Setup and Data Block 
-++++++++++++++++++++
+**Setup and Data Block:**
 
-Confirm that the setup block and data read table at the bottom of your pypeit file match the frame types (:ref:`frame_types`) in the excerpt below from the example pypeit file.
-Notice how comb_id and bkg_id pair the nodded exposures:
+Confirm that the setup block and data table at the bottom of your pypeit file match the frame types (:ref:`frame_types`) in the excerpt below from the example pypeit file.
+Notice how ``comb_id`` and ``bkg_id`` pair the nodded exposures. While ``comb_id`` was automatically assigned, the ``bkg_id`` assigments were edited in by hand:
 
 * Standard star (HIP13917): 0066.fits (comb_id = 1, bkg_id = 2) and 0067.fits (comb_id = 2, bkg_id = 1).
 
 * Science target (NGC1289): Pair 1 uses 0072.fits (comb_id = 3, bkg_id = 4) and 0073.fits (comb_id = 4, bkg_id = 3); Pair 2 uses 0074.fits (comb_id = 5, bkg_id = 6) and 0075.fits (comb_id = 6, bkg_id = 5).
 
-The ''comb_id`` numbers were automatically assigned in ``pypeit_setup``, but the ``bkg_id`` numbers were hand-edited according to the dither pattern used (see see :ref:`a-b_differencing` for more information), 
-in this case a nod from position A (+ random jitter, "fuzzy") to position B (+plus random jitter, "fuzzy") was repeated, and the random jitter 
-insures that the target does not fall on exactly the same pixel twice. With this pattern, image 4 is a good background for image 3, but image 5 is not - it would be too close (and is also further in time).
+#The ``comb_id`` numbers were automatically assigned in ``pypeit_setup``, but the ``bkg_id`` numbers were hand-edited according to the dither pattern used (see see :ref:`a-b_differencing` for more information), in this case a nod from position A (+ random jitter, "fuzzy") to position B (+plus random jitter, "fuzzy") was repeated, and the random jitter insures that the target does not fall on exactly the same pixel twice. With this pattern, image 4 is a good background for image 3, but image 5 is not - it would be too close (and is also further in time).
 
 .. code-block:: ini
 
@@ -159,7 +154,6 @@ insures that the target does not fall on exactly the same pixel twice. With this
    data end
 
 
-
 Before running pypeit
 =====================
 
@@ -174,7 +168,7 @@ To trace edges, you can input your pypeit file to the script :ref:`pypeit_trace_
 
  pypeit_trace_edges -f lbt_luci2_A.pypeit
 
-This will write the files Edges_A_0_DET01.fits.gz and Slits_A_0_DET01.fits.gz in the directory Calibrations.
+This will write the files *Edges_A_0_DET01.fits.gz* and *Slits_A_0_DET01.fits.gz* into the directory *Calibrations/*.
 
 Check the result with the script :ref:`pypeit_chk_edges`:
 
@@ -193,15 +187,12 @@ It will display the image used to trace the slit edges and draw the left and rig
  A note about image orientation. Although the raw LUCI images have the dispersion axis more or less along the detector rows and the spatial axis roughly aligned with columns, pypeit re-orients these to have the spectral pixels along columns,
  with wavelength increasing from bottom to top, and spatial pixels along rows, with North at the right. Thus, the number in the slit label is the X coordinate at the middle of the slit.
 
- The currently installed 0.25", 0.5", 0.75" and 1.0" long slits are 205" long and have sets of pinholes above and below the ends. The 1.5" and 2" slits have been cut into the same substrate and are each only 100" long. Although pypeit will find
+.. note::
+
+ LUCI Long-Slit Masks: The currently installed 0.25", 0.5", 0.75" and 1.0" long slits are 205" long and have sets of pinholes above and below the ends. The 1.5" and 2" slits have been cut into the same substrate and are each only 100" long. Although pypeit will find
  both slits, the user can indicate the one which should be reduced by inserting the following line at the top of their pypeit reduction file, where the X-coordinate only needs to be within the slit, but does not need to be exact.
-
-.. code-block:: bash
-
-  slitspatnum = "DET01:1340" #for the 2" slit or DET01:900 for the 1.5" slit
-
-Before 2018, the long slits were not bounded by pinholes and were longer, extending ~230". Follow the link for more about `the LUCI Mask Properties <https://scienceops.lbto.org/luci/instrument-characteristics/masks/#TOC-Mask-Properties>`_ 
-
+ ``slitspatnum = "DET01:1340"`` for the 2" slit`` or ``slitspatnum = "DET01:900"`` for the 1.5" slit. Before 2018, the long slits were not bounded by pinholes and were longer, extending ~230". Follow the link for more about `the LUCI Mask 
+ Properties <https://scienceops.lbto.org/luci/instrument-characteristics/masks/#TOC-Mask-Properties>`_ 
 
 Wavelength Calibration
 ----------------------
@@ -210,71 +201,87 @@ Make a test run of pypeit in which only the flats and the first pair of science 
 
 .. code-block:: bash
 
-   pypeit_chk_wavecalib Calibrations/WaveCalib_A_0_DET01.fits                                      
 
   N. SpatOrderID minWave Wave_cen maxWave dWave Nlin     IDs_Wave_range    IDs_Wave_cov(%) measured_fwhm  RMS 
  --- ----------- ------- -------- ------- ----- ---- --------------------- --------------- ------------- -----
-   0        1015 20213.5  21960.1 23509.4 1.615   35 20275.839 - 23498.020            97.8           5.9 0.209
+   0        1015 20214.5  21960.0 23508.8 1.614   34 20275.839 - 23498.020            97.8           5.9 0.089
 
-Ideally the RMS should be below 0.1 pixel, but this is acceptable. You can verify that the line identifications are correct, and add or remove identifications to improve the RMS, using :ref:``pypeit_identify``.
+
+Ideally the RMS should be below 0.1 pixel. 
+You can view the wavelength fit by opening the file *QA/MF_A.html* file (see :doc:../qa for more on the QA output) and examining the Arc 1D fit, which should look like the screenshot below.  See :doc:``../qa`` for more on the QA output. 
+
+.. figure:: ../figures/luci/Arc_1D_Fit_luci2_G210K.png
+   :width: 60%
+
+If you wish to improve the fit RMS by adding or removing line identifications or by increasing the polynomial order (or decreasing it to see whether the higher order is really necessary), then run :ref:`pypeit_identify` with the `-s` option. This will bring up an interactive display like the following.
 
 .. code-block:: bash
 
+ pypeit_identify Calibrations/Arc_A_0_DET01.fits Calibrations/Slits_A_0_DET01.fits.gz -s
 
+.. figure:: ../figures/luci/pypeit_identify_luci2_G210K.png
+   :width: 60%
+
+Finally, check the tilt image to insure that the wavelength fit is correctly made along the spatial axis. Again, *MF_A.html* file is helpful, but you can also examine the result with the script, :ref:`pypeit_chk_tilts`.
+As the screenshot below shows, the fit looks good and a fair number of lines have been used, although it might be even better if there were one or two lines at the long wavelength end.
+
+.. code-block:: bash 
+
+  pypeit_chk_tilts Calibrations/Tilts_A_0_DET01.fits
+
+.. figure:: ../figures/luci/pypeit_chk_tilts_luci2_G210K.png
+   :width: 60%
+
+ 
 Run the Main Reduction
 ======================
 
-Execute :ref:run_pypeit on your configuration file:
+Execute ``run_pypeit`` on your configuration file:
 
 .. code-block:: bash
 
    cd lbt_luci2_A
    run_pypeit lbt_luci2_A.pypeit
 
-PypeIt will generate master calibrations in Calibrations/, reduced 1D and 2D spectra for both HIP13917 and NGC1289 in Science/, and diagnostic plots in QA/. See :ref:outputs for a complete guide to the output directory structure.
+It will generate master calibrations in Calibrations/, reduced 1D and 2D spectra for both HIP13917 and NGC1289 in Science/, and diagnostic plots in QA/. See :doc:`../running` for more detail on executing ``run_pypeit`` and
+:ref:outputs for a complete guide to the output directory structure.
 
 Inspect the QA plots and Outputs
 ================================
 
-Before proceeding to post-processing, verify the reduction quality (see :ref:qa):
+Before proceeding to post-processing, verify the reduction quality (see :doc:`../qa`), once again checking the slit edges, wavelength and tilt solution as described earlier, but also checking the 2D spectra and the 1D extracted spectra.
 
-Slit Edges 
-----------
-
-Run 
-
-.. code-block:: bash
-
- pypeit_chk_edges Calibrations/Edges_A_0_DET01.fits.gz
-
-You may notice that the edge definitions have changed, as in the screenshot below. This is because the slit edges are refined during the pypeit run using the flat-field illumination gradients. Although this can be turned off by setting `tweak_slits = False` in the [calibrations][[flatfields]] parameter set, it is recommended to keep the default value of True. 
+Viewing the image displayed by :ref:`pypeit_chk_edges`, you may notice that the edge definitions have changed, as in the screenshot below. This is because the slit edges are refined during the pypeit run using the flat-field illumination gradients. Although this can be turned off by setting ``tweak_slits = False`` in the [calibrations][[flatfields]] parameter set, it is recommended to keep the default value of ``True``. 
 
 .. figure:: ../figures/luci/slit_adjustment.png
    :width: 40%
 
-Wave Tilts 
-----------
+Inspect the reduced 2D images and trace overlays using :ref:`pypeit_show_2dspec`:
 
- [TILT IMAGE]
+.. code-block:: bash
 
-2D Sky Subtraction & Object Trace
----------------------------------
+ pypeit_show_2dspec Science/spec2d_luci2.20180103.0072-NGC1289_LUCI2_20180103T043711.568.fits
 
-Inspect the reduced 2D images and trace overlays using :ref:pypeit_show_2dspec:.. code-block:: bashpypeit_show_2dspec Science/spec2d_luci2.20180103.0072-NGC1289_LUCI2_20180103T043711.568.fitsConfirm that the positive object trace is centered in the extraction aperture and that negative A–B nod traces are properly masked out.
+This will display 4 images: the raw image, the sky-subtracted image, the sky-residual image and the sky+object residual image. 
+The figure below shows the sky-subtracted image, with the trace overlaid in orange. Because we had edited the pypeit file to assign a sky background image, run_pypeit first subtracted the background from object image and 
+then fit the sky, therefore the 4 images start with the raw object-sky difference image. Since this is the first science spectrum taken after acquisition, there is some persistence left over from the through-slit images 
+but it has been removed quite well, particular within the local sky region. See ``skysub`` for a thorough description of the sky subtraction procedure and the parameters that can be adjusted to control it.
 
-1D Extracted Spectra 
---------------------
+.. figure:: ../figures/luci/pypeit_show_2d_skysub_luci2_G210K_72.png
+   :width: 40%
 
-Inspect the extracted 1D spectrum (OPT optimal extraction and BOX boxcar extraction) using :ref:pypeit_show_1dspec:
+Finally, inspect the extracted 1D spectra (OPT optimal extraction and BOX boxcar extraction) using :ref:`pypeit_show_1dspec`:
 
 .. code-block:: bash 
 
   pypeit_show_1dspec Science/spec1d_luci2.20180103.0072-NGC1289_LUCI2_20180103T043711.568.fits
 
+At this stage, you may wish to write custom routines to compare the various 1D spectra of both the object and telluric standard, to look for any grey-shifts or check that the wavelength calibration has been uniformly applied to all spectra. See :doc:`../out_spec1D` for information on how to use the ``specutils`` interface to interact with the spec_1d files output by ``run_pypeit``.
+
 Post-processing
 ===============
 
-Once run_pypeit finishes reducing both HIP13917 and NGC1289, complete the NIR post-processing steps using the :doc:scripts:
+Once run_pypeit finishes reducing both HIP13917 and NGC1289, complete the NIR post-processing steps using the :doc:`../scripts`: ``pypeit_sensfunc``; ``pypeit_flux_setup``; ``pypeit_coadd_1dspec``; and ``pypeit_tellfit``.
 
 Flux-Calibration
 ----------------
@@ -282,11 +289,11 @@ Flux-Calibration
 Generate the Sensitivity Function 
 +++++++++++++++++++++++++++++++++
 
-Run :ref:pypeit_sensfunc with --algorithm IR on one of the reduced HIP13917 standard star frames (see :doc:fluxing):
+Run :ref:`pypeit_sensfunc` with the algorithm IR on one of the reduced HIP13917 standard star frames (see :doc:`../fluxing`), using the `-o` option to override the default naming convention and call output sensitivity function, *sens_luci2_G210K.fits*:
 
 .. code-block:: bash
 
-   pypeit_sensfunc -s luci2_G210K.sens Science/spec1d_luci2.20180103.0066-HIP13917_*.fits -o sens_luci2_G210K.fits
+   pypeit_sensfunc -s luci2_G210K.sens Science/spec1d_luci2.20180103.0066-HIP13917_LUCI2_20180103T042144.064.fits -o sens_luci2_G210K.fits 
 
 .. code-block:: ini
 
@@ -303,28 +310,40 @@ Run :ref:pypeit_sensfunc with --algorithm IR on one of the reduced HIP13917 stan
     #upper = 3.0      # Default is 3.0
     #maxiter = 2      # Default is 2 (gives more iterations to reject outliers)
 
-Note that useflat may introduce bad pixels, and these do not seem to be skipped over by adjusting fit_wv_min_max to exclude the region or the fit parameters upper, lower and maxiter to reject them. This is another reason 
-for masking bad pixels.
+#Note that useflat may introduce bad pixels, and these do not seem to be skipped over by adjusting fit_wv_min_max to exclude the region or the fit parameters upper, lower and maxiter to reject them. This is another reason for masking bad pixels. ref:`pypeit_sensfunc`
 
 Flux Calibrate the Science Spectra 
 ++++++++++++++++++++++++++++++++++
 
-Generate a fluxing input file via :ref:pypeit_flux_setup (pypeit_flux_setup Science/), add sensfile = sens_luci2_G210K.fits to the configuration block, and apply it to the NGC1289 frames with :ref:pypeit_flux_calib:
+Generate a fluxing input file via :ref:`pypeit_flux_setup`, which takes the paths to the 1D spectra and to the sensitivity function as arguments: 
+
+.. code-block:: bash
+
+ pypeit_flux_setup --name luci2_G210K Science/ ./
+
+This will output 3 parameter files: ``luci2_G210K.flux``, ``luci2_G210K.coadd1d`` and ``luci2_G210K.tell``. 
+
+View the ``luci2_G210K.flux`` file to check that the name of the sensitivity function is correct before inputting it to ``pypeit_flux_calib`` : 
 
 .. code-block:: bash 
 
    pypeit_flux_calib lbt_luci2_G210K.flux
 
+This will flux calibrate all of the 1D spectra listed in the data block of ``luci2_G210K.flux``. 
+
 Co-add the 1D spectra
 ---------------------
 
-Coadd the 1D Science Spectra. Combine all four flux-calibrated exposures of NGC1289 (0072–0075) into a single high-S/N 1D spectrum using :ref:pypeit_coadd_1dspec (see :doc:coadd1d):
+Combine all four flux-calibrated exposures of NGC1289 (0072–0075) into a single 1D spectrum using :ref:`pypeit_coadd_1dspec` (see :doc:`../coadd1d`):
 
 .. code-block:: bash
 
-   pypeit_coadd_1dspec lbt_luci2_G210K.coadd1d
+   pypeit_coadd_1dspec lbt_luci2_G210K.coadd1d --show
 
-where the file lbt_luci2_G210K.coadd1d should include a parameter set that provides the name, instructions on how the spectrum should be rebinned and the list of files to be combined.
+where the file ``luci2_G210K.coadd1d`` should include a parameter set that provides the name of the output file, instructions on how the spectrum should be rebinned and the list of files to be combined, and the ``--show`` option
+plots the result along with the number of exposures that were used at each wavelength bin, not always 4 because the spectrograph's dispersion is not exactly uniform throughout. This will cause some spikiness in the noise spectrum.
+The example ``luci2_G210K.coadd1d`` parameter file
+below will combine the 4 1D spectra 0072-0075 after linearization. The coadded 1D spectrum can also be read in with ``specutils`` as described in the :doc:`../out_spec1D`.
 
 .. code-block:: ini
 
@@ -332,6 +351,10 @@ where the file lbt_luci2_G210K.coadd1d should include a parameter set that provi
  [coadd1d]
    coaddfile = NGC1289_luci2_G210K_coadd1d.fits  # Please set your output file name
    wave_method = linear  # creates a uniformly space grid in lambda
+   #dwave = 1.0 # (optional) force the grid spacing to 1.0 angstroms
+   #wave_grid_min = 20000 # (optional) truncate the spectrum at 2 microns
+   #wave_grid_max = 24000 # (optional) truncate the spectrum at 2.4 microns
+
  # This file includes all extracted objects. You need to figure out which object you want to 
  # coadd before running pypeit_coadd_1dspec!!!
  
@@ -346,15 +369,20 @@ where the file lbt_luci2_G210K.coadd1d should include a parameter set that provi
   spec1d_luci2.20180103.0075-NGC1289_LUCI2_20180103T044645.437.fits | SPAT1256-SLIT1015-DET01
   coadd1d end
 
+.. figure:: ../figures/luci/coadd1d_luci2_G210K.png
+   :width: 40%
+
 
 Correct for Telluric Absorption
 -------------------------------
 
-Correct for K-Band Telluric Absorption. Fit and remove atmospheric absorption features using PypeIt’s atmospheric model grids with :ref:pypeit_tellfit (see :doc:telluric):
+Finally, correct for telluric absorption. Fit and remove atmospheric absorption features using PypeIt’s atmospheric model grids with :ref:`pypeit_tellfit`.
+This script outputs two files, the telluric-corrected spectrum, ``NGC1289_G210K_coadd1d_tellcorr.fits`` and the telluric fit, ``NGC1289_G210_coadd1d_tellfit.fits``. 
+When run with the ``--plot`` option, the result will be displayed as in the figure below. 
 
 .. code-block:: bash 
 
-   pypeit_tellfit -t lbt_luci2_G210K.tell NGC1289_G210K_coadd1d.fits 
+   pypeit_tellfit -t lbt_luci2_G210K.tell NGC1289_G210K_coadd1d.fits --plot
 
 .. code-block:: ini
 
@@ -364,5 +392,7 @@ Correct for K-Band Telluric Absorption. Fit and remove atmospheric absorption fe
    polyorder = 5
    #fit_wv_min_max = 20000.0, 24000.0
 
+.. figure:: ../figures/luci/tellcorr_luci2_G210K.png
+   :width: 40%
 
 
