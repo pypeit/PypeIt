@@ -1543,14 +1543,15 @@ class KeckMOSFIRESpectrograph(spectrograph.Spectrograph):
             tcent, ids = tcent[keep], ids[keep]
             srt = np.argsort(tcent)
             tcent, ids = tcent[srt], ids[srt]
-            disp = np.median(np.abs(np.diff(ids) / np.diff(tcent))) if len(ids) > 1 else 1.
+            disp = self.long2pos_line_dispersion(tcent, ids)
             n_final = wvutils.parse_param(par, 'n_final', iw)
             new = wv_fitting.iterative_fitting(
                 arccen[:, iw], tcent, np.arange(len(tcent)), ids, line_lists, disp,
                 match_toler=par['match_toler'], func=par['func'], n_first=par['n_first'],
                 sigrej_first=par['sigrej_first'], n_final=n_final,
                 sigrej_final=par['sigrej_final'], input_only=True)
-            if new is None:
+            if new is None or not np.isfinite(new.rms):
+                # 2022-03-13 K: a non-finite RMS cannot be written to the WaveCalib header
                 log.warning(f'long2pos_specphot: the transferred fit failed for bar {num} '
                             f'(slit {slits.spat_id[iw]}); its own solution is kept.')
                 continue
@@ -1568,6 +1569,33 @@ class KeckMOSFIRESpectrograph(spectrograph.Spectrograph):
             log.info(f'long2pos_specphot: 4-arcsec bar {num} (slit {slits.spat_id[iw]}) calibrated from '
                      f'{"; ".join(used)}: {len(ids)} lines, RMS {new.rms:.3f} pix (own fit {old_rms})')
         return final_fit
+
+    @staticmethod
+    def long2pos_line_dispersion(tcent, ids):
+        """
+        Median dispersion (wavelength per pixel) of a merged line list.
+
+        In :func:`transfer_wavecal` a 4-arcsec bar takes the identified lines
+        of both 0.7-arcsec neighbors, shifted to its pixel grid. Sorted by
+        pixel, the same line from the two neighbors often sits in adjacent
+        entries a few pixels apart, so up to half of the consecutive
+        wavelength differences are zero. When the two neighbors identified
+        the same lines, the median of all the differences is then zero and
+        the refit's RMS in pixels becomes infinite (2022-03-13 K, bar 25: 2 x
+        27 lines). Only pairs of distinct lines enter the median.
+
+        Args:
+            tcent (`numpy.ndarray`_): Line centers in pixels, sorted.
+            ids (`numpy.ndarray`_): Line wavelengths, in the order of ``tcent``.
+
+        Returns:
+            float: Median absolute dispersion; 1.0 if fewer than two
+            distinct lines.
+        """
+        dw = np.diff(np.asarray(ids, dtype=float))
+        dp = np.diff(np.asarray(tcent, dtype=float))
+        ok = (dw != 0) & (dp != 0)
+        return float(np.median(np.abs(dw[ok] / dp[ok]))) if np.any(ok) else 1.
 
     @staticmethod
     def alignment_box_rows(filename):
