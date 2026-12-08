@@ -13,7 +13,6 @@ from pathlib import Path
 from astropy.io import fits
 
 import numpy as np
-import matplotlib.pyplot as plt
 import yaml
 
 from pypeit import __version__
@@ -34,7 +33,6 @@ from pypeit.metadata import PypeItMetaData
 from pypeit.core import framematch
 from pypeit.core import parse
 from pypeit.core import scattlight as core_scattlight
-from pypeit.core import fitting
 from pypeit.core.mosaic import build_image_mosaic
 from pypeit.par import pypeitpar
 from pypeit.spectrographs.spectrograph import Spectrograph
@@ -157,6 +155,11 @@ class Calibrations:
         'flats': ('illumflat', flatfield.FlatImages),
         'align': ('align', alignframe.Alignments),
     }
+
+    edges_class = edgetrace.EdgeTraceSet
+    """
+    Class used to trace the slit edges; see :func:`get_slits`.
+    """
 
     @staticmethod
     def get_class(spectrograph):
@@ -993,8 +996,8 @@ class Calibrations:
             image.
         """
         # Check for existing data
-        if not self._chk_objs(['msarc', 'msbpm', 'slits', 'wv_calib']):
-            log.warning('Must have the arc, bpm, slits, and wv_calib defined to make flats!  '
+        if not self._chk_objs(['msbpm', 'slits', 'wv_calib']):
+            log.warning('Must have the bpm, slits, and wv_calib defined to make flats!  '
                       'Skipping and may crash down the line')
             # TODO: Why was this an empty object and not None?
             self.flatimages = None #flatfield.FlatImages()
@@ -1106,6 +1109,61 @@ class Calibrations:
             return self.flatimages
 
         # Generate the image(s) from scratch
+        self.flatimages = self._build_flatimages(
+            raw_pixel_files, raw_illum_files, raw_lampoff_files, calib_key
+        )
+
+        if self.flatimages is not None:
+            self.flatimages.set_paths(
+                self.calib_dir, setup, calib_id, detname, slit_name=self.slit_name
+            )
+            # Save flat images
+            self.flatimages.to_file()
+            # Save slits too, in case they were tweaked
+            self.slits.to_file()
+            # State (output_file etc.) is recorded later in flats_state().
+
+        # Apply user-supplied images
+        # NOTE: These are the *final* images, not just a stack, and it will
+        # over-ride what is generated below (if generated).
+
+        # TODO: Why is this done after writing the image above?  If we instead
+        # wrote the file after applying this user-defined pixelflat, we wouldn't
+        # need to re-read the user-provided file when ingesting the existing
+        # flat file.  Is this to allow the user to change the pixel flat file?
+        # Should we allow that?
+        if self.par['flatfield']['pixelflat_file'] is not None:
+            # Load
+            self.flatimages = flatfield.load_pixflat(self.par['flatfield']['pixelflat_file'], self.spectrograph,
+                                                     self.det, self.flatimages, calib_dir=self.calib_dir,
+                                                     chk_version=self.chk_version)
+
+        return self.flatimages
+
+    def _build_flatimages(self, raw_pixel_files, raw_illum_files, raw_lampoff_files, calib_key):
+        """
+        Build the flat-field images from the raw frames.
+
+        The pixel flat and the slit-illumination flat are built from their raw
+        frames (after subtracting the lamp-off flats, if any), modeled by
+        :class:`~pypeit.flatfield.FlatField`, and merged.  The illumination flat
+        is built only if its frames are not the same as those of the pixel
+        flat.
+
+        Args:
+            raw_pixel_files (:obj:`list`):
+                The raw pixel-flat frames.
+            raw_illum_files (:obj:`list`):
+                The raw slit-illumination flat frames.
+            raw_lampoff_files (:obj:`list`):
+                The raw lamp-off flat frames.
+            calib_key (:obj:`str`):
+                The calibration key of the flat-field images.
+
+        Returns:
+            :class:`~pypeit.flatfield.FlatImages`: The flat-field images, or
+            None if there are no pixel-flat or illumination-flat frames.
+        """
         pixelflatImages, illumflatImages = None, None
         lampoff_flat = None
         # Check if the image files are the same
@@ -1206,36 +1264,10 @@ class Calibrations:
             # This will merge the attributes of pixelflatImages that are not None
             # with the attributes of illflatImages that are not None. Default is
             # to take pixelflatImages.
-            self.flatimages = flatfield.merge(pixelflatImages, illumflatImages)
-        else:
-            # No pixel flat, but there might be an illumflat. This will mean that
-            # the attributes prefixed with 'pixelflat_' will all be None.
-            self.flatimages = illumflatImages
-
-        if self.flatimages is not None:
-            self.flatimages.set_paths(self.calib_dir, setup, calib_id, detname)
-            # Save flat images
-            self.flatimages.to_file()
-            # Save slits too, in case they were tweaked
-            self.slits.to_file()
-            # State (output_file etc.) is recorded later in flats_state().
-
-        # Apply user-supplied images
-        # NOTE: These are the *final* images, not just a stack, and it will
-        # over-ride what is generated below (if generated).
-
-        # TODO: Why is this done after writing the image above?  If we instead
-        # wrote the file after applying this user-defined pixelflat, we wouldn't
-        # need to re-read the user-provided file when ingesting the existing
-        # flat file.  Is this to allow the user to change the pixel flat file?
-        # Should we allow that?
-        if self.par['flatfield']['pixelflat_file'] is not None:
-            # Load
-            self.flatimages = flatfield.load_pixflat(self.par['flatfield']['pixelflat_file'], self.spectrograph,
-                                                     self.det, self.flatimages, calib_dir=self.calib_dir,
-                                                     chk_version=self.chk_version)
-
-        return self.flatimages
+            return flatfield.merge(pixelflatImages, illumflatImages)
+        # No pixel flat, but there might be an illumflat. This will mean that
+        # the attributes prefixed with 'pixelflat_' will all be None.
+        return illumflatImages
 
     def _slits_qa_files(self):
         """
@@ -1298,7 +1330,6 @@ class Calibrations:
         frame = {'type': 'trace', 'class': slittrace.SlitTraceSet}
         raw_trace_files, cal_file, calib_key, setup, calib_id, detname \
                 = self.find_calibrations(frame['type'], frame['class'])
-        raw_lampoff_files = self.fitstbl.find_frame_files('lampoffflats', calib_ID=self.calib_ID)
 
         if len(raw_trace_files) == 0 and cal_file is None:
             log.warning(f'No raw {frame["type"]} frames found and unable to identify a relevant '
@@ -1343,39 +1374,11 @@ class Calibrations:
             log.info(f'        {Path(f).name}')
         self.raw_files = raw_trace_files
 
-        # Reset the BPM
-        self.get_bpm(frame=raw_trace_files[0])
+        traceImage = self._build_traceimage(raw_trace_files, setup, calib_id)
 
-        # Perform a check on the files
-        self.check_calibrations(raw_trace_files)
-
-        # NOTE: self.msscattlight is *always* created after identifying the
-        # slits, meaning that it is redundant to pass the scattlight argument
-        # here.
-        traceImage = buildimage.buildimage_fromlist(self.spectrograph, self.det,
-                                                    self.par['traceframe'], raw_trace_files,
-                                                    bias=self.msbias, bpm=self.msbpm,
-                                                    dark=self.msdark, calib_dir=self.calib_dir,
-                                                    setup=setup, calib_id=calib_id)
-        if len(raw_lampoff_files) > 0:
-            log.info('Subtracting lamp off flats using files: ')
-            for f in raw_lampoff_files:
-                log.info(f'        {Path(f).name}')
-
-            # Reset the BPM
-            self.get_bpm(frame=raw_trace_files[0])
-
-            # Perform a check on the files
-            self.check_calibrations(raw_lampoff_files)
-
-            lampoff_flat = buildimage.buildimage_fromlist(self.spectrograph, self.det,
-                                                          self.par['lampoffflatsframe'],
-                                                          raw_lampoff_files, dark=self.msdark,
-                                                          bias=self.msbias, bpm=self.msbpm)
-            traceImage = traceImage.sub(lampoff_flat)
-
-        edges = edgetrace.EdgeTraceSet(traceImage, self.spectrograph, self.par['slitedges'],
-                                       qa_path=self.qa_path, auto=True)
+        edges = self.edges_class(
+            traceImage, self.spectrograph, self.par['slitedges'], qa_path=self.qa_path, auto=True
+        )
         if not edges.success:
             # Something went amiss
             log.warning('Edge tracing failed.  Continuing, but likely to fail soon...')
@@ -1403,6 +1406,56 @@ class Calibrations:
             self.slits.user_mask(detname, self.user_slits)
         return self.slits
 
+    def _build_traceimage(self, raw_files, setup, calib_id):
+        """
+        Build the image used to trace the slit edges.
+
+        The raw trace frames are combined, and the lamp-off flats in the
+        calibration group, if any, are subtracted.
+
+        Args:
+            raw_files (:obj:`list`):
+                The raw trace frames.
+            setup (:obj:`str`):
+                The setup/configuration identifier.
+            calib_id (:obj:`list`):
+                The calibration groups.
+
+        Returns:
+            :class:`~pypeit.images.buildimage.TraceImage`: The trace image.
+        """
+        # Reset the BPM
+        self.get_bpm(frame=raw_files[0])
+
+        # Perform a check on the files
+        self.check_calibrations(raw_files)
+
+        # NOTE: self.msscattlight is *always* created after identifying the
+        # slits, meaning that it is redundant to pass the scattlight argument
+        # here.
+        traceImage = buildimage.buildimage_fromlist(self.spectrograph, self.det,
+                                                    self.par['traceframe'], raw_files,
+                                                    bias=self.msbias, bpm=self.msbpm,
+                                                    dark=self.msdark, calib_dir=self.calib_dir,
+                                                    setup=setup, calib_id=calib_id)
+        raw_lampoff_files = self.fitstbl.find_frame_files('lampoffflats', calib_ID=self.calib_ID)
+        if len(raw_lampoff_files) > 0:
+            log.info('Subtracting lamp off flats using files: ')
+            for f in raw_lampoff_files:
+                log.info(f'        {Path(f).name}')
+
+            # Reset the BPM
+            self.get_bpm(frame=raw_files[0])
+
+            # Perform a check on the files
+            self.check_calibrations(raw_lampoff_files)
+
+            lampoff_flat = buildimage.buildimage_fromlist(self.spectrograph, self.det,
+                                                          self.par['lampoffflatsframe'],
+                                                          raw_lampoff_files, dark=self.msdark,
+                                                          bias=self.msbias, bpm=self.msbpm)
+            traceImage = traceImage.sub(lampoff_flat)
+        return traceImage
 
     def _wv_calib_qa_files(self):
         """
@@ -1474,7 +1527,7 @@ class Calibrations:
             return self.wv_calib
 
         # Check for existing data
-        req_objs = ['msarc', 'msbpm', 'slits']
+        req_objs = ['msbpm', 'slits']
         if not self._chk_objs(req_objs):
             log.warning('Not enough information to load/generate the wavelength calibration. '
                     'Skipping and may crash down the line')
@@ -1512,6 +1565,34 @@ class Calibrations:
             if self.par['wavelengths']['redo_slits'] is None:
                 return self.wv_calib
 
+        # Build
+        self.wv_calib = self._build_wv_calib()
+        if self.wv_calib is None:
+            return None
+        # If orders were found, save slits to disk
+        #   or if redo_slits
+        if (self.par['wavelengths']['redo_slits'] is not None) or (
+            self.spectrograph.pypeline == 'Echelle' and not self.spectrograph.ech_fixed_format):
+            self.slits.to_file()
+        # Save calibration frame
+        self.wv_calib.to_file()
+
+        # Return
+        return self.wv_calib
+
+    def _build_wv_calib(self):
+        """
+        Build the wavelength calibration by identifying and fitting the arc
+        lines in the arc image.
+
+        Returns:
+            :class:`~pypeit.wavecalib.WaveCalib`: The wavelength calibration,
+            or None if the arc image is not available.
+        """
+        if not self._chk_objs(['msarc']):
+            log.warning('Do not have the arc image.  Skipping and may crash down the line.')
+            return None
+
         # Determine lamp list to use for wavecalib
         # Find all the arc frames in this calibration group
         is_arc = self.fitstbl.find_frames('arc', calib_ID=self.calib_ID)
@@ -1532,18 +1613,7 @@ class Calibrations:
         waveCalib = wavecalib.BuildWaveCalib(self.msarc, self.slits, self.spectrograph,
                                              self.par['wavelengths'], lamps, meta_dict=meta_dict,
                                              det=self.det, qa_path=self.qa_path)
-        self.wv_calib = waveCalib.run(skip_QA=(not self.write_qa),
-                                      prev_wvcalib=self.wv_calib)
-        # If orders were found, save slits to disk
-        #   or if redo_slits
-        if (self.par['wavelengths']['redo_slits'] is not None) or (
-            self.spectrograph.pypeline == 'Echelle' and not self.spectrograph.ech_fixed_format):
-            self.slits.to_file()
-        # Save calibration frame
-        self.wv_calib.to_file()
-
-        # Return
-        return self.wv_calib
+        return waveCalib.run(skip_QA=(not self.write_qa), prev_wvcalib=self.wv_calib)
 
     def tilts_state(self):
         self.base_state('tilts', self.wavetilts)
@@ -1586,8 +1656,7 @@ class Calibrations:
             wavelength tilt calibration.
         """
         # Check for existing data
-        # TODO: add mstilt_inmask to this list when it gets implemented.
-        if not self._chk_objs(['mstilt', 'msbpm', 'slits', 'wv_calib']):
+        if not self._chk_objs(['msbpm', 'slits', 'wv_calib']):
             log.warning('Do not have all the necessary objects for tilts.  Skipping and may crash '
                       'down the line.')
             return None
@@ -1616,6 +1685,29 @@ class Calibrations:
             self.slits.mask_wavetilts(self.wavetilts)
             return self.wavetilts
 
+        # Build
+        self.wavetilts = self._build_wavetilts()
+        if self.wavetilts is None:
+            return None
+
+        # Write
+        self.wavetilts.to_file()
+
+        return self.wavetilts
+
+    def _build_wavetilts(self):
+        """
+        Trace and fit the tilts of the arc lines in the tilt image.
+
+        Returns:
+            :class:`~pypeit.wavetilts.WaveTilts`: The tilts, or None if the
+            tilt image is not available.
+        """
+        # TODO: add mstilt_inmask to this list when it gets implemented.
+        if not self._chk_objs(['mstilt']):
+            log.warning('Do not have the tilt image.  Skipping and may crash down the line.')
+            return None
+
         # Get flexure
         _spat_flexure = self.mstilt.spat_flexure \
             if self.par['tiltframe']['process']['spat_flexure_correct'] else None
@@ -1629,11 +1721,7 @@ class Calibrations:
             self.par['wavelengths'], det=self.det, qa_path=self.qa_path,
             spat_flexure=_spat_flexure, measured_fwhms=measured_fwhms)
 
-        # Write
-        self.wavetilts = self.buildwaveTilts.run(doqa=self.write_qa, show=self.show)
-        self.wavetilts.to_file()
-
-        return self.wavetilts
+        return self.buildwaveTilts.run(doqa=self.write_qa, show=self.show)
 
     def process_load_selection(self, frame, cal_file, force):
         """
@@ -2411,6 +2499,11 @@ class NIRSpecSlitCalibrations(Calibrations):
     See :class:`Calibrations` for constructor arguments.
     """
 
+    edges_class = edgetrace.NIRSpecSlitEdgeTraceSet
+    """
+    Class used to trace the slit edges; see :func:`Calibrations.get_slits`.
+    """
+
     @staticmethod
     def flux_per_pixel_scale(hdr):
         """
@@ -2448,8 +2541,8 @@ class NIRSpecSlitCalibrations(Calibrations):
         named FITS extension of one or more JWST calibration files, for
         a single slit.
 
-        This helper is used by :func:`get_bpm`, :func:`get_wv_calib`,
-        :func:`get_slits`, and :func:`get_flats` to load per-slit image
+        This helper is used by :func:`get_bpm`, :func:`_build_wv_calib`,
+        :func:`_build_traceimage`, and :func:`_build_flatimages` to load per-slit image
         data (e.g. ``'SCI'``, ``'WAVELENGTH'``, ``'PATHLOSS_PS'``, …)
         from the JWST pipeline output.  The processing steps are:
 
@@ -2555,128 +2648,56 @@ class NIRSpecSlitCalibrations(Calibrations):
 
         return pypeitImage
 
-    def get_wv_calib(self, force:str=None):
+    def _build_wv_calib(self):
         """
-        Load the wavelength image calibration frame from the JWST calibration
-        data product.
-
-        The ``WAVELENGTH`` extension of the ``_cal.fits`` file contains a
-        per-pixel wavelength map in microns.  This method converts it to
-        Angstroms and stores it in a :class:`~pypeit.wavecalib.WaveCalib`
-        object.
-
-        Args:
-            force (:obj:`str`, optional):
-                ``'remake'`` forces rebuilding, ``'reload'`` only reloads an
-                existing product, and ``None`` follows ``reuse_calibs``.
+        Build the wavelength calibration of the slit from the ``WAVELENGTH``
+        extension of the JWST ``_cal.fits`` files: the wavelength of each
+        pixel, converted from microns to Angstroms, and set to 0 for the pixels
+        flagged in the bad-pixel mask.  The calibration takes its paths (and
+        calibration key) from the slits, which are built from the files of the
+        same exposure.  Overrides :func:`Calibrations._build_wv_calib`.
 
         Returns:
-            :class:`~pypeit.wavecalib.WaveCalib`:
-                The wavelength calibration object, containing the wavelength
-                image for the current slit (in Angstroms).
+            :class:`~pypeit.wavecalib.WaveCalib`: The wavelength calibration,
+            with only the wavelength image set (no fits).
         """
-
-        # Check for existing data
-        if not self._chk_objs(['slit_slices', 'msbpm']):
-            raise PypeItError('slit_slices and msbpm must be loaded before getting wv_calib')
-
-        # Check internals
-        self._chk_set(['det', 'calib_ID', 'par', 'slit_name'])
-
-        # Find the calibrations
-        frame = {'type': 'arc', 'class': wavecalib.WaveCalib}
-        wave_files, cal_file, calib_key, setup, calib_id, detname \
-                = self.find_calibrations(frame['type'], frame['class'])
-        # Record the raw files for the state (see wv_calib_state)
-        self.raw_files = wave_files
-
-        # If a processed calibration frame exists and
-        # we want to reuse it, do so (or just load it):
-        self.wv_calib = self.process_load_selection(frame, cal_file, force)
-        if not self.success:
-            return None
-        elif self.wv_calib is not None:
-            # Return
-            if self.par['wavelengths']['redo_slits'] is None:
-                return self.wv_calib
-
-        log.info(f'Preparing a {wavecalib.WaveCalib.calib_type} calibration frame.')
-
-        wave_files = self.spectrograph.group_rawfiles(wave_files, self.det)[0]
+        wave_files = self.spectrograph.group_rawfiles(self.raw_files, self.det)[0]
         waveimg = self._build_calibimage(wave_files, 'WAVELENGTH', self.slit_name, cval=0.)
         waveimg.image[self.msbpm == 1] = 0.
         waveimg.image *= 1e4  # Convert microns to Angstroms
+        wv_calib = wavecalib.WaveCalib(
+            nslits=self.slits.nslits, spat_ids=self.slits.spat_id, PYP_SPEC=self.spectrograph.name,
+            waveimg=waveimg.image
+        )
+        wv_calib.copy_calib_internals(self.slits)
+        return wv_calib
 
-        self.wv_calib = wavecalib.WaveCalib(nslits=self.slits.nslits,
-                                            spat_ids=self.slits.spat_id,
-                                            PYP_SPEC=self.spectrograph.name,
-                                            waveimg=waveimg.image)
-
-        # Save calibration frame
-        self.wv_calib.set_paths(self.calib_dir, setup, calib_id, detname)
-        self.wv_calib.calib_key = calib_key
-        self.wv_calib.to_file()
-
-        return self.wv_calib
-
-    def get_tilts(self, force:str=None):
+    def _build_wavetilts(self):
         """
-        Create a "fake" wavelength tilts calibration frame by normalizing the
-        wavelength image to [0, 1].
-
-        The normalized image is stored in a :class:`~pypeit.wavetilts.WaveTilts`
-        object so that it can be consumed by the rest of the PypeIt pipeline
-        in the same way as a regular tilts frame.
-
-        Args:
-            force (:obj:`str`, optional):
-                ``'remake'`` forces rebuilding, ``'reload'`` only reloads an
-                existing product, and ``None`` follows ``reuse_calibs``.
+        Build the tilts of the slit from its wavelength image (see
+        :func:`_build_wv_calib`): the wavelengths normalized to the range [0, 1]
+        within the slit.  None of the slits are flagged.  The tilts take their
+        paths (and calibration key) from the wavelength calibration, which is
+        built from the same ``_cal.fits`` files (typed as both ``arc`` and
+        ``tilt``).  Overrides :func:`Calibrations._build_wavetilts`.
 
         Returns:
-            :class:`~pypeit.wavetilts.WaveTilts`:
-                The wavelength tilts object containing the normalized
-                wavelength image for the current slit.
+            :class:`~pypeit.wavetilts.WaveTilts`: The tilts, with only the tilt
+            image set (no fit).
         """
-        # Check for existing data
-        if not self._chk_objs(['slit_slices', 'wv_calib', 'slits']):
-            raise PypeItError('slit_slices, wv_calib and slits must be loaded before getting the tilts')
-
-        # Check internals
-        self._chk_set(['det', 'calib_ID', 'par', 'slit_name'])
-
-        # Find the calibrations
-        frame = {'type': 'tilt', 'class': wavetilts.WaveTilts}
-        tilt_files, cal_file, calib_key, setup, calib_id, detname \
-                = self.find_calibrations(frame['type'], frame['class'])
-        # Record the raw files for the state (see tilts_state)
-        self.raw_files = tilt_files
-
-        # If a processed calibration frame exists and we want to reuse it, do
-        # so:
-        self.wavetilts = self.process_load_selection(frame, cal_file, force)
-        if not self.success:
-            return None
-        elif self.wavetilts is not None:
-            return self.wavetilts
-
-        log.info(f'Preparing a {wavetilts.WaveTilts.calib_type} calibration frame.')
-        # get gpm
-        gpm = self.wv_calib.waveimg != 0
-        wave_min = np.min(self.wv_calib.waveimg[gpm])
-        wave_max = np.max(self.wv_calib.waveimg[gpm])
-
-        tiltsimg = np.zeros_like(self.wv_calib.waveimg)
-        tiltsimg[gpm] = (self.wv_calib.waveimg[gpm] - wave_min) / (wave_max - wave_min)
-
-        self.wavetilts = wavetilts.WaveTilts(None, self.slits.nslits, self.slits.spat_id, None,
-                          None, None, PYP_SPEC=self.spectrograph.name,
-                          tiltsimg=tiltsimg)
-        self.wavetilts.set_paths(self.calib_dir, setup, calib_id, detname)
-        self.wavetilts.calib_key = calib_key
-        self.wavetilts.to_file()
-
-        return self.wavetilts
+        waveimg = self.wv_calib.waveimg
+        gpm = waveimg != 0
+        wave_min = np.min(waveimg[gpm])
+        wave_max = np.max(waveimg[gpm])
+        tiltsimg = np.zeros_like(waveimg)
+        tiltsimg[gpm] = (waveimg[gpm] - wave_min) / (wave_max - wave_min)
+        bpmtilts = np.zeros_like(self.slits.mask, dtype=self.slits.bitmask.minimum_dtype())
+        tilts = wavetilts.WaveTilts(
+            None, self.slits.nslits, self.slits.spat_id, None, None, None, bpmtilts=bpmtilts,
+            PYP_SPEC=self.spectrograph.name, tiltsimg=tiltsimg
+        )
+        tilts.copy_calib_internals(self.wv_calib)
+        return tilts
 
     def get_bpm(self, frame=None, force:str=None):
         """
@@ -2719,227 +2740,83 @@ class NIRSpecSlitCalibrations(Calibrations):
         # Return
         return self.msbpm
 
-    def get_slits(self, force: str = None):
+    def _build_traceimage(self, raw_files, setup, calib_id):
         """
-        Generate slit traces for the JWST NIRSpec slit being reduced.
+        Build the image of the slit used to trace its edges, from the ``SCI``
+        extension of the JWST ``_cal.fits`` files.
 
-        Slit edges are found by detecting the left (0→1) and right (1→0)
-        transitions in the BPM-derived slit mask, fitting each edge with a
-        low-order Legendre polynomial, and storing the result in an
-        :class:`~pypeit.edgetrace.EdgeTraceSet` /
-        :class:`~pypeit.slittrace.SlitTraceSet` pair.
-
-        Prerequisites (checked internally):
-            * ``slit_slices`` must already have been populated (see
-              :func:`get_slit_slices`).
-            * ``msbpm`` must already have been set (see :func:`get_bpm`).
+        The pixels outside the slit are flagged in the bad-pixel mask of the
+        image (see :func:`get_bpm`), which is used to trace the slit edges (see
+        :class:`~pypeit.edgetrace.NIRSpecSlitEdgeTraceSet`).  Overrides
+        :func:`Calibrations._build_traceimage`.
 
         Args:
-            force (:obj:`str`, optional):
-                If set, force regeneration even if a cached calibration
-                already exists on disk.  Uses the same ``force`` semantics
-                as the base-class :func:`~Calibrations.get_slits`.
+            raw_files (:obj:`list`):
+                The ``_cal.fits`` files.
+            setup (:obj:`str`):
+                The setup/configuration identifier.
+            calib_id (:obj:`list`):
+                The calibration groups.
 
         Returns:
-            :class:`~pypeit.slittrace.SlitTraceSet`: The slit traces object.
+            :class:`~pypeit.images.buildimage.TraceImage`: The trace image.
         """
-        # Check for existing data
-        if not self._chk_objs(['slit_slices', 'msbpm']):
-            raise PypeItError('slit_slices and msbpm must be loaded before getting the slits')
+        raw_files = self.spectrograph.group_rawfiles(raw_files, self.det)[0]
+        return buildimage.TraceImage.from_pypeitimage(
+            self._build_calibimage(raw_files, 'SCI', self.slit_name, cval=0.),
+            calib_dir=self.calib_dir, setup=setup, calib_id=calib_id,
+            detname=self.spectrograph.get_det_name(self.det), slit_name=self.slit_name
+        )
 
-        # Check internals
-        self._chk_set(['det', 'calib_ID', 'par', 'slit_name'])
-
-        # Prep
-        frame = {'type': 'trace', 'class': slittrace.SlitTraceSet}
-        trace_files, cal_file, calib_key, setup, calib_id, detname \
-                = self.find_calibrations(frame['type'], frame['class'])
-        # Record the raw files for the state (see slits_state)
-        self.raw_files = trace_files
-
-        # If a processed calibration frame exists and we want to reuse it, do
-        # so:
-        self.slits = self.process_load_selection(frame, cal_file, force)
-        if not self.success:
-            return None
-        elif self.slits is not None:
-            return self.slits
-
-        log.info(f'Preparing {edgetrace.EdgeTraceSet.calib_type} and {slittrace.SlitTraceSet.calib_type} calibration frames.')
-
-        trace_files = self.spectrograph.group_rawfiles(trace_files, self.det)[0]
-        _traceImage = self._build_calibimage(trace_files, 'SCI', self.slit_name, cval=0.)
-        traceImage = buildimage.TraceImage.from_pypeitimage(_traceImage)
-        traceImage.set_paths(self.calib_dir, setup, calib_id, detname)
-        traceImage.calib_key = calib_key
-
-        edges = edgetrace.EdgeTraceSet(traceImage, self.spectrograph, self.par['slitedges'], qa_path=self.qa_path, auto=False)
-
-        log.info('-'*50)
-        log.info(f'{"Edge Tracing specific for JWST NIRSpec":^50}')
-        log.info('-'*50)
-
-        edges._reinit_trace_data()
-        # Get the slit mask
-        thismask = np.logical_not(self.msbpm)
-        slit_width = np.sum(thismask, axis=1)
-        med_slit_width = np.median(slit_width[slit_width > 0])
-        nspec, nspat = thismask.shape
-        spec_vec = np.arange(nspec, dtype=float)
-        # Initialize arrays
-        edges.edge_fit = np.zeros((nspec, 2), dtype=float)
-        edges.edge_cen = np.zeros((nspec, 2), dtype=float)
-        edges.edge_err = np.zeros((nspec, 2), dtype=float)
-        edges.edge_msk = np.zeros((nspec, 2), dtype=edges.bitmask.minimum_dtype())
-        edges.edge_img = np.zeros((nspec, 2), dtype=int)
-        edges.traceid = np.zeros(2, dtype=int)
-
-        fitfunc = 'legendre'
-        fit_order = 2
-
-        _trace_id_img = np.diff(thismask.astype(int), axis=1)
-        # invert so that left edge is -1 and right edge is +1, like for general reductions
-        trace_id_img = _trace_id_img.copy()
-        trace_id_img[_trace_id_img == 1] = -1
-        trace_id_img[_trace_id_img == -1] = 1
-
-        for i, side in enumerate(['left', 'right']):
-            _edge = np.full(trace_id_img.shape[0], -1, dtype=float)
-            # left side: 0→1 transition in thismask, i.e., trace_id_img == -1
-            # right side: 1→0 transition in thismask, i.e., trace_id_img == 1
-            this_side = trace_id_img == -1 if side == 'left' else trace_id_img == 1
-            side_mask = this_side.any(axis=1)
-            # first (for left) or last (for right) occurrence per row of the side_mask
-            occur = np.argmax(this_side[side_mask], axis=1) + 1 if side == 'left' else \
-                this_side.shape[1] - np.argmax(this_side[side_mask, ::-1], axis=1) - 1
-            _edge[side_mask] = occur
-            good_for_fit = side_mask & (_edge > 1) & (_edge < nspat - 1)
-            bad_for_fit = np.logical_not(good_for_fit)
-
-            pypeitFit = fitting.robust_fit(
-                spec_vec[good_for_fit], _edge[good_for_fit], fit_order,
-                function=fitfunc, maxiter=25, lower=3.0, upper=3.0,
-                maxrej=1, sticky=True, verbose=False,
-                minx=0.0, maxx=float(nspec - 1))
-            slit = pypeitFit.eval(spec_vec)
-
-            if self.show:
-                plt.title(f'{side} slit trace')
-                plt.plot(spec_vec[good_for_fit], _edge[good_for_fit], 'k.')
-                plt.plot(spec_vec[bad_for_fit], _edge[bad_for_fit], 'r.')
-                plt.plot(spec_vec, slit, 'b')
-                plt.show()
-
-            edges.traceid[i] = -1 if side == 'left' else 1
-            edges.edge_cen[:, i] = _edge
-            edges.edge_fit[:, i] = slit
-            edges.edge_msk[bad_for_fit, i] = edges.bitmask.turn_on(edges.edge_msk[bad_for_fit, i], 'NOEDGE')
-
-        edges.edge_img = np.round(edges.edge_fit).astype(int)
-        edges.fittype = f'{fitfunc} : order={fit_order}'
-
-        # save edges to disk
-        edges.set_paths(self.calib_dir, setup, calib_id, detname)
-        edges.calib_key = calib_key
-        edges.to_file()
-
-        # Show the result if requested
-        if self.show:
-            edges.show(in_ginga=True)
-
-        # get spec_min and spec_max for the slit trace set
-        specmin = np.asarray([-np.inf])
-        specmax = np.asarray([np.inf])
-        if self.par['slitedges']['trim_spec'] is not None:
-            trim_low, trim_high = self.par['slitedges']['trim_spec']
-            specmin = np.asarray([trim_low],dtype=np.float64)
-            specmax = np.asarray([nspec-trim_high],dtype=np.float64)
-        # TODO: Not sure if we can use self.spectrograph.spec_min_max here
-        #  since it is currently defined in the context of echelle reduction.
-        elif self.spectrograph.spec_min_max is not None:
-            specmin = np.asarray([self.spectrograph.spec_min_max[0]])
-            specmax = np.asarray([self.spectrograph.spec_min_max[1]])
-
-        self.slits = slittrace.SlitTraceSet(
-            edges.edge_fit[:,edges.is_left], edges.edge_fit[:,edges.is_right], self.spectrograph.pypeline,
-            detname=self.spectrograph.get_det_name(self.det),
-            nspat=int(thismask.shape[1]), PYP_SPEC=self.spectrograph.name,
-            specmin=specmin, specmax=specmax,
-            pad=np.asarray(self.par['slitedges']['pad'], dtype=float))
-
-        self.slits.set_paths(self.calib_dir, setup, calib_id, detname)
-        self.slits.calib_key = calib_key
-        self.slits.to_file()
-
-        return self.slits
-
-    def get_flats(self, force: str = None):
+    def _build_flatimages(self, raw_pixel_files, raw_illum_files, raw_lampoff_files, calib_key):
         """
-        Build the flat-field image from JWST calibration and flat-field data,
-        including pathloss and barshadow corrections.
+        Build the flat field of the slit from the JWST products, including the
+        path-loss and bar-shadow corrections and the photometric conversion.
+
+        The flat field is the product of the interpolated flat (the ``SCI``
+        extension of the ``_interpolatedflat.fits`` files), divided by the
+        photometric conversion (``PHOTMJSR``) and by the conversion to MJy per
+        pixel (see :func:`flux_per_pixel_scale`), the path-loss correction
+        (``PATHLOSS_UN`` for extended sources, ``PATHLOSS_PS`` otherwise), the
+        bar-shadow correction (``BARSHADOW``), and the exposure time, all taken
+        from the ``_cal.fits`` files.  Overrides
+        :func:`Calibrations._build_flatimages`.
+
+        Args:
+            raw_pixel_files (:obj:`list`):
+                The ``_interpolatedflat.fits`` files.
+            raw_illum_files (:obj:`list`):
+                Ignored.
+            raw_lampoff_files (:obj:`list`):
+                Ignored.
+            calib_key (:obj:`str`):
+                Ignored.
 
         Returns:
             :class:`~pypeit.flatfield.FlatImages`: The flat-field images.
         """
-        # Check for existing data
-        if not self._chk_objs(['slit_slices', 'msbpm', 'slits', 'wv_calib']):
-            raise PypeItError('slit_slices, msbpm, slits, and wv_calib must be loaded before getting the flats')
-
-        # Check internals
-        self._chk_set(['det', 'calib_ID', 'par', 'slit_name'])
-
-        # get pixel flat frames info
-        pixel_frame = {'type': 'pixelflat', 'class': flatfield.FlatImages}
-        pixel_files, cal_file, calib_key, setup, calib_id, detname \
-            = self.find_calibrations(pixel_frame['type'], pixel_frame['class'])
-        # Record the raw files for the state (see _flats_state_files)
-        self._flat_input_files = {'pixelflat': list(pixel_files)}
-
-        # If a processed calibration frame exists and we want to reuse it, do
-        # so:
-        self.flatimages = self.process_load_selection(pixel_frame, cal_file, force)
-        if not self.success:
-            return None
-        elif self.flatimages is not None:
-            return self.flatimages
-
-        log.info(f'Preparing a {flatfield.FlatImages.calib_type} calibration frame.')
-
-        pixel_files = self.spectrograph.group_rawfiles(pixel_files, self.det)[0]
+        pixel_files = self.spectrograph.group_rawfiles(raw_pixel_files, self.det)[0]
         flatImg = self._build_calibimage(pixel_files, 'SCI', self.slit_name, cval=1.)
         if flatImg is None or flatImg.image is None or flatImg.shape == (0, 0):
-            raise PypeItError(f'No flat-field image found for slit {self.slit_name} in {self.calib_ID}')
+            raise PypeItError(
+                f'No flat-field image found for slit {self.slit_name} in {self.calib_ID}'
+            )
 
         # get pathloss and barshadow frames info
-        cal_files = self.spectrograph.group_rawfiles(self.fitstbl.find_frame_files('arc', calib_ID=self.calib_ID), self.det)[0]
+        cal_files = self.spectrograph.group_rawfiles(
+            self.fitstbl.find_frame_files('arc', calib_ID=self.calib_ID), self.det
+        )[0]
         calImg = self._build_calibimage(cal_files, 'SCI', self.slit_name)
-        if calImg.rawheadlist[0].get('SRCTYPE') == 'EXTENDED':
-            pathloss_img = self._build_calibimage(cal_files, 'PATHLOSS_UN', self.slit_name, cval=1.)
-        else:
-             pathloss_img = self._build_calibimage(cal_files, 'PATHLOSS_PS', self.slit_name, cval=1.)
-
-
-        barshadow_img = self._build_calibimage(cal_files, 'BARSHADOW', self.slit_name, cval=1.)
-
-        # check that the pathloss and barshadow images actually exist
-        if pathloss_img is None or pathloss_img.image is None or pathloss_img.shape == (0, 0):
-            if pathloss_img is not None:
-                log.warning(f'No pathloss image found for slit {self.slit_name}, setting to 1.0')
-            pathloss_data = np.ones_like(flatImg.image)
-        else:
-            pathloss_data = pathloss_img.image
-        if barshadow_img is None or barshadow_img.image is None or barshadow_img.shape == (0, 0):
-            if barshadow_img is not None:
-                log.warning(f'No barshadow image found for slit {self.slit_name}, setting to 1.0')
-            barshadow_data = np.ones_like(flatImg.image)
-        else:
-            barshadow_data = barshadow_img.image
+        hdr = calImg.rawheadlist[0]
+        pathloss_ext = 'PATHLOSS_UN' if hdr.get('SRCTYPE') == 'EXTENDED' else 'PATHLOSS_PS'
+        pathloss_data = self._correction_image(cal_files, pathloss_ext, flatImg.shape)
+        barshadow_data = self._correction_image(cal_files, 'BARSHADOW', flatImg.shape)
 
         # conversion from DN/s to MJy/sr (or to MJy, for  point sources)
-        conversion_megajanskys = calImg.rawheadlist[0].get('PHOTMJSR')
+        conversion_megajanskys = hdr.get('PHOTMJSR')
         # conversion from the units of the slit (MJy/sr or MJy) to MJy per
         # pixel, the units of the flat-fielded image for all slits
-        flux_per_pixel = self.flux_per_pixel_scale(calImg.rawheadlist[0])
+        flux_per_pixel = self.flux_per_pixel_scale(hdr)
         # apply conversion factor to the pixels that are not masked, i.e., flatImg.image !=1.
         flat_data = flatImg.image.copy()
         flat_data[flat_data != 1] /= conversion_megajanskys * flux_per_pixel
@@ -2949,25 +2826,37 @@ class NIRSpecSlitCalibrations(Calibrations):
         combined_flat_data[np.isnan(combined_flat_data)] = 1.0
         flatImg.image[np.isnan(flatImg.image)] = 1.0
 
-        self.flatimages = flatfield.FlatImages(
-            PYP_SPEC=self.spectrograph.name,
-            pixelflat_raw=flatImg.image,
-            pixelflat_norm=combined_flat_data,
-            pixelflat_waveimg=self.wv_calib.waveimg,
+        return flatfield.FlatImages(
+            PYP_SPEC=self.spectrograph.name, pixelflat_raw=flatImg.image,
+            pixelflat_norm=combined_flat_data, pixelflat_waveimg=self.wv_calib.waveimg,
             pixelflat_bpm=np.zeros_like(self.slits.mask, dtype=self.slits.bitmask.minimum_dtype()),
-            spat_id=self.slits.spat_id)
+            spat_id=self.slits.spat_id
+        )
 
-        self.flatimages.set_paths(self.calib_dir, setup, calib_id, detname)
-        self.flatimages.calib_key = calib_key
-        # Save flat images
-        self.flatimages.to_file()
+    def _correction_image(self, cal_files, extname, shape):
+        """
+        Read a multiplicative correction of the slit (e.g., the path-loss or
+        bar-shadow correction) from the JWST ``_cal.fits`` files.
 
-        # State
-        if self.state is not None:
-            self.state.update_calib('flats', self.calib_ID, self.det,
-                                'output_file', self.flatimages.get_path())
+        Args:
+            cal_files (:obj:`list`):
+                The ``_cal.fits`` files.
+            extname (:obj:`str`):
+                Name of the extension with the correction (e.g.,
+                ``'PATHLOSS_PS'`` or ``'BARSHADOW'``).
+            shape (:obj:`tuple`):
+                Shape of the image of the slit.
 
-        return self.flatimages
+        Returns:
+            `numpy.ndarray`_: The correction, or an array of ones if the
+            extension is not in the files.
+        """
+        img = self._build_calibimage(cal_files, extname, self.slit_name, cval=1.)
+        if img is None or img.image is None or img.shape == (0, 0):
+            log.warning(f'No {extname} image found for slit {self.slit_name}; no correction '
+                        'is applied.')
+            return np.ones(shape, dtype=float)
+        return img.image
 
     def slit_slices_state(self):
         # Not tracked by the run state (no calibration file is written); see
@@ -3006,7 +2895,7 @@ class NIRSpecSlitCalibrations(Calibrations):
         conversion and converts the units of the slit in the calibration files
         (the ``BUNIT`` keyword of the ``SCI`` extension: ``MJy`` for point
         sources and ``MJy/sr`` for extended sources) to MJy per pixel (see
-        :func:`get_flats` and :func:`flux_per_pixel_scale`), so
+        :func:`_build_flatimages` and :func:`flux_per_pixel_scale`), so
         :attr:`slit_units` is ``MJy``.
 
         Args:
@@ -3053,7 +2942,7 @@ class NIRSpecSlitCalibrations(Calibrations):
                 units.append(hdr.get('BUNIT'))
 
         # Units of the slit, which must be the same in all the files.  The flat
-        # field converts them to MJy per pixel (see get_flats), and this checks
+        # field converts them to MJy per pixel (see _build_flatimages), and this checks
         # that the conversion is possible.
         if any(u != units[0] for u in units):
             raise PypeItError(f'Slit {self.slit_name} has different units in the '

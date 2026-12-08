@@ -399,8 +399,9 @@ calibrations of each slit are built from the JWST products of the exposure
       ``WAVELENGTH`` extension of the ``_cal.fits`` file;
     - the bad-pixel mask flags the pixels without a valid wavelength (in the
       ``_cal.fits`` file) or flat-field value (in the
-      ``_interpolatedflat.fits`` file), and the slit edges are traced from
-      this mask;
+      ``_interpolatedflat.fits`` file), and the slit edges are traced on the
+      boundary of the pixels not flagged by this mask (the footprint of the
+      slit; see :class:`~pypeit.edgetrace.NIRSpecSlitEdgeTraceSet`);
     - the flat field combines the interpolated flat, the path-loss
       (``PATHLOSS_PS`` or ``PATHLOSS_UN``, depending on the source type) and
       bar-shadow (``BARSHADOW``) corrections, and the photometric conversion

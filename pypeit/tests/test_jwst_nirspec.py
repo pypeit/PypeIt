@@ -10,8 +10,11 @@ import pytest
 from astropy.io import fits
 
 from pypeit import PypeItError
+from pypeit import edgetrace
 from pypeit.calibrations import NIRSpecSlitCalibrations
 from pypeit.core.mosaic import build_image_mosaic
+from pypeit.images import buildimage
+from pypeit.images import pypeitimage
 from pypeit.images import rawimage
 from pypeit.par import pypeitpar
 from pypeit.spectrographs import jwst_nirspec
@@ -140,6 +143,45 @@ def test_calibrations_slit_name(tmp_path):
     )
     assert calibs.slit_name == 'S200A1', 'The slit to calibrate should be stored in slit_name'
     assert calibs.user_slits is None, 'No user slit selection should be set'
+
+
+def test_slit_edges(tmp_path):
+    # A curved slit cut out of the JWST products: the pixels outside the slit
+    # are flagged in the bad-pixel mask of the trace image
+    spec = load_spectrograph('jwst_nirspec')
+    nspec, nspat = 400, 60
+    y = np.arange(nspec, dtype=float)
+    left = 20.3 + 3e-5*(y - 200)**2
+    xpix = np.arange(nspat)[None,:]
+    footprint = (xpix >= np.round(left)[:,None]) & (xpix <= np.round(left + 15.4)[:,None])
+    img = pypeitimage.PypeItImage(
+        np.where(footprint, 100., 0.), detector=spec.get_detector_par(1), PYP_SPEC=spec.name,
+        bpm=np.logical_not(footprint)
+    )
+    traceimg = buildimage.TraceImage.from_pypeitimage(
+        img, calib_dir=tmp_path, setup='A', calib_id='1', detname='DET01', slit_name='S200A1'
+    )
+
+    par = spec.default_pypeit_par()['calibrations']['slitedges']
+    edges = edgetrace.NIRSpecSlitEdgeTraceSet(traceimg, spec, par, auto=True)
+    assert edges.success, 'Tracing the edges of the slit footprint should succeed'
+    assert edges.is_synced, 'The left and right edges should be synchronized into a slit'
+    slits = edges.get_slits()
+    assert slits.nslits == 1, 'There should be one slit'
+    assert slits.calib_key == 'A_1_DET01_slitS200A1', 'The slit name should be in the key'
+    # The edges are on the boundary of the footprint, so the slit includes
+    # (nearly) all the pixels of the footprint and (nearly) no other pixel
+    inslit = slits.slit_img() >= 0
+    nfoot = np.sum(footprint)
+    assert np.sum(footprint & np.logical_not(inslit)) < 0.01*nfoot, \
+        'The slit should include nearly all the pixels of the footprint'
+    assert np.sum(np.logical_not(footprint) & inslit) < 0.01*nfoot, \
+        'The slit should include nearly no pixel outside the footprint'
+
+    # The file written by the child class is read by the base class
+    edges.to_file()
+    _edges = edgetrace.EdgeTraceSet.from_file(edges.get_path())
+    assert _edges.get_slits().nslits == 1, 'The edges read from the file should give one slit'
 
 
 def test_dither_meta_science_only():

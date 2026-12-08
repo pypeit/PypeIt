@@ -321,6 +321,16 @@ class JWSTNIRSpecSpectrograph(spectrograph.Spectrograph):
         # identify science frames
         par['scienceframe']['exprng'] = [0.1, None]
 
+        # Slit edges, traced in the footprint of each slit (see
+        # NIRSpecSlitEdgeTraceSet).  The slit images are cutouts with only a
+        # few pixels around the slit, so the edges must not be kept away from
+        # the edges of the image; the slits are short and smoothly curved; and
+        # a slit can have no edges along a large fraction of its spectral
+        # extent (e.g., in the gap between the detectors of a mosaic).
+        par['calibrations']['slitedges']['det_buffer'] = 0
+        par['calibrations']['slitedges']['fit_order'] = 2
+        par['calibrations']['slitedges']['fit_min_spec_length'] = 0.1
+
         # Skip reference frame correction for now.
         par['calibrations']['wavelengths']['refframe'] = 'observed'
         # Skip flexure correction.

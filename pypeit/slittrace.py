@@ -1585,6 +1585,10 @@ class SlitTraceSet(calibframe.CalibFrame):
             wv_calib (:obj:`dict`):
 
         """
+        # A wavelength calibration given as a wavelength image (e.g.,
+        # JWST/NIRSpec) has no fits to check
+        if wv_calib.wv_fits is None:
+            return
         for islit in range(self.nslits):
             if wv_calib.wv_fits[islit] is None or wv_calib.wv_fits[islit].pypeitfit is None:
                 # This condition is added to avoid to give a 'BADWVCALIB' flag to alignment boxes,

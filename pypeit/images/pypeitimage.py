@@ -1009,7 +1009,7 @@ class PypeItCalibrationImage(PypeItImage, CalibFrame):
 
     @classmethod
     def from_pypeitimage(cls, pypeitImage, calib_dir=None, setup=None, calib_id=None,
-                         detname=None):
+                         detname=None, slit_name=None):
         """
         Instantiate the object from an existing :class:`PypeItImage`.
 
@@ -1041,6 +1041,10 @@ class PypeItCalibrationImage(PypeItImage, CalibFrame):
                 The identifier used for the detector or detector mosaic for the
                 relevant instrument; see
                 :func:`~pypeit.spectrographs.spectrograph.Spectrograph.get_det_name`.
+            slit_name (:obj:`str`, optional):
+                Name of the slit for calibrations produced one slit at a time
+                (e.g., JWST/NIRSpec).  See
+                :func:`~pypeit.calibframe.CalibFrame.construct_calib_key`.
 
         Returns:
             :class:`PypeItImage`: Image with the appropriate type and
@@ -1051,7 +1055,7 @@ class PypeItCalibrationImage(PypeItImage, CalibFrame):
         if None in [calib_dir, setup, calib_id, detname]:
             return self
         # Set the output paths
-        self.set_paths(calib_dir, setup, calib_id, detname)
+        self.set_paths(calib_dir, setup, calib_id, detname, slit_name=slit_name)
         # Done
         return self
 

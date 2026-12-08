@@ -102,8 +102,8 @@ Instrument-specific Updates
   ``_FLAM`` columns are now filled.  Flat-field calibration files of extended
   sources made before this change must be recreated.  See the :ref:`units of
   the reduced spectra <jwst_nirspec_units>`.
-- JWST/NIRSpec: The shot noise is now computed from the image counts, 
-- as for all other instruments, instead of being taken
+- JWST/NIRSpec: The shot noise is now computed from the image counts,
+  as for all other instruments, instead of being taken
   from the JWST ``VAR_POISSON`` extension (which includes the shot noise of the
   subtracted dark current), and it accounts for the detector gain and for the
   ramp time over which the JWST count rates are measured (shorter than the
