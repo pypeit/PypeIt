@@ -913,138 +913,6 @@ class JWSTNIRSpecSpectrograph(spectrograph.Spectrograph):
             return raw_files
         
 
-    def get_nirspec_slits(self, fitstbl, calib_ID, par):
-        """
-        Determine the list of NIRSpec slits to reduce for a given calibration group.
-
-        Reads the JWST calibration FITS extensions  directly — without any ``jwst.datamodels``
-        dependency — to discover the available slits, map each slit to its detector
-        (NRS1/NRS2 or mosaic), and optionally filter by ``par['rdx']['maskIDs']``.
-
-        The detector assignment is inferred from the filename: a file whose name
-        contains ``'nrs1'`` is classified as NRS1, one containing ``'nrs2'`` as
-        NRS2, and the primary–header ``DETECTOR`` keyword is used as a fallback.
-        Slit metadata (name, source name, source identifier, source alias) is
-        read from the per-extension FITS header keywords ``SLTNAME``,
-        ``SRCNAME``, ``SRCID``, and ``SRCALIAS``, respectively.
-
-        Args:
-            fitstbl (:class:`~pypeit.metadata.PypeItMetaData`):
-                The metadata table for this reduction run.
-            calib_ID (:obj:`str`):
-                The calibration group identifier.
-            par (:class:`~pypeit.par.pypeitpar.PypeItPar`):
-                The full parameter set for the reduction.
-
-        Returns:
-            :obj:`tuple`: A 2-tuple ``(gd_slits_sources, slit_det_map)``:
-
-            - **gd_slits_sources** (:obj:`list` or ``None``): List of
-              ``(slit_name, source_name, source_id, source_alias)`` tuples
-              for each slit to be reduced.  ``None`` if no slits are found.
-            - **slit_det_map** (:obj:`dict` or ``None``): Dictionary mapping
-              each slit name to its detector — ``1`` for NRS1-only slits,
-              ``2`` for NRS2-only slits, and ``(1, 2)`` for slits that span
-              both detectors (mosaic).  ``None`` if no slits are found.
-        """
-
-        # get cal_files (i.e., _cal.fits), which have the `arc` frametype
-        cal_files = fitstbl.find_frame_files('arc', calib_ID=calib_ID)
-
-        if not cal_files:
-            log.warning(f'No _cal.fits files found for calib_ID {calib_ID}.')
-            return None, None
-
-        # Collect per-slit info by reading FITS headers directly.
-        slit_names_nrs1 = []
-        slit_names_nrs2 = []
-        slit_info = {}  # slit_name -> (source_name, source_id, source_alias)
-
-        for cal_file in cal_files:
-            with fits.open(cal_file) as hdul:
-                # Determine detector from filename first, fall back to primary header.
-                if 'nrs1' in str(cal_file).lower():
-                    detector = 'NRS1'
-                elif 'nrs2' in str(cal_file).lower():
-                    detector = 'NRS2'
-                else:
-                    detector = hdul[0].header.get('DETECTOR', '').upper()
-
-                for hdu in hdul:
-                    slt_name = hdu.header.get('SLTNAME')
-                    if slt_name is None:
-                        continue
-
-                    # Use two independent checks so a slit appearing in both NRS1
-                    # and NRS2 files is correctly recorded in both lists (mosaic case).
-                    if detector == 'NRS1' and slt_name not in slit_names_nrs1:
-                        slit_names_nrs1.append(slt_name)
-                    if detector == 'NRS2' and slt_name not in slit_names_nrs2:
-                        slit_names_nrs2.append(slt_name)
-
-                    # First occurrence wins for source metadata.
-                    if slt_name not in slit_info:
-                        src_name = hdu.header.get('SRCNAME', '')
-                        src_id = hdu.header.get('SOURCEID', -1)
-                        src_alias = hdu.header.get('SRCALIAS', '')
-                        slit_info[slt_name] = (src_name, src_id, src_alias)
-
-        slit_names_nrs1 = np.array(slit_names_nrs1) if slit_names_nrs1 else np.array([], dtype=str)
-        slit_names_nrs2 = np.array(slit_names_nrs2) if slit_names_nrs2 else np.array([], dtype=str)
-
-        if not len(slit_names_nrs1) and not len(slit_names_nrs2):
-            log.warning(f'No slits with SLTNAME header keyword found in calibration files for calib_ID '
-                        f'{calib_ID}. Skipping.')
-            return None, None
-
-        all_slit_names = np.unique(np.hstack([slit_names_nrs1, slit_names_nrs2]))
-        slit_sources_uni = [(slt, *slit_info[slt]) for slt in all_slit_names]
-
-        # Filter by maskIDs if specified.
-        if par['rdx']['maskIDs'] is not None:
-            maskIDs = [str(mid).strip() for mid in par['rdx']['maskIDs']]
-            gd_slits_sources = [
-                (slt, src_n, src_id, src_alias)
-                for slt, src_n, src_id, src_alias in slit_sources_uni
-                if str(slt).strip() in maskIDs
-                or str(src_id) in maskIDs
-                or str(src_alias) in maskIDs
-            ]
-            if not gd_slits_sources:
-                log.warning(f'No slits or sources matched '
-                            f'maskIDs={par["rdx"]["maskIDs"]}. Skipping.')
-                return None, None
-            if len(gd_slits_sources) < len(maskIDs):
-                missing = [
-                    mid for mid in maskIDs
-                    if mid not in [s for s, _, _, _ in gd_slits_sources]
-                    and mid not in [str(si) for _, _, si, _ in gd_slits_sources]
-                    and mid not in [sa for _, _, _, sa in gd_slits_sources]
-                ]
-                log.warning(f'The following maskIDs were not found: '
-                            f'{", ".join(missing)}. Processing will continue '
-                            'on the available slits and sources.')
-        else:
-            gd_slits_sources = slit_sources_uni
-
-        slit_strs = ', '.join([f'({s}, {n})' for s, n, _, _ in gd_slits_sources])
-        log.info(f'Found {len(gd_slits_sources)} slit(s) to process '
-                 f'(slit_name, src_name): {slit_strs}')
-
-        # Build a per-slit detector map.
-        slit_det_map = {}
-        for slit_name, _, _, _ in gd_slits_sources:
-            in_nrs1 = slit_name in slit_names_nrs1
-            in_nrs2 = slit_name in slit_names_nrs2
-            if in_nrs1 and not in_nrs2:
-                slit_det_map[slit_name] = 1
-            elif in_nrs2 and not in_nrs1:
-                slit_det_map[slit_name] = 2
-            else:
-                slit_det_map[slit_name] = (1, 2)  # Slit spans both detectors (mosaic).
-
-        return gd_slits_sources, slit_det_map
-
     def get_slit_platescale(self, cal_files, slit_name):
         """
         Compute the along-slit (spatial) platescale of a single NIRSpec slit
@@ -1121,8 +989,10 @@ class JWSTNIRSpecSpectrograph(spectrograph.Spectrograph):
         Return the slits of a calibration group, which are reduced one at a
         time, with the detector (or mosaic) on which each slit falls.
 
-        The slits are those found by :func:`get_nirspec_slits` (possibly
-        restricted by the ``maskIDs`` parameter).  Overrides the base
+        The slits are read from the headers of the ``_cal.fits`` files of the
+        calibration group (see :func:`_read_slits`), possibly restricted by the
+        ``maskIDs`` parameter (see :func:`_select_slits`).  A slit that falls on
+        both detectors is reduced on their mosaic.  Overrides the base
         :func:`~pypeit.spectrographs.spectrograph.Spectrograph.reduction_slits`.
 
         Parameters
@@ -1137,13 +1007,116 @@ class JWSTNIRSpecSpectrograph(spectrograph.Spectrograph):
         Returns
         -------
         :obj:`list`
-            List of ``(slitname, det)`` tuples; empty if no slits are found.
+            List of ``(slitname, det)`` tuples, where ``det`` is 1 (NRS1), 2
+            (NRS2), or ``(1, 2)`` (mosaic); empty if no slits are found.
         """
-        slits, slit_det_map = self.get_nirspec_slits(fitstbl, calib_ID, par)
-        if slits is None:
+        cal_files = fitstbl.find_frame_files('arc', calib_ID=calib_ID)
+        if len(cal_files) == 0:
+            log.warning(f'No _cal.fits files found for calibration group {calib_ID}.')
+            return []
+        slits = self._read_slits(cal_files)
+        if par['rdx']['maskIDs'] is not None:
+            slits = self._select_slits(slits, par['rdx']['maskIDs'])
+        if len(slits) == 0:
             log.warning(f'No slits found for calibration group {calib_ID}.')
             return []
-        return [(slitname, slit_det_map[slitname]) for slitname, _, _, _ in slits]
+        log.info(
+            f'Found {len(slits)} slit(s) to process (slit_name, src_name): '
+            + ', '.join([f'({name}, {slit["source"][0]})' for name, slit in slits.items()])
+        )
+        return [
+            (name, (1, 2) if len(slit['dets']) == 2 else slit['dets'][0])
+            for name, slit in slits.items()
+        ]
+
+    @staticmethod
+    def _read_slits(cal_files):
+        """
+        Read the slits in the JWST ``_cal.fits`` files from the headers of
+        their extensions.
+
+        The extensions of each slit are identified by the ``SLTNAME`` header
+        keyword, and the source in the slit by the ``SRCNAME``, ``SOURCEID``,
+        and ``SRCALIAS`` keywords (of the first extension found).  The detector
+        of each file is taken from its name (``nrs1`` or ``nrs2``) or, failing
+        that, from the ``DETECTOR`` keyword of its primary header.  The slits
+        in files of an unknown detector are skipped, with a warning.
+
+        Parameters
+        ----------
+        cal_files : :obj:`list`
+            The ``_cal.fits`` files.
+
+        Returns
+        -------
+        :obj:`dict`
+            The slits, sorted by name.  Each value is a dictionary with the
+            sorted list of the detectors on which the slit falls (``'dets'``; 1
+            for NRS1 and 2 for NRS2) and the ``(name, id, alias)`` of its source
+            (``'source'``).
+        """
+        slits = {}
+        for cal_file in cal_files:
+            with fits.open(cal_file) as hdul:
+                fname = Path(cal_file).name.lower()
+                detector = 'NRS1' if 'nrs1' in fname else 'NRS2' if 'nrs2' in fname \
+                    else hdul[0].header.get('DETECTOR', '').upper()
+                det = {'NRS1': 1, 'NRS2': 2}.get(detector)
+                if det is None:
+                    log.warning(
+                        f'Unknown detector for {Path(cal_file).name}; its slits are skipped.'
+                    )
+                    continue
+                for hdu in hdul:
+                    name = hdu.header.get('SLTNAME')
+                    if name is None:
+                        continue
+                    if name not in slits:
+                        source = (
+                            hdu.header.get('SRCNAME', ''), hdu.header.get('SOURCEID', -1),
+                            hdu.header.get('SRCALIAS', '')
+                        )
+                        slits[name] = dict(dets=[], source=source)
+                    if det not in slits[name]['dets']:
+                        slits[name]['dets'] = sorted(slits[name]['dets'] + [det])
+        return dict(sorted(slits.items()))
+
+    @staticmethod
+    def _select_slits(slits, maskIDs):
+        """
+        Select the slits that match the ``maskIDs`` parameter, by slit name,
+        source ID, or source alias.
+
+        The mask IDs that match no slit are reported with a warning.
+
+        Parameters
+        ----------
+        slits : :obj:`dict`
+            The slits, as returned by :func:`_read_slits`.
+        maskIDs : :obj:`list`
+            The slit names, source IDs, or source aliases to select.
+
+        Returns
+        -------
+        :obj:`dict`
+            The selected slits, in the same format as ``slits``.
+        """
+        maskIDs = [str(m).strip() for m in maskIDs]
+        ids = {
+            name: {str(name).strip(), str(slit['source'][1]), str(slit['source'][2])}
+            for name, slit in slits.items()
+        }
+        selected = {
+            name: slit for name, slit in slits.items() if len(ids[name] & set(maskIDs)) > 0
+        }
+        found = set().union(*[ids[name] for name in selected])
+        missing = [m for m in maskIDs if m not in found]
+        if len(missing) > 0:
+            log.warning(
+                f'The following maskIDs were not found: {", ".join(missing)}.  Processing will '
+                'continue on the available slits and sources.'
+            )
+        return selected
 
     def set_slit_metadata(self, fitstbl, calib_ID, frametype, slitname):
         """

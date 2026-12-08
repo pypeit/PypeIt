@@ -246,6 +246,52 @@ def test_reduction_slits_base():
         'The base class should not change the metadata.'
 
 
+def _write_cal_slits(path, detector, slits):
+    # A synthetic _cal.fits file with one SCI extension per slit, identified by
+    # SLTNAME, with the source in the slit
+    hdus = [fits.PrimaryHDU(header=fits.Header({'DETECTOR': detector}))]
+    for name, (src_id, alias) in slits.items():
+        hdr = fits.Header(
+            {'SLTNAME': name, 'SRCNAME': f'src_{name}', 'SOURCEID': src_id, 'SRCALIAS': alias}
+        )
+        hdus.append(fits.ImageHDU(data=np.zeros((2, 2)), header=hdr, name='SCI'))
+    fits.HDUList(hdus).writeto(path)
+    return path
+
+
+def test_reduction_slits(tmp_path, caplog):
+    # Slit 12 falls on both detectors, 13 only on NRS1, 14 only on NRS2; the
+    # detector of the last file is unknown, so its slit is skipped
+    cal_files = [
+        _write_cal_slits(tmp_path / 'jw01_nrs1_cal.fits', 'NRS1',
+                         {'13': (1002, 'gal_b'), '12': (1001, 'gal_a')}),
+        _write_cal_slits(tmp_path / 'jw01_nrs2_cal.fits', 'NRS2',
+                         {'12': (1001, 'gal_a'), '14': (1003, 'gal_c')}),
+        _write_cal_slits(tmp_path / 'jw01_other_cal.fits', 'MIRIMAGE', {'15': (1004, 'gal_d')})
+    ]
+    fitstbl = types.SimpleNamespace(find_frame_files=lambda ftype, calib_ID=None: cal_files)
+    spec = load_spectrograph('jwst_nirspec')
+    par = spec.default_pypeit_par()
+    assert spec.reduction_slits(fitstbl, 1, par) == [('12', (1, 2)), ('13', 1), ('14', 2)], \
+        'Each slit should be reduced on the detector(s) it falls on, sorted by name'
+    assert 'Unknown detector for jw01_other_cal.fits' in caplog.text, \
+        'The file of an unknown detector should be reported'
+
+    # Select by slit name, source ID, and source alias; report the IDs not found
+    par['rdx']['maskIDs'] = ['13', 1003, 'gal_a', 'nope']
+    assert spec.reduction_slits(fitstbl, 1, par) == [('12', (1, 2)), ('13', 1), ('14', 2)], \
+        'The slits should be selected by name, source ID, or source alias'
+    assert 'The following maskIDs were not found: nope.' in caplog.text, \
+        'The mask IDs that match no slit should be reported'
+    par['rdx']['maskIDs'] = [1003]
+    assert spec.reduction_slits(fitstbl, 1, par) == [('14', 2)], \
+        'Only the slit with the selected source ID should be reduced'
+    selected = jwst_nirspec.JWSTNIRSpecSpectrograph._select_slits(
+        jwst_nirspec.JWSTNIRSpecSpectrograph._read_slits(cal_files), ['nope', '13']
+    )
+    assert list(selected.keys()) == ['13'], 'Only the slit named 13 should be selected'
+
+
 def test_set_slit_metadata(monkeypatch):
     # The dither offsets of the selected frames are replaced by the
     # slit-specific values (or kept, if these cannot be computed), and restored
