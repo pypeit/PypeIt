@@ -182,9 +182,9 @@ def calib_one(spectrograph, fitstbl, par, det, calib_ID, calibrations_path:str=N
     Run Calibration for a single detector, calib_ID pair.
 
     Works for both the standard pipeline and the JWST NIRSpec slit-by-slit
-    pipeline.  When ``slitname`` is provided, it is used directly as the
-    ``user_slits`` argument to :func:`~pypeit.calibrations.Calibrations.get_instance`,
-    selecting just that slit for calibration.
+    pipeline.  When ``slitname`` is provided, it is passed as the ``slit_name``
+    argument to :func:`~pypeit.calibrations.Calibrations.get_instance`, and
+    only that slit is calibrated.
 
     Args:
         spectrograph (:class:`~pypeit.spectrographs.spectrograph.Spectrograph`):
@@ -201,8 +201,8 @@ def calib_one(spectrograph, fitstbl, par, det, calib_ID, calibrations_path:str=N
         calibrations_path (:obj:`str`):
             Path to the calibration files
         slitname (:obj:`str`, optional):
-            NIRSpec slit name.  When provided, this slit name is used as
-            ``user_slits`` for the calibration.  Default is None
+            NIRSpec slit name.  When provided, it is passed as ``slit_name``
+            to the calibrations, and ``user_slits`` is None.  Default is None
             (standard pipeline).
         reuse_calibs (:obj:`bool`, optional):
             If True, reuse existing calibration files if they exist.
@@ -237,16 +237,18 @@ def calib_one(spectrograph, fitstbl, par, det, calib_ID, calibrations_path:str=N
     grp_frames = frame_indx[in_grp]
 
     # Instantiate Calibrations class
-    # currently for NIRSpec, the slit name is used directly as the user_slits
-    user_slits = slittrace.merge_user_slit(par['rdx']['slitspatnum'], par['rdx']['maskIDs']) \
-        if slitname is None else {'method': 'slitname', 'slit_info': slitname}
+    # For the spectrographs whose slits are calibrated one at a time (e.g.,
+    # JWST/NIRSpec), the slit is already selected by
+    # Spectrograph.reduction_slits, and the user slit selection does not apply
+    user_slits = None if slitname is not None \
+        else slittrace.merge_user_slit(par['rdx']['slitspatnum'], par['rdx']['maskIDs'])
     add_to_lstr = f' -- Slit/SRC {slitname}' if slitname is not None else ''
     log.info(f'Building/loading calibrations for detector {det}{add_to_lstr} ')
     caliBrate = calibrations.Calibrations.get_instance(
         fitstbl, par['calibrations'], spectrograph, calibrations_path,
         calib_ID, grp_frames[0], det,
         qadir=qa_path,
-        reuse_calibs=reuse_calibs, show=show, user_slits=user_slits,
+        reuse_calibs=reuse_calibs, show=show, user_slits=user_slits, slit_name=slitname,
         chk_version=par['rdx']['chk_version'],
         state=run_state)
 
@@ -746,8 +748,8 @@ def load_calibrations_for_frame(spectrograph, fitstbl, par, frame, det,
         calibrations_path (:obj:`str`):
             Path to the calibration files
         slitname (:obj:`str`, optional):
-            NIRSpec slit name.  When provided, this slit name is used as
-            ``user_slits`` for the calibration.  Default is None
+            NIRSpec slit name.  When provided, it is passed as ``slit_name``
+            to the calibrations, and ``user_slits`` is None.  Default is None
             (standard pipeline).
 
     Returns:
@@ -762,14 +764,16 @@ def load_calibrations_for_frame(spectrograph, fitstbl, par, frame, det,
     log.info(f'Loading calibrations for detector {det}{add_to_lstr} ')
 
     # Instantiate Calibrations class
-    # currently for NIRSpec, the slit name is used directly as the user_slits
-    user_slits = slittrace.merge_user_slit(par['rdx']['slitspatnum'], par['rdx']['maskIDs']) \
-        if slitname is None else {'method': 'slitname', 'slit_info': slitname}
+    # For the spectrographs whose slits are calibrated one at a time (e.g.,
+    # JWST/NIRSpec), the slit is already selected by
+    # Spectrograph.reduction_slits, and the user slit selection does not apply
+    user_slits = None if slitname is not None \
+        else slittrace.merge_user_slit(par['rdx']['slitspatnum'], par['rdx']['maskIDs'])
     caliBrate = calibrations.Calibrations.get_instance(
         fitstbl, par['calibrations'], spectrograph,
         calibrations_path,
         calib_ID, frame, det,
-        reuse_calibs=True, user_slits=user_slits,
+        reuse_calibs=True, user_slits=user_slits, slit_name=slitname,
         chk_version=par['rdx']['chk_version'])
     #caliBrate.set_config(frame, det, par['calibrations'])
     caliBrate.run_the_steps(reload_only=True)

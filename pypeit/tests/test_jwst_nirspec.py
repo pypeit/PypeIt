@@ -13,6 +13,7 @@ from pypeit import PypeItError
 from pypeit.calibrations import NIRSpecSlitCalibrations
 from pypeit.core.mosaic import build_image_mosaic
 from pypeit.images import rawimage
+from pypeit.par import pypeitpar
 from pypeit.spectrographs import jwst_nirspec
 from pypeit.spectrographs.util import load_spectrograph
 
@@ -129,6 +130,16 @@ def test_flux_per_pixel_scale():
     hdr['BUNIT'] = 'DN/s'
     with pytest.raises(PypeItError):
         NIRSpecSlitCalibrations.flux_per_pixel_scale(hdr)
+
+
+def test_calibrations_slit_name(tmp_path):
+    # The slit to calibrate is set by slit_name, without any user slit selection
+    spec = load_spectrograph('jwst_nirspec')
+    calibs = NIRSpecSlitCalibrations(
+        None, pypeitpar.CalibrationsPar(), spec, tmp_path, '0', 0, (1,2), slit_name='S200A1'
+    )
+    assert calibs.slit_name == 'S200A1', 'The slit to calibrate should be stored in slit_name'
+    assert calibs.user_slits is None, 'No user slit selection should be set'
 
 
 def test_dither_meta_science_only():
