@@ -238,7 +238,6 @@ class WaveTilts(calibframe.CalibFrame):
 
         Returns:
             int: index of slit corresponding to spat_id
-        TODO :: This code is a direct copy of the slits method (and only used in the function above.  Should be consolidated...
         """
         mtch = self.spat_id == spat_id
         return np.where(mtch)[0][0]

@@ -953,12 +953,16 @@ class FlatField:
             wcs_match (:obj:`bool`, optional):
                 Match the WCS of the flat-field images
         """
-        # Prepare the images to show, their names and their cuts
-        image_list = zip([self.mspixelflat, self.msillumflat, self.rawflatimg.image, self.flat_model],
-                         ['pixelflat', 'spat_illum', 'raw', 'model', 'spec_illum'],  # TODO: The spec_illum is missing?
-                         [(0.9, 1.1), (0.9, 1.1), None, None, (0.8, 1.2)],
-                         4 * [self.spat_flexure],
-                         )
+        # Prepare the images to show, their names and their cuts.  The relative
+        # spectral illumination is None, and is not shown, unless
+        # slit_illum_relative is set.
+        images = [
+            self.mspixelflat, self.msillumflat, self.rawflatimg.image, self.flat_model,
+            self.spec_illum
+        ]
+        names = ['pixelflat', 'spat_illum', 'raw', 'model', 'spec_illum']
+        cuts = [(0.9, 1.1), (0.9, 1.1), None, None, (0.8, 1.2)]
+        image_list = zip(images, names, cuts, len(images) * [self.spat_flexure], strict=True)
         show_flats(image_list, wcs_match=wcs_match, slits=self.slits, waveimg=self.waveimg)
 
     def fit(self, spat_illum_only=False, doqa=True, debug=False):
@@ -1670,7 +1674,11 @@ class FlatField:
                 pixels in the provided images are used**. For virtually
                 all practical purposes, this array should be provided.
             gpm (`numpy.ndarray`_):
-                TODO :: This parameter is not used -- I think this is a bug, and the GPM is not being updated from the call to this function?
+                The good-pixel mask of the image, with the same shape as
+                ``norm_spec``.  If the ``rej_sticky`` parameter is True, the
+                pixels rejected by the illumination-profile fit are removed
+                from this mask in place, so that they are also excluded from
+                the subsequent fits.
             debug (bool, optional):
                 If True, show plots useful for debugging.
 
