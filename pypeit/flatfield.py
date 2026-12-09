@@ -947,7 +947,7 @@ class FlatField:
 
     def show(self, wcs_match=True):
         """
-        Show all of the flat field products in ginga.
+        Show all the flat field products in ginga.
 
         Args:
             wcs_match (:obj:`bool`, optional):
