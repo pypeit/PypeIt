@@ -16,9 +16,11 @@ Breaking Changes
   ``sci_spat_flexure`` of the spec2d files, and the ``spat_flexure`` of the
   processed images, the processed calibration frames, and the tilts.  The
   alignment calibration frames (datamodel version 1.2.0) and the flat-field
-  calibration frames (``Flat``; datamodel version 1.2.1) now also store their
-  spatial flexure.  Processed files from previous versions should be
-  regenerated.
+  calibration frames (``Flat``; datamodel version 1.2.2) now also store their
+  spatial flexure.  The flat-field calibration frames also store the tweak of
+  the slit edges of the pixel and illumination flats
+  (``pixelflat_edge_tweak`` and ``illumflat_edge_tweak``).  Processed files
+  from previous versions should be regenerated.
 - The spectral-flexure keywords of the ``spec1d`` files
   (:class:`~pypeit.specobj.SpecObj`, datamodel version 1.1.15) have been
   renamed: ``FLEX_SHIFT_GLOBAL``, ``FLEX_SHIFT_LOCAL`` and ``FLEX_SHIFT_TOTAL``
@@ -338,4 +340,16 @@ Bug Fixes
 - ``run_pypeit --show``: the relative spectral illumination image
   (``spec_illum``) of a flat field is now shown with the other flat-field
   images, when it is computed (``slit_illum_relative = True``).
+- The spatial illumination profile of a flat field is now always evaluated at
+  the slit edges it was fit with.  When the pixel and illumination flats are
+  different frames and the slit edges are tweaked (``tweak_slits``), the slit
+  edges saved with the slits are those of the illumination flat, and the
+  profile of the pixel flat (e.g., shown by ``pypeit_chk_flats``) was evaluated
+  at these edges instead of its own.
+- The fine correction of the spatial illumination profile
+  (``slit_illum_finecorr``) is now checked for each slit.  Previously, the
+  fine correction of a flat was not used for any slit if its first slit had no
+  fine correction (e.g., because it is masked), and the illumination profile
+  of any other slit without a fine correction (e.g., because its fit failed)
+  was set to NaN.  A slit without a fine correction is now not corrected.
 

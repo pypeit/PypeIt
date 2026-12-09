@@ -61,7 +61,9 @@ class FlatImages(calibframe.CalibFrame):
     # NOTE: Bumped to 1.2.0 when the nested spatial B-spline models changed
     # from pypeit.bspline.bspline.bspline to BSplineContainer.  Bumped to 1.2.1
     # when the spatial flexure of the pixel and illumination flats was added.
-    version = '1.2.1'
+    # Bumped to 1.2.2 when the slit-edge tweaks of the pixel and illumination
+    # flats were added.
+    version = '1.2.2'
 
     # Calibration frame attributes
     calib_type = 'Flat'
@@ -93,13 +95,14 @@ class FlatImages(calibframe.CalibFrame):
                                                 'spat_flexure[i,0] is the spatial shift of the left '
                                                 'edge of slit i and spat_flexure[i,1] is the spatial '
                                                 'shift of the right edge of slit i.'),
+                 'pixelflat_edge_tweak': dict(otype=np.ndarray, atype=np.floating,
+                                              descr='Shift, in spatial pixels, of the slit edges '
+                                                    'of the pixelflat spatial b-splines relative '
+                                                    'to the initial slit edges (0 if the edges '
+                                                    'were not tweaked).  Shape is (nslits, 2), '
+                                                    'for the left and right edge of each slit.'),
                  'illumflat_raw': dict(otype=np.ndarray, atype=np.floating,
                                        descr='Processed, combined illum flats'),
-                 # TODO : RJC thinks we should store the initial and tweaked slit edges. At the moment, we don't
-                 #  store any knowledge if the spatial b-splines are generated with initial or tweaked edges. This
-                 #  is a concern if we generate the fit2illumflat with initial=True, but the spatial b-splines were
-                 #  generated with tweaked edges. Same is true for the pixelflat_spat_bsplines, but that is not as
-                 #  big an issue.
                  'illumflat_spat_bsplines': dict(otype=np.ndarray, atype=BSplineContainer,
                                                  descr='B-spline models for illum flat; see '
                                                        ':class:`~pypeit.core.bspline.containers.BSplineContainer`'),
@@ -114,13 +117,20 @@ class FlatImages(calibframe.CalibFrame):
                                                 'spat_flexure[i,0] is the spatial shift of the left '
                                                 'edge of slit i and spat_flexure[i,1] is the spatial '
                                                 'shift of the right edge of slit i.'),
+                 'illumflat_edge_tweak': dict(otype=np.ndarray, atype=np.floating,
+                                              descr='Shift, in spatial pixels, of the slit edges '
+                                                    'of the illumflat spatial b-splines relative '
+                                                    'to the initial slit edges (0 if the edges '
+                                                    'were not tweaked).  Shape is (nslits, 2), '
+                                                    'for the left and right edge of each slit.'),
                  'spat_id': dict(otype=np.ndarray, atype=np.integer, descr='Slit spat_id')}
 
     def __init__(self, pixelflat_raw=None, pixelflat_norm=None, pixelflat_bpm=None,
                  pixelflat_model=None, pixelflat_spat_bsplines=None, pixelflat_finecorr=None,
                  pixelflat_spec_illum=None, pixelflat_waveimg=None, pixelflat_spat_flexure=None,
-                 illumflat_raw=None, illumflat_spat_bsplines=None, illumflat_bpm=None,
-                 illumflat_finecorr=None, illumflat_spat_flexure=None, PYP_SPEC=None, spat_id=None):
+                 pixelflat_edge_tweak=None, illumflat_raw=None, illumflat_spat_bsplines=None,
+                 illumflat_bpm=None, illumflat_finecorr=None, illumflat_spat_flexure=None,
+                 illumflat_edge_tweak=None, PYP_SPEC=None, spat_id=None):
         # Parse
         args, values = utils.init_arg_values()
         d = dict([(k,values[k]) for k in args[1:]])
@@ -137,6 +147,12 @@ class FlatImages(calibframe.CalibFrame):
         if self.illumflat_spat_bsplines is not None and len(self.illumflat_spat_bsplines) > 0:
             if len(self.spat_id) != len(self.illumflat_spat_bsplines):
                 raise PypeItError("Illumflat Bsplines are out of sync with the slit IDs")
+        for key in ['pixelflat_edge_tweak', 'illumflat_edge_tweak']:
+            if self[key] is None or self.spat_id is None:
+                continue
+            if self[key].shape != (len(self.spat_id), 2):
+                raise PypeItError(f'{key} has shape {self[key].shape}, but should be '
+                                  f'({len(self.spat_id)}, 2).')
 
     def is_synced(self, slits):
         """
@@ -322,6 +338,52 @@ class FlatImages(calibframe.CalibFrame):
         log.warning("pixelflat has no BPM - using the illumflat BPM")
         return self.illumflat_bpm
 
+    def _spat_bspline_frametype(self, frametype='illum', finecorr=False):
+        """
+        Select the flat that provides the spatial bspline fits.
+
+        A flat provides fine corrections if any of its slits has one; a slit
+        without a fine correction (e.g., because it is masked) is not corrected
+        (see :func:`fit2illumflat`).
+
+        Args:
+            frametype (:obj:`str`, optional):
+                The requested flat.  Must be either 'illum' for the
+                illumination flat or 'pixel' for the pixel flat.  If the
+                requested flat has no fits, the other flat is selected.
+            finecorr (:obj:`bool`, optional):
+                If True, select the flat for the fine correction bsplines;
+                otherwise, select the flat for the zeroth order correction.
+
+        Returns:
+            :obj:`str`: The selected flat, ``'pixel'`` or ``'illum'``.  None if
+            neither flat has the requested fits.
+        """
+        if finecorr:
+            fctxt = 'fine correction to the '
+            has_pixel, has_illum = [
+                fits is not None and any(fit.xval is not None for fit in fits)
+                for fits in [self.pixelflat_finecorr, self.illumflat_finecorr]
+            ]
+        else:
+            fctxt = ''
+            has_pixel = self.pixelflat_spat_bsplines is not None
+            has_illum = self.illumflat_spat_bsplines is not None
+        # Ensure that at least one has been generated
+        if not has_pixel and not has_illum:
+            log.warning(f'FlatImages contains no {fctxt}spatial bspline fit.')
+            return None
+        # Now return the requested case
+        if frametype == 'illum':
+            if has_illum:
+                return 'illum'
+            log.warning(f'illumflat has no {fctxt}spatial bspline fit - using the pixelflat.')
+            return 'pixel'
+        if has_pixel:
+            return 'pixel'
+        log.warning(f'pixelflat has no {fctxt}spatial bspline fit - using the illumflat.')
+        return 'illum'
+
     def get_spat_bsplines(self, frametype='illum', finecorr=False):
         """
         Grab a list of bspline fits
@@ -336,41 +398,61 @@ class FlatImages(calibframe.CalibFrame):
 
         Returns:
             :obj:`list`: The selected list of spatial bsplines.  Can be None if
-            the requested data (or the fall-back) do not exist.
+            the requested data (or the fall-back) do not exist.  A flat has
+            fine corrections if any of its slits has one.
         """
-        # Decide if the finecorrection splines are needed, or the zeroth order correction
-        if finecorr:
-            fctxt = 'fine correction to the '
-            pixel_bsplines = self.pixelflat_finecorr
-            illum_bsplines = self.illumflat_finecorr
-            # Do a quick check if no data exist
-            if pixel_bsplines is not None and pixel_bsplines[0].xval is None:
-                pixel_bsplines = None
-            if illum_bsplines is not None and illum_bsplines[0].xval is None:
-                illum_bsplines = None
-        else:
-            fctxt = ''
-            pixel_bsplines = self.pixelflat_spat_bsplines
-            illum_bsplines = self.illumflat_spat_bsplines
-        # Ensure that at least one has been generated
-        if pixel_bsplines is None and illum_bsplines is None:
-            log.warning(f'FlatImages contains no {fctxt}spatial bspline fit.')
+        _frametype = self._spat_bspline_frametype(frametype=frametype, finecorr=finecorr)
+        if _frametype is None:
             return None
-        # Now return the requested case, checking for None
-        if frametype == 'illum':
-            if illum_bsplines is not None:
-                return illum_bsplines
-            log.warning(f'illumflat has no {fctxt}spatial bspline fit - using the pixelflat.')
-            return pixel_bsplines
-        if pixel_bsplines is not None:
-            return pixel_bsplines
-        log.warning(f'pixelflat has no {fctxt}spatial bspline fit - using the illumflat.')
-        return illum_bsplines
+        return self[f'{_frametype}flat_finecorr'] if finecorr \
+                    else self[f'{_frametype}flat_spat_bsplines']
 
-    def fit2illumflat(self, slits, frametype='illum', finecorr=False, initial=False,
-                      spat_flexure=None):
+    def _bspline_slits(self, slits, frametype):
+        """
+        Return the slits with the edges of the spatial bsplines of one flat.
+
+        The spatial bsplines of a flat are fit in the coordinate of its own slit
+        edges: the initial edges plus its tweak (``pixelflat_edge_tweak`` or
+        ``illumflat_edge_tweak``).  The tweaked edges of ``slits`` are those of
+        the last flat that was fit, and the pixel and illumination flats can
+        have different tweaks.
+
+        Args:
+            slits (:class:`~pypeit.slittrace.SlitTraceSet`):
+                Definition of the slit edges
+            frametype (:obj:`str`):
+                The flat, either 'illum' or 'pixel'.
+
+        Returns:
+            :class:`~pypeit.slittrace.SlitTraceSet`: A shallow copy of
+            ``slits``, with its tweaked edges set to the initial edges plus the
+            tweak of the selected flat.  If the flat has no tweak, ``slits`` is
+            returned, so that its tweaked edges are used.
+        """
+        edge_tweak = self[f'{frametype}flat_edge_tweak']
+        if edge_tweak is None:
+            return slits
+        if edge_tweak.shape != (slits.nslits, 2):
+            raise PypeItError(f'The {frametype}flat edge tweak has shape {edge_tweak.shape}, but '
+                              f'should be ({slits.nslits}, 2).')
+        _slits = copy.copy(slits)
+        # NOTE: This is the same arithmetic as in FlatField.fit, so that these
+        # edges are identical to the tweaked edges of the flat.
+        _slits.left_tweak = slits.left_init + edge_tweak[None,:,0]
+        _slits.right_tweak = slits.right_init + edge_tweak[None,:,1]
+        return _slits
+
+    def fit2illumflat(self, slits, frametype='illum', finecorr=False, spat_flexure=None):
         """
         Construct the model flat using the spatial bsplines.
+
+        The bsplines of a flat are fit in the coordinate of its own slit edges:
+        the initial edges plus its tweak (``pixelflat_edge_tweak`` or
+        ``illumflat_edge_tweak``).  They are evaluated at these edges, shifted
+        by the spatial flexure of the frame, and not at the tweaked edges of
+        ``slits``, which are those of the last flat that was fit (the pixel and
+        illumination flats can have different tweaks).  If the flat has no
+        tweak, the tweaked edges of ``slits`` are used.
 
         Args:
             slits (:class:`~pypeit.slittrace.SlitTraceSet`):
@@ -380,9 +462,8 @@ class FlatImages(calibframe.CalibFrame):
                 version, or 'pixel' to return the pixelflat version.
             finecorr (bool, optional):
                 Return the fine correction bsplines (finecorr=True), or the
-                zeroth order correction (finecorr=False)
-            initial (bool, optional):
-                If True, the initial slit edges will be used
+                zeroth order correction (finecorr=False).  A slit without a
+                fine correction is not corrected (i.e., it is 1).
             spat_flexure (`numpy.ndarray`_, optional):
                 If provided, this is the shift, in spatial pixels, of the frame
                 you wish to calculate the tilts for (typically a science image),
@@ -404,27 +485,34 @@ class FlatImages(calibframe.CalibFrame):
                               f'({slits.nslits}, 2).  Cannot generate the illumination flat.')
         # Initialise the returned array
         illumflat = np.ones(self.shape, dtype=float)
-        # Load spatial bsplines
-        spat_bsplines = self.get_spat_bsplines(frametype=frametype, finecorr=finecorr)
+        # Select the flat that provides the spatial bsplines
+        _frametype = self._spat_bspline_frametype(frametype=frametype, finecorr=finecorr)
         # Check that the bsplines exist
-        if spat_bsplines is None:
+        if _frametype is None:
             if finecorr:
-                return np.ones(self.shape, dtype=float)
+                return illumflat
             raise PypeItError('Cannot continue without spatial bsplines.')
+        spat_bsplines = self[f'{_frametype}flat_finecorr'] if finecorr \
+                            else self[f'{_frametype}flat_spat_bsplines']
+        # The slits with the edges of these bsplines
+        _slits = self._bspline_slits(slits, _frametype)
 
         # Loop
         for slit_idx in range(slits.nslits):
             # Skip masked
             if slits.mask[slit_idx] != 0:
                 continue
+            # Skip a slit without a fine correction
+            if finecorr and spat_bsplines[slit_idx].xval is None:
+                continue
             # Create a slit ID image for the frame that corresponds to the input spat_flexure value
-            _slitid_img = slits.slit_img(slitidx=slit_idx, initial=initial, spat_flexure=_spat_flexure)
+            _slitid_img = _slits.slit_img(slitidx=slit_idx, initial=False,
+                                          spat_flexure=_spat_flexure)
             onslit = _slitid_img == slits.spat_id[slit_idx]
             # Generate the spatial coordinates at the input spatial flexure
-            spat_coo = slits.spatial_coordinate_image(slitidx=slit_idx,
-                                                      initial=initial,
-                                                      slitid_img=_slitid_img,
-                                                      spat_flexure=_spat_flexure)
+            spat_coo = _slits.spatial_coordinate_image(slitidx=slit_idx, initial=False,
+                                                       slitid_img=_slitid_img,
+                                                       spat_flexure=_spat_flexure)
             if finecorr:
                 spec_coo = np.where(onslit)[0] / (slits.nspec - 1)
                 illumflat[onslit] = spat_bsplines[slit_idx].eval(spat_coo[onslit], spec_coo)
@@ -784,6 +872,9 @@ class FlatField:
         self.flat_model = None      # Model flat
         self.list_of_spat_bsplines = None
         self.list_of_finecorr_fits = None
+        # Shift, in pixels, of the slit edges of the spatial b-splines relative
+        # to the initial slit edges; shape (nslits, 2).  Set by fit().
+        self.edge_tweak = None
         self.spat_illum_only = spat_illum_only
         self.spec_illum = None      # Relative spectral illumination image
         self.waveimg = None
@@ -904,6 +995,7 @@ class FlatField:
                               illumflat_finecorr=np.asarray(self.list_of_finecorr_fits),
                               illumflat_bpm=bpmflats,
                               illumflat_spat_flexure=self.spat_flexure,
+                              illumflat_edge_tweak=self.edge_tweak,
                               PYP_SPEC=self.spectrograph.name,
                               spat_id=self.slits.spat_id)
 
@@ -916,6 +1008,7 @@ class FlatField:
                           pixelflat_bpm=bpmflats, pixelflat_spec_illum=self.spec_illum,
                           pixelflat_waveimg=self.waveimg,
                           pixelflat_spat_flexure=self.spat_flexure,
+                          pixelflat_edge_tweak=self.edge_tweak,
                           PYP_SPEC=self.spectrograph.name, spat_id=self.slits.spat_id)
 
     def build_mask(self):
@@ -1073,6 +1166,9 @@ class FlatField:
             self.list_of_spat_bsplines = [BSplineContainer(None) for all in self.slits.spat_id]
         if self.list_of_finecorr_fits is None:
             self.list_of_finecorr_fits = [fitting.PypeItFit(None) for all in self.slits.spat_id]
+        # The shift of the slit edges relative to the initial edges (0 unless
+        # the edges are tweaked below)
+        self.edge_tweak = np.zeros((self.slits.nslits, 2), dtype=float)
 
         # Set parameters (for convenience;
         spec_samp_fine = self.flatpar['spec_samp_fine']
@@ -1385,14 +1481,21 @@ class FlatField:
 
             if tweak_slits:
                 # TODO: Should the tweak be based on the bspline fit?
-                left_thresh, left_shift, self.slits.left_tweak[:,slit_idx], right_thresh, \
-                    right_shift, self.slits.right_tweak[:,slit_idx] \
+                left_thresh, left_shift, self.edge_tweak[slit_idx,0], right_thresh, \
+                    right_shift, self.edge_tweak[slit_idx,1] \
                         = self.tweak_slit_edges(self.slits.left_init[:,slit_idx],
                                                 self.slits.right_init[:,slit_idx],
                                                 spat_coo_data, spat_flat_data,
                                                 method=tweak_method,
                                                 thresh=tweak_slits_thresh,
                                                 maxfrac=tweak_slits_maxfrac, debug=debug)
+                # The tweak shifts each edge by a constant number of pixels.
+                # FlatImages.fit2illumflat evaluates the spatial b-splines at
+                # these same edges.
+                self.slits.left_tweak[:,slit_idx] \
+                        = self.slits.left_init[:,slit_idx] + self.edge_tweak[slit_idx,0]
+                self.slits.right_tweak[:,slit_idx] \
+                        = self.slits.right_init[:,slit_idx] + self.edge_tweak[slit_idx,1]
                 # TODO: Because the padding doesn't consider adjacent
                 #  slits, calling slit_img for individual slits can be
                 #  different from the result when you construct the
@@ -1890,6 +1993,7 @@ class FlatField:
                                illumflat_finecorr=np.asarray(self.list_of_finecorr_fits),
                                illumflat_bpm=bpmflats, PYP_SPEC=self.spectrograph.name,
                                illumflat_spat_flexure=self.spat_flexure,
+                               illumflat_edge_tweak=self.edge_tweak,
                                spat_id=self.slits.spat_id)
         # Divide by the spatial profile
         spat_illum = tmp_flats.fit2illumflat(self.slits, frametype='illum', finecorr=False,
@@ -2020,13 +2124,15 @@ class FlatField:
             tuple: Returns six objects:
 
                 - The threshold used to set the left edge
-                - The fraction of the slit that the left edge is shifted to the
-                  right
-                - The adjusted left edge
+                - The fraction of the slit that the left edge is shifted (see
+                  the function of the selected ``method``)
+                - The shift of the left edge, in pixels (positive to the
+                  right); the adjusted left edge is ``left`` plus this shift
                 - The threshold used to set the right edge
-                - The fraction of the slit that the right edge is shifted to the
-                  left
-                - The adjusted right edge
+                - The fraction of the slit that the right edge is shifted
+                  (see the function of the selected ``method``)
+                - The shift of the right edge, in pixels (positive to the
+                  right); the adjusted right edge is ``right`` plus this shift
 
         """
         # Tweak the edges via the specified method

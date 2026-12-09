@@ -544,11 +544,12 @@ class BuildWaveTilts:
 
         all_fit_dict and all_trace_dict are filled in place.
 
-        TODO: Flexure can now be performed on left and right slit edges. It no longer makes
-         sense to fit the tilts relative to the slit centre. This will be a small correction,
-         but we should fit the tilts relative to the left and right edges. We need to fit
-         pixels on a small from 0-1, instead of absolute pixel difference from the slit centre
-         divided by (nspat-1).
+        The tilts are fit as a function of the detector coordinates of the
+        tilt frame.  A spatial flexure of another frame, including a different
+        flexure of the left and right slit edges, is accounted for when the
+        tilts are evaluated: each pixel is evaluated at the position in the
+        tilt frame that has the same fractional position along the slit (see
+        :func:`~pypeit.core.tracewave.fit2tilts_prepareSlit`).
 
         Args:
             trc_tilt_dict (dict): Contains information from tilt tracing
