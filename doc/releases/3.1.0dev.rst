@@ -324,4 +324,7 @@ Bug Fixes
 - Spectral flexure was not previously included when generating a wavelength
   image for a spec2d file during ``global_skysub``. This caused a multiple
   correction to the spectral flexure, and only affected IFU data reduction.
+- ``run_pypeit --show``: the relative spectral illumination image
+  (``spec_illum``) of a flat field is now shown with the other flat-field
+  images, when it is computed (``slit_illum_relative = True``).
 
