@@ -73,6 +73,16 @@ class RawImage:
             Mosaic/Detector characteristics
         rawimage (`numpy.ndarray`_):
             The raw, not trimmed or reoriented, image data for the detector(s).
+            Undefined (non-finite) raw values are replaced by 0; see
+            :attr:`raw_undef`.
+        raw_undef (`numpy.ndarray`_):
+            Boolean array flagging pixels with undefined (non-finite) values in
+            the raw image data.  Note that FITS ``BLANK`` values are ignored
+            when reading raw data (see :func:`~pypeit.io.fits_open`), so they
+            are *not* flagged.  This array is trimmed, reoriented, and mosaiced
+            along with :attr:`image`.  The flagged pixels are excluded from the
+            overscan statistics and flagged as ``BPM`` and ``IS_NAN`` in the
+            processed image.
         hdu (`astropy.io.fits.HDUList`_):
             The full list of HDUs provided by :attr:`filename`.
         exptime (:obj:`float`):
@@ -152,6 +162,19 @@ class RawImage:
             self.rawimage = np.expand_dims(self.rawimage, 0)
             self.rawdatasec_img = np.expand_dims(self.rawdatasec_img, 0)
             self.oscansec_img = np.expand_dims(self.oscansec_img, 0)
+
+        # Identify undefined (non-finite) raw pixel values.  These pixels are
+        # given a finite placeholder value (0), excluded from the overscan
+        # statistics, and flagged as bad pixels (BPM and IS_NAN) in the
+        # processed image.  NOTE: FITS BLANK values are ignored when reading
+        # raw data (see io.fits_open), so they are not flagged here.
+        self.raw_undef = np.logical_not(np.isfinite(self.rawimage))
+        if np.any(self.raw_undef):
+            log.warning(
+                f'{np.sum(self.raw_undef)} raw pixel values in {os.path.basename(self.filename)} '
+                'are undefined (not finite); these will be masked.'
+            )
+            self.rawimage = np.where(self.raw_undef, 0., self.rawimage)
 
         # Grab items from rawImage (for convenience and for processing)
         #   Could just keep rawImage in the object, if preferred
@@ -361,7 +384,8 @@ class RawImage:
                     raise PypeItError(f'Cannot estimate readnoise for amplifier {amp+1}.  Raw image '
                                'has no overscan region!')
                 gain = 1. if self.steps['apply_gain'] else self.detector[i]['gain'][amp]
-                biaspix = self.image[i,self.oscansec_img[i]==amp+1] * gain
+                indx = (self.oscansec_img[i] == amp+1) & np.logical_not(self.raw_undef[i])
+                biaspix = self.image[i,indx] * gain
                 self.ronoise[i,amp] = stats.sigma_clipped_stats(biaspix, sigma=5)[-1]
                 log.info(f'Estimated readnoise of amplifier {amp+1} = '
                           f'{self.ronoise[i,amp]:.3f} e-')
@@ -616,9 +640,6 @@ class RawImage:
         if self.par['orient']:
             self.orient()
 
-        # Artificial spatial flexure for testing - remove before mering
-        # self.image = np.roll(self.image, 4, axis=2)
-
         #   - Check the shape of the bpm
         if self.bpm.shape != self.image.shape:
 
@@ -644,7 +665,13 @@ class RawImage:
                       'various frames.  Recreating BPM specifically for this frame '
                       f'({os.path.basename(self.filename)}) and assuming the difference in the '
                       'binning will be handled later in the code.')
-            
+
+        #   - Include pixels with undefined raw values in the bad-pixel mask.
+        #     NOTE: This creates a new array so that a BPM provided by the
+        #     caller is not altered.
+        if np.any(self.raw_undef):
+            self._bpm = np.logical_or(self.bpm, self.raw_undef).astype(self.bpm.dtype)
+
         #   - Subtract processed bias
         if self.par['use_biasimage']:
             # Bias frame.  Shape and orientation must match *processed* image,.
@@ -737,6 +764,11 @@ class RawImage:
             pypeitImage.build_crmask(self.par)
 
         pypeitImage.build_mask(saturation='default', mincounts='default')
+        # Flag pixels with undefined raw values (these are also included in the
+        # BPM; see above)
+        pypeitImage.update_mask(
+            'IS_NAN', indx=self.raw_undef[0] if self.nimg == 1 else self.raw_undef
+        )
         if flat_bpm is not None:
             pypeitImage.update_mask('BADSCALE', indx=flat_bpm)
 
@@ -790,7 +822,9 @@ class RawImage:
 
         This is a simple wrapper for
         :func:`~pypeit.core.flexure.spat_flexure_shift`.  The shift is measured
-        relative to the initial (traced) slit edges.
+        relative to the initial (traced) slit edges.  A QA plot of the slit
+        edges, before and after the shift, is written for both a measured and a
+        manual spatial flexure.
 
         Args:
             slits (:class:`~pypeit.slittrace.SlitTraceSet`):
@@ -829,22 +863,24 @@ class RawImage:
                 log.warning('Cannot calculate spatial flexure without slits - assuming no spatial flexure.')
             return None
 
+        # Get the filename for the QA, which is generated for both a measured
+        # and a manual spatial flexure, so that the user can check either
+        root = outputfiles.strip_raw_extension(self.filename, self.spectrograph.allowed_extensions)
+        basename = f'{root}_{self.spectrograph.get_det_name(self.det)}'
+        outdir = None if slits.calib_dir is None else str(Path(slits.calib_dir).parent)
+        qa_outfile = qa.set_qa_filename(basename, 'spat_flexure_qa_corr', out_dir=outdir)
+
         # First check for manual flexure
-        qa_outfile = None
-        if not np.ma.is_masked(manual_spat_flexure):
+        manual = not np.ma.is_masked(manual_spat_flexure)
+        if manual:
             log.info(f'Adopting a manual spatial flexure of {manual_spat_flexure} pixels')
             spat_flexure = np.full((slits.nslits, 2), np.float64(manual_spat_flexure))
         else:
-            # get filename for QA
-            root = outputfiles.strip_raw_extension(self.filename, self.spectrograph.allowed_extensions)
-            basename = f'{root}_{self.spectrograph.get_det_name(self.det)}'
-            outdir = str(Path(slits.calib_dir).parent) if slits.calib_dir is not None else None
-            qa_outfile = qa.set_qa_filename(basename, 'spat_flexure_qa_corr', out_dir=outdir)
             # Now compute the spatial flexure shift.  NOTE: This is relative to
             # the initial (traced) slit edges, which are the edges of the slits
             # in the image; the tweaked edges are defined by the slit
             # illumination profile, and can be inset by a few pixels.
-            spat_flexure, flexure_gpm \
+            spat_flexure, spat_flexure_gpm \
                     = flexure.spat_flexure_shift(self.image[0], slits, bpm=self._bpm[0],
                                                  method=self.par['spat_flexure_method'],
                                                  maxlag=self.par['spat_flexure_maxlag'],
@@ -858,45 +894,44 @@ class RawImage:
         # measured spatial flexure).  A manual value is used as is, and there
         # is nothing to fit if the spatial flexure was not measured for any
         # slit edge (e.g. because the slit edges were not detected).
-        if self.par['spat_flexure_polyord'] is None or not np.ma.is_masked(manual_spat_flexure) \
-                or not np.any(flexure_gpm):
+        if self.par['spat_flexure_polyord'] is None or manual or not np.any(spat_flexure_gpm):
             _spat_flexure = spat_flexure
         else:
             left, right, _ = slits.select_edges(initial=True, pad=-slits.get_pad())
             slit_cen = 0.5 * (left + right)[left.shape[0] // 2, :]
             _spat_flexure = self.spectrograph.spatial_flexure(spat_flexure,
                                                               polyord=self.par['spat_flexure_polyord'],
-                                                              slit_cen=slit_cen, gpm=flexure_gpm)
+                                                              slit_cen=slit_cen, gpm=spat_flexure_gpm)
 
         # Print the flexure values
         if np.all(_spat_flexure == _spat_flexure[0, 0]):
-            log.info(f'Spatial flexure: {_spat_flexure[0, 0]} pixels')
+            log.info(f'Spatial flexure: {utils.format_float(_spat_flexure[0, 0], ".3f")} pixels')
         else:
             # Print the flexure values for each slit separately
             for slit in range(_spat_flexure.shape[0]):
+                left, right = [utils.format_float(f, '.2f') for f in _spat_flexure[slit]]
                 if _spat_flexure[slit, 0] == _spat_flexure[slit, 1]:
-                    log.info(f'Spatial flexure (Slit {slits.spat_id[slit]}): '
-                             f'{_spat_flexure[slit, 0]:.2f} pixels')
+                    log.info(f'Spatial flexure (Slit {slits.spat_id[slit]}): {left} pixels')
                 else:
                     log.info(
-                        f'Spatial flexure (Slit {slits.spat_id[slit]}): '
-                        f'left={_spat_flexure[slit, 0]:.2f} pixels; '
-                        f'right={_spat_flexure[slit, 1]:.2f} pixels'
+                        f'Spatial flexure (Slit {slits.spat_id[slit]}): left={left} pixels; '
+                        f'right={right} pixels'
                     )
 
         # 2D plot
         if debug:
             # Display QA as a debug plot
-            qa.spat_flexure_qa(self.image[0], slits, _spat_flexure, gpm=np.logical_not(self._bpm[0]), vrange=self.par['spat_flexure_vrange'])
+            qa.spat_flexure_qa(
+                self.image[0], slits, _spat_flexure, gpm=np.logical_not(self._bpm[0]),
+                vrange=self.par['spat_flexure_vrange'], manual=manual
+            )
 
-        # Save QA to file
-        if qa_outfile is not None:
-            # Generate the QA plot
-            qa.spat_flexure_qa(self.image[0], slits, _spat_flexure,
-                               gpm=np.logical_not(self._bpm[0]),
-                               vrange=self.par['spat_flexure_vrange'],
-                               outfile=qa_outfile)
-            log.info(f"Generated QA plot for spatial flexure:\n{qa_outfile}")
+        # Save the QA to file
+        qa.spat_flexure_qa(
+            self.image[0], slits, _spat_flexure, gpm=np.logical_not(self._bpm[0]),
+            vrange=self.par['spat_flexure_vrange'], outfile=qa_outfile, manual=manual
+        )
+        log.info(f"Generated QA plot for spatial flexure:\n{qa_outfile}")
 
         self.steps[step] = True
         # Return
@@ -1007,7 +1042,8 @@ class RawImage:
         from high (left) to low (right).
         
         This edits :attr:`image`, :attr:`rn2img` (if it exists),
-        :attr:`proc_var` (if it exists), and :attr:`datasec_img` in place.
+        :attr:`proc_var` (if it exists), :attr:`datasec_img`, and
+        :attr:`raw_undef` in place.
 
         Args:
             force (:obj:`bool`, optional):
@@ -1030,6 +1066,9 @@ class RawImage:
                                       for d,i in zip(self.detector, self.proc_var)])
         self.datasec_img = np.array([self.spectrograph.orient_image(d, i)
                                      for d,i in zip(self.detector, self.datasec_img)])
+        self.raw_undef = np.array([
+            self.spectrograph.orient_image(d, i) for d,i in zip(self.detector, self.raw_undef)
+        ])
         self.steps[step] = True
 
     def subtract_bias(self, bias_image, force=False):
@@ -1205,9 +1244,9 @@ class RawImage:
             # subtraction.
             _os_img[i], var[i] = procimg.subtract_overscan(
                 self.image[i], self.datasec_img[i], self.oscansec_img[i],
-                method=self.par['overscan_method'],
-                params=self.par['overscan_par'],
-                var=None if self.rn2img is None else self.rn2img[i])
+                method=self.par['overscan_method'], params=self.par['overscan_par'],
+                var=None if self.rn2img is None else self.rn2img[i], bpm=self.raw_undef[i]
+            )
         self.image = np.array(_os_img)
         # Parse the returned value
         if self.rn2img is not None:
@@ -1449,7 +1488,8 @@ class RawImage:
         Trim image attributes to include only the science data.
         
         This edits :attr:`image`, :attr:`rn2img` (if it exists),
-        :attr:`proc_var` (if it exists), and :attr:`datasec_img` in place.
+        :attr:`proc_var` (if it exists), :attr:`datasec_img`, and
+        :attr:`raw_undef` in place.
 
         Args:
             force (:obj:`bool`, optional):
@@ -1475,6 +1515,9 @@ class RawImage:
         if self.proc_var is not None:
             self.proc_var = np.array([procimg.trim_frame(p, d < 1)
                                       for p, d in zip(self.proc_var, self.datasec_img)])
+        self.raw_undef = np.array([
+            procimg.trim_frame(u, d < 1) for u, d in zip(self.raw_undef, self.datasec_img)
+        ])
         # NOTE: This must be done last because the untrimmed image is used for
         # deciding what to trim!
         self.datasec_img = np.array([procimg.trim_frame(d, d < 1) for d in self.datasec_img])
@@ -1491,11 +1534,12 @@ class RawImage:
         Construction of the mosaic(s) must be done *after* the images have been
         trimmed and oriented to follow the ``PypeIt`` convention.
 
-        This function remaps ``image``, ``datasec_img``, ``rn2img``, ``dark``,
-        ``dark_var``, ``proc_var``, and ``base_var``.  These are all originally
-        calculated in the native detector frame.  Because ``img_scale`` is only
-        related to the flat-field images, it is not remapped because these
-        images are always processed in the mosaic frame.
+        This function remaps ``image``, ``datasec_img``, ``raw_undef``,
+        ``rn2img``, ``dark``, ``dark_var``, ``proc_var``, and ``base_var``.
+        These are all originally calculated in the native detector frame.
+        Because ``img_scale`` is only related to the flat-field images, it is
+        not remapped because these images are always processed in the mosaic
+        frame.
         """
         if self.nimg == 1:
             # NOTE: This also catches cases where the mosaicing has already been
@@ -1540,6 +1584,15 @@ class RawImage:
         # contributions when creating the image mosaic and when mosaicing the
         # detector bpms.  The `_img_npix` equivalent for the other mosaics
         # (e.g., the rn2img mosaic) should be identical.
+
+        # Transform the mask of undefined raw pixels.  Pixels without any
+        # contribution from the original images are flagged by the BPM, not
+        # this mask.
+        self.raw_undef, *_ = build_image_mosaic(
+            self.raw_undef.astype(float), _tforms, mosaic_shape=shape, order=self.mosaic.msc_ord
+        )
+        self.raw_undef[_img_npix < 1] = 0.
+        self.raw_undef = np.expand_dims(np.round(self.raw_undef).astype(bool), 0)
 
         # Get the pixels associated with each amplifier
         self.datasec_img = build_image_mosaic(self.datasec_img.astype(float), _tforms,

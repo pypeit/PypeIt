@@ -2,6 +2,8 @@
 Module to run tests on simple fitting routines for arrays
 """
 
+from types import SimpleNamespace
+
 import numpy as np
 
 import pytest
@@ -14,6 +16,7 @@ from pypeit.spectrographs.util import load_spectrograph
 from pypeit import dataPaths
 from pypeit.core.wavecal import autoid
 from pypeit import onespec
+from pypeit.par import pypeitpar
 
 from IPython import embed
 
@@ -31,6 +34,45 @@ def test_flex_shift():
     flex_dict = flexure.spec_flexure_shift(obj_spec, sky_file=arx_file, mxshft=60)
 
     assert np.abs(flex_dict['spec_flexure'] - 43.5) < 0.1
+
+
+def test_spec_flexure_slit_global_boxcar(monkeypatch):
+    """
+    The sky spectrum used for the global spectral flexure is extracted with a
+    boxcar of radius ``boxcar_radius`` (arcsec), converted to binned pixels.
+    """
+    nspec, nspat, spat_id = 50, 100, 50
+    platescale, binning, boxcar_radius = 0.135, '1,2', 1.5
+    # One slit, covering spatial pixels 20-79, with a uniform sky of one count
+    # per pixel
+    slitmask = np.full((nspec, nspat), -1, dtype=int)
+    slitmask[:,20:80] = spat_id
+    waveimg = np.where(slitmask == spat_id, 4000. + np.arange(nspec)[:,None], 0.)
+    global_sky = np.ones((nspec, nspat))
+    sciImg = SimpleNamespace(
+        image=global_sky.copy(), ivar=np.ones((nspec, nspat)),
+        detector=SimpleNamespace(binning=binning, platescale=platescale),
+        select_flag=lambda invert=False: np.full((nspec, nspat), invert)
+    )
+    slits = SimpleNamespace(
+        nslits=1, nspec=nspec, spat_id=np.array([spat_id]), slitord_id=np.array([spat_id])
+    )
+    par = pypeitpar.PypeItPar()
+    par['reduce']['extraction']['boxcar_radius'] = boxcar_radius
+    # Return the extracted sky spectra instead of measuring the flexure
+    monkeypatch.setattr(flexure, 'spec_flexure_slit', lambda *args, **kwargs: kwargs['slit_specs'])
+
+    slit_specs = flexure.spec_flexure_slit_global(
+        sciImg, waveimg, global_sky, par, slits, slitmask, np.full((nspec, 1), 50.),
+        np.array([True]), None, 'MultiSlit', 'DET01'
+    )
+
+    # The extracted sky is the sum of the sky over the full width of the boxcar
+    box_radius = boxcar_radius / (platescale * int(binning.split(',')[1]))
+    assert len(slit_specs) == 1, 'There should be one sky spectrum per slit'
+    assert slit_specs[0].flux.size == nspec, 'The sky spectrum should cover all spectral rows'
+    assert np.allclose(slit_specs[0].flux, 2*box_radius), \
+        'The sky should be extracted with a boxcar of radius boxcar_radius in binned pixels'
 
 
 def test_flex_image():
@@ -340,7 +382,7 @@ def test_spat_flexure_shift_detector_fallback(method):
         'Undetected slit edges should give no flexure'
 
 
-def test_reject_edge_flexure_outliers():
+def test_reject_edge_spat_flexure_outliers():
     # A smooth trend of the spatial flexure across the detector, with a
     # different trend for the left and right edges, small scatter, two
     # outliers, and an edge that was not refined
@@ -351,25 +393,36 @@ def test_reject_edge_flexure_outliers():
     delta = truth + rng.normal(0, 0.02, truth.shape)
     delta[4, 0] += 1.5
     delta[9, 1] -= 0.8
-    delta[2, 1] = np.nan
-    new, rejected = flexure.reject_edge_flexure_outliers(delta, pos)
+    # The unrefined edge has a value that would be an outlier, but it is
+    # excluded by the mask
+    delta[2, 1] = 5.
+    gpm = np.ones(delta.shape, dtype=bool)
+    gpm[2, 1] = False
+    new, rejected = flexure.reject_edge_spat_flexure_outliers(delta, pos, gpm=gpm)
     assert np.array_equal(np.where(rejected), ([4, 9], [0, 1])), 'Wrong edges rejected'
     # The rejected edges are interpolated from the neighbouring edges on the same side
-    assert np.isclose(new[4, 0], 0.5 * (delta[3, 0] + delta[5, 0]), atol=1e-6)
-    assert np.isclose(new[9, 1], 0.5 * (delta[8, 1] + delta[10, 1]), atol=1e-6)
-    assert np.allclose(new[rejected], truth[rejected], atol=0.05)
-    # The other edges are unchanged, and unrefined edges stay unrefined
-    keep = np.logical_not(rejected) & np.isfinite(delta)
-    assert np.array_equal(new[keep], delta[keep]) and np.isnan(new[2, 1])
+    assert np.isclose(new[4, 0], 0.5 * (delta[3, 0] + delta[5, 0]), atol=1e-6), \
+        'Rejected left edge not interpolated from its neighbours'
+    assert np.isclose(new[9, 1], 0.5 * (delta[8, 1] + delta[10, 1]), atol=1e-6), \
+        'Rejected right edge not interpolated from its neighbours'
+    assert np.allclose(new[rejected], truth[rejected], atol=0.05), \
+        'Interpolated values should be close to the true trend'
+    # The other edges are unchanged, including the masked (unrefined) edge
+    keep = np.logical_not(rejected)
+    assert np.array_equal(new[keep], delta[keep]), 'Edges that are not rejected should not change'
+    assert new[2, 1] == 5. and not rejected[2, 1], 'The masked edge should be returned as is'
     # Differences smaller than the minimum tolerance are not rejected
     delta[4, 0] = truth[4, 0] + 0.2
     delta[9, 1] = truth[9, 1]
-    assert not np.any(flexure.reject_edge_flexure_outliers(delta, pos)[1])
+    assert not np.any(flexure.reject_edge_spat_flexure_outliers(delta, pos, gpm=gpm)[1]), \
+        'Differences below the minimum tolerance should not be rejected'
     # Too few edges on one side to reject outliers
-    few = np.full(delta.shape, np.nan)
-    few[:4] = delta[:4]
+    few = delta.copy()
     few[1, 0] += 2.
-    assert not np.any(flexure.reject_edge_flexure_outliers(few, pos)[1])
+    few_gpm = np.zeros(delta.shape, dtype=bool)
+    few_gpm[:4] = True
+    assert not np.any(flexure.reject_edge_spat_flexure_outliers(few, pos, gpm=few_gpm)[1]), \
+        'No edges should be rejected with fewer than min_edges edges on a side'
 
 
 @pytest.mark.parametrize('method', ['slit', 'edge'])
@@ -420,13 +473,13 @@ def _fractional_slit_image(slits, spat_flexure, offslit=1e6):
 
 def test_spat_flexure_remap():
     _, slits = _synthetic_slit_image(0., 0., nslit=2)
-    src_flexure = np.array([[1.3, 0.8], [1.3, 0.8]])
-    flexure_ = np.array([[-0.6, -0.2], [2.1, 2.4]])
-    src_img = _fractional_slit_image(slits, src_flexure)
-    expected = _fractional_slit_image(slits, flexure_, offslit=0.)
-    remap = flexure.spat_flexure_remap(src_img, slits, spat_flexure=flexure_,
-                                       src_spat_flexure=src_flexure)
-    onslit = slits.slit_img(pad=0, initial=True, spat_flexure=flexure_) != -1
+    src_spat_flexure = np.array([[1.3, 0.8], [1.3, 0.8]])
+    dst_spat_flexure = np.array([[-0.6, -0.2], [2.1, 2.4]])
+    src_img = _fractional_slit_image(slits, src_spat_flexure)
+    expected = _fractional_slit_image(slits, dst_spat_flexure, offslit=0.)
+    remap = flexure.spat_flexure_remap(src_img, slits, spat_flexure=dst_spat_flexure,
+                                       src_spat_flexure=src_spat_flexure)
+    onslit = slits.slit_img(pad=0, initial=True, spat_flexure=dst_spat_flexure) != -1
     # Off-slit pixels of the source image are never used for on-slit pixels
     assert np.all(remap[onslit] < 100.), 'Off-slit source pixels used in the remapped image'
     # Each pixel is mapped to the same fractional position across the slit,
@@ -438,20 +491,20 @@ def test_spat_flexure_remap():
     exact = onslit & (err < 1e-10)
     assert np.sum(exact) > 0.85 * np.sum(onslit), 'Pixels should be remapped by fractional position'
     assert np.all(err[onslit] < 0.05), 'Incorrect remapped values at the slit edges'
-    left, right, _ = slits.select_edges(initial=True, spat_flexure=flexure_, pad=0)
+    left, right, _ = slits.select_edges(initial=True, spat_flexure=dst_spat_flexure, pad=0)
     spec, spat = np.where(onslit & ~exact)
     dist = np.min(np.abs(np.concatenate([left[spec], right[spec]], axis=1) - spat[:, None]), axis=1)
     assert np.all(dist < 2.), 'Only the pixels at the slit edges should be approximate'
     # Off-slit pixels keep the input values
     assert np.array_equal(remap[~onslit], src_img[~onslit]), 'Off-slit pixels should not change'
     # Identical slits and flexure: nothing to remap
-    assert np.array_equal(flexure.spat_flexure_remap(src_img, slits, spat_flexure=src_flexure,
-                                                     src_spat_flexure=src_flexure), src_img)
+    assert np.array_equal(flexure.spat_flexure_remap(src_img, slits, spat_flexure=src_spat_flexure,
+                                                     src_spat_flexure=src_spat_flexure), src_img)
     # The flexure can also be included in the slit edges of the source frame
-    src_slits = SlitTraceSet(left_init=slits.left_init + src_flexure[None, :, 0],
-                             right_init=slits.right_init + src_flexure[None, :, 1],
+    src_slits = SlitTraceSet(left_init=slits.left_init + src_spat_flexure[None, :, 0],
+                             right_init=slits.right_init + src_spat_flexure[None, :, 1],
                              pypeline='MultiSlit', nspat=slits.nspat, PYP_SPEC='dummy')
-    assert np.allclose(flexure.spat_flexure_remap(src_img, slits, spat_flexure=flexure_,
+    assert np.allclose(flexure.spat_flexure_remap(src_img, slits, spat_flexure=dst_spat_flexure,
                                                   src_slits=src_slits), remap)
 
 

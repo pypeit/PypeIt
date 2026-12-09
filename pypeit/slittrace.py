@@ -66,7 +66,7 @@ class SlitTraceBitMask(BitMask):
         return ['SKIPFLATCALIB']
 
     @property
-    def exclude_for_flexure(self):
+    def exclude_for_spat_flexure(self):
         # Ignore these flags when performing a flexure calculation
         #  Currently they are *all* of the flags..
         return ['SHORTSLIT', 'BOXSLIT', 'USERIGNORE', 'BADWVCALIB', 'BADTILTCALIB', 'BADALIGNCALIB',
@@ -82,12 +82,6 @@ class SlitTraceSet(calibframe.CalibFrame):
     The datamodel attributes are:
 
     .. include:: ../include/class_datamodel_slittraceset.rst
-
-    Attributes:
-        left_flexure (`numpy.ndarray`_):
-            Convenient spot to hold flexure corrected left
-        right_flexure (`numpy.ndarray`_):
-            Convenient spot to hold flexure corrected right
     """
     calib_type = 'Slits'
     """Name for type of calibration frame."""
@@ -101,11 +95,6 @@ class SlitTraceSet(calibframe.CalibFrame):
     bitmask = SlitTraceBitMask()
     """
     Bit interpreter for slit masks.
-    """
-
-    internals = calibframe.CalibFrame.internals + ['left_flexure', 'right_flexure']
-    """
-    Attributes kept separate from the datamodel.
     """
 
     # Define the data model
@@ -398,7 +387,7 @@ class SlitTraceSet(calibframe.CalibFrame):
         return self
 
     def traced_edges(self):
-        """
+        r"""
         Flag the slit edges that were traced in the trace image, as opposed to
         inserted (e.g., by the left-right synchronization of the edges, or at
         the detector boundaries if no edges were found); see
@@ -723,16 +712,13 @@ class SlitTraceSet(calibframe.CalibFrame):
             left, right = self.left_init, self.right_init
 
         # Add in spatial flexure?
-        self.left_flexure = left.copy()
-        self.right_flexure = right.copy()
         if spat_flexure is not None:
-            for slit in range(self.nslits):
-                self.left_flexure[:,slit] += spat_flexure[slit, 0]
-                self.right_flexure[:,slit] += spat_flexure[slit, 1]
-            left, right = self.left_flexure, self.right_flexure
+            _spat_flexure = np.asarray(spat_flexure)
+            left = left + _spat_flexure[None,:,0]
+            right = right + _spat_flexure[None,:,1]
 
-        # Return
-        return left.copy()-_pad[0], right.copy()+_pad[1], self.mask.copy()
+        # Return (these are new arrays, not views of the stored edges)
+        return left - _pad[0], right + _pad[1], self.mask.copy()
 
     def slit_img(self, pad=None, slitidx=None, initial=False, spat_flexure=None, exclude_flag=None,
                  use_spatial=True, split_overlap=False):
@@ -1319,10 +1305,10 @@ class SlitTraceSet(calibframe.CalibFrame):
                 # The measured object position includes the spatial flexure,
                 # but the slit center predicted by the slitmask design does not.
                 # Shift the slit center by the spatial flexure of the slit.
-                slitcen_flexure = 0. if spat_flexure is None else np.mean(spat_flexure[this_slit])
+                slitcen_spat_flexure = 0. if spat_flexure is None else np.mean(spat_flexure[this_slit])
                 # Measured coordinates
                 offset = measured[ss] - (self.maskdef_slitcen + self.maskdef_offset - left_init)[specmid, this_slit][0] \
-                            - slitcen_flexure
+                            - slitcen_spat_flexure
                 new_obj_coord = obj_slit_coords[sidx].directional_offset_by(
                     np.radians(obj_slit_pa[sidx]), (offset*plate_scale)*units.arcsec)
                 # Assign

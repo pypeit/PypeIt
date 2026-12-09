@@ -5,7 +5,6 @@
 
 """
 import copy
-import warnings
 
 from IPython import embed
 from matplotlib import gridspec
@@ -20,6 +19,7 @@ from scipy import signal
 from pypeit import log
 from pypeit import onespec
 from pypeit import PypeItError
+from pypeit import utils
 from pypeit import wavemodel
 from pypeit.core import arc
 from pypeit.core import extract
@@ -30,7 +30,7 @@ from pypeit.core import trace
 from pypeit.core.wavecal import autoid
 
 
-def spat_flexure_edge_match(sci_edges, slits_edges, shift, tol=2):
+def spat_flexure_edge_match(sci_edges, slits_edges, spat_flexure, tol=2):
     """
     Calculate the fraction of the traced slit-edge pixels that coincide with
     an edge detected in an image, after shifting the traced edges by the
@@ -48,7 +48,7 @@ def spat_flexure_edge_match(sci_edges, slits_edges, shift, tol=2):
         slits_edges (`numpy.ndarray`_):
             Image of the traced slit edges, with the same format and shape
             as ``sci_edges``.
-        shift (:obj:`float`):
+        spat_flexure (:obj:`float`):
             The spatial flexure (in pixels) of the slits in the image,
             relative to the traced slits.
         tol (:obj:`int`, optional):
@@ -61,7 +61,7 @@ def spat_flexure_edge_match(sci_edges, slits_edges, shift, tol=2):
     ntrace = np.sum(slits_edges != 0)
     if ntrace == 0:
         return 0.
-    ishift = int(np.round(shift))
+    ishift = int(np.round(spat_flexure))
     nspat = slits_edges.shape[1]
     nmatch = 0
     for side in [-1, 1]:
@@ -155,13 +155,17 @@ def spat_flexure_shift(sciimg, slits, method="detector", bpm=None, maxlag=20, si
     by the detector boundary), the detector-level spatial flexure is biased,
     so it is replaced by the shifts of the refined traced edges (see below),
     for all methods.  If the peaks of the left- and right-edge
-    cross-correlations differ by more than 2.5 pixels, at least one of them is
-    spurious (e.g. because the edges of one side are poorly detected), and the
-    peak of the cross-correlation of all edges (left and right edges together,
-    penalising the matches of left with right edges) is used instead.  The
-    peak of each cross-correlation, and the fraction of the traced edge pixels
-    of each side that it matches (see :func:`spat_flexure_edge_match`), are
-    logged.
+    cross-correlations differ by more than 2.5 pixels, and fewer than
+    ``fallback_match_frac`` of the traced edge pixels of at least one side are
+    matched at its peak (see :func:`spat_flexure_edge_match`), at least one of
+    the peaks is spurious (e.g. because the edges of one side are poorly
+    detected), and the peak of the cross-correlation of all edges (left and
+    right edges together, penalizing the matches of left with right edges) is
+    used instead.  If both sides are clearly detected, the slits in the image
+    are narrower or wider than the traced slits, and the average of the two
+    peaks (the shift of the slit centers) is used, with a warning.  The peak
+    of each cross-correlation, and the fraction of the traced edge pixels of
+    each side that it matches, are logged.
 
     Args:
         sciimg (`numpy.ndarray`_):
@@ -230,7 +234,12 @@ def spat_flexure_shift(sciimg, slits, method="detector", bpm=None, maxlag=20, si
             :func:`spat_flexure_edge_match`), the slit edges are clearly
             visible (but too faint, or too irregular, to refine each edge),
             so the detector-level spatial flexure is adopted for all slit
-            edges, instead of no flexure.
+            edges, instead of no flexure.  Also used if the peaks of the left-
+            and right-edge cross-correlations are inconsistent (they differ by
+            more than 2.5 pixels): if at least this fraction of the traced
+            edge pixels of each side are matched at its peak, both peaks are
+            genuine, and their average is used; otherwise, the peak of the
+            cross-correlation of all edges is used.
         refine_max_rows (:obj:`int`, optional):
             Maximum number of spectral rows used to refine each slit edge;
             see :func:`~pypeit.core.trace.refine_edge`.  The rows are evenly
@@ -244,7 +253,7 @@ def spat_flexure_shift(sciimg, slits, method="detector", bpm=None, maxlag=20, si
             their (robust) scatter, or by more than ``outlier_min_tol``
             pixels if that is larger, are rejected, and their spatial
             flexure is interpolated from the other edges; see
-            :func:`reject_edge_flexure_outliers`.
+            :func:`reject_edge_spat_flexure_outliers`.
         outlier_min_tol (:obj:`float`, optional):
             Minimum difference (in pixels) for a refined slit edge to be
             rejected; see ``outlier_nsig``.
@@ -287,7 +296,7 @@ def spat_flexure_shift(sciimg, slits, method="detector", bpm=None, maxlag=20, si
     log.info("Measuring spatial flexure")
 
     # Slits excluded from the flexure calculation
-    bad_slits = slits.bitmask.flagged(slits.mask, and_not=slits.bitmask.exclude_for_flexure)
+    bad_slits = slits.bitmask.flagged(slits.mask, and_not=slits.bitmask.exclude_for_spat_flexure)
     # The slit edges (of the slits used to measure the flexure) that were
     # traced, as opposed to inserted (e.g. at the detector boundary).  Only
     # the traced edges can be expected to be visible in the image.
@@ -313,7 +322,7 @@ def spat_flexure_shift(sciimg, slits, method="detector", bpm=None, maxlag=20, si
     # edges.
     nopad = -slits.get_pad()
     slitmask = slits.slit_img(pad=nopad, initial=True,
-                              exclude_flag=slits.bitmask.exclude_for_flexure)
+                              exclude_flag=slits.bitmask.exclude_for_spat_flexure)
     onslits = slitmask != -1
 
     # The factor of 1000 is for the significance of detection below (sigdetect=1).
@@ -360,31 +369,15 @@ def spat_flexure_shift(sciimg, slits, method="detector", bpm=None, maxlag=20, si
     # Search window: +/- maxlag, padded on either side so that a peak close to +/- maxlag can
     # still be detected and fitted (see below)
     pad = 5
-    _lo, _hi = max(lag0 - maxlag - pad, 0), min(lag0 + maxlag + pad + 1, lags.size)
-    lags_max = lags[_lo:_hi]
-
-    def _xcorr_peak(xcorr):
-        """
-        Return the (centroided) lag of the peak of a cross-correlation, or NaN
-        if there is no peak, and whether the peak is beyond the search window.
-        """
-        xcorr_max = xcorr[_lo:_hi]
-        imax = np.argmax(xcorr_max)
-        if xcorr_max[imax] <= 0:
-            return np.nan, False
-        # NOTE: A peak beyond the search window (+/- maxlag) is rejected, because the
-        # cross-correlation has then most likely failed (or the flexure exceeds maxlag).
-        ww = slice(max(imax - 2, 0), min(imax + 3, xcorr_max.size))
-        wgt = np.clip(xcorr_max[ww], 0, None)
-        peak = np.sum(wgt * lags_max[ww]) / np.sum(wgt)
-        if np.abs(lags_max[imax]) > maxlag or np.abs(peak) > maxlag:
-            return np.nan, True
-        return peak, False
+    search = slice(max(lag0 - maxlag - pad, 0), min(lag0 + maxlag + pad + 1, lags.size))
 
     side_names = ['left', 'right']
     xcorr = [None, None]
     xcorr_all = None
-    side_flexure = np.full(2, np.nan)
+    # The peak of the cross-correlation of each side, whether it was found
+    # (within the search window), and whether it is beyond the search window
+    side_flexure = np.zeros(2, dtype=float)
+    measured = np.zeros(2, dtype=bool)
     side_beyond_maxlag = np.zeros(2, dtype=bool)
     # The fraction of the traced edge pixels of each side that are matched
     # (see spat_flexure_edge_match) at the peak of its cross-correlation
@@ -398,22 +391,42 @@ def spat_flexure_shift(sciimg, slits, method="detector", bpm=None, maxlag=20, si
         xcorr[i] = np.round(np.sum(signal.fftconvolve((sci_edges == side).astype(float),
                                                       np.fliplr(template.astype(float)),
                                                       mode='same', axes=1), axis=0))
-        side_flexure[i], side_beyond_maxlag[i] = _xcorr_peak(xcorr[i])
-        if np.isfinite(side_flexure[i]):
+        side_flexure[i], measured[i], side_beyond_maxlag[i] \
+                = _spat_flexure_xcorr_peak(xcorr[i][search], lags[search], maxlag)
+        if measured[i]:
             side_match_frac[i] = spat_flexure_edge_match(sci_edges, side * template.astype(int),
                                                          side_flexure[i])
-    measured = np.isfinite(side_flexure)
     side_msg = ' and '.join([f'{side_names[i]}-edge ({side_flexure[i]:.3f} pixels, '
                              f'{100*side_match_frac[i]:.1f}% of the {side_names[i]}-edge pixels '
                              'matched)' for i in np.where(measured)[0]])
     # The biases of the left- and right-edge peaks are at most about a pixel
     # each (in opposite directions), so peaks that differ by more than this (in
-    # pixels) are inconsistent: at least one of them is spurious (e.g. because
-    # the edges of one side are poorly detected)
+    # pixels) are inconsistent
     max_side_diff = 2.5
-    inconsistent = np.all(measured) \
-                    and np.absolute(side_flexure[0] - side_flexure[1]) > max_side_diff
-    if inconsistent:
+    side_diff = side_flexure[1] - side_flexure[0] if np.all(measured) else 0.
+    inconsistent = np.absolute(side_diff) > max_side_diff
+    # If one of the sides is poorly detected (fewer than fallback_match_frac of
+    # its traced edge pixels are matched at its peak), its peak is likely
+    # spurious, and the cross-correlation of all edges is used instead.  If
+    # both sides are clearly detected, neither peak is spurious: the edges of
+    # the slits in the image are shifted in opposite directions relative to
+    # the traced edges (i.e. the slits in the image are narrower or wider than
+    # the traced slits), and the mean of the two peaks (the shift of the slit
+    # centers) is used, as for consistent peaks.  The peak of the
+    # cross-correlation of all edges would then follow whichever side has the
+    # larger peak.
+    use_all_edges = inconsistent and np.any(side_match_frac < fallback_match_frac)
+    if inconsistent and not use_all_edges:
+        log.warning(
+            f'The peaks of the cross-correlations of the {side_msg} slit edges differ by more '
+            f'than {max_side_diff} pixels.  Both sides are clearly detected (at least '
+            f'{100*fallback_match_frac:.0f}% of their edge pixels are matched), so the slits in '
+            f'the image are about {np.absolute(side_diff):.2f} pixels '
+            f'{"narrower" if side_diff < 0 else "wider"} than the traced slits.  The '
+            'detector-level spatial flexure is the mean of the two peaks (the shift of the slit '
+            'centers).'
+        )
+    if use_all_edges:
         # Use the peak of the cross-correlation of all edges (left and right)
         # instead: matching left with right edges is penalised
         # NOTE: The cross-correlation counts coinciding edge pixels, so it is
@@ -421,23 +434,25 @@ def spat_flexure_shift(sciimg, slits, method="detector", bpm=None, maxlag=20, si
         xcorr_all = np.round(np.sum(signal.fftconvolve(sci_edges.astype(float),
                                                        np.fliplr(slits_edges.astype(float)),
                                                        mode='same', axes=1), axis=0))
-        all_flexure, all_beyond_maxlag = _xcorr_peak(xcorr_all)
+        all_flexure, all_found, all_beyond_maxlag \
+                = _spat_flexure_xcorr_peak(xcorr_all[search], lags[search], maxlag)
         log.warning(
             f'The peaks of the cross-correlations of the {side_msg} slit edges differ by more '
-            f'than {max_side_diff} pixels, so at least one of them is spurious.  The '
-            'detector-level spatial flexure is measured from the cross-correlation of all slit '
-            'edges instead.'
+            f'than {max_side_diff} pixels, and fewer than {100*fallback_match_frac:.0f}% of the '
+            'edge pixels of at least one side are matched, so at least one of the peaks is '
+            'spurious.  The detector-level spatial flexure is measured from the '
+            'cross-correlation of all slit edges instead.'
         )
         # The peak(s) used for the detector-level flexure
-        peaks = np.atleast_1d(all_flexure)
+        peaks = np.array([all_flexure]) if all_found else np.array([], dtype=float)
         beyond_maxlag = all_beyond_maxlag
     else:
         peaks = side_flexure[measured]
         beyond_maxlag = np.any(side_beyond_maxlag)
-    peak_found = np.any(np.isfinite(peaks))
+    peak_found = peaks.size > 0
     if peak_found:
         det_spat_flexure = round(float(np.mean(peaks)), 3)
-        if not one_sided and not np.all(measured) and not inconsistent:
+        if not one_sided and not np.all(measured):
             log.warning(
                 f'No peak was found in the cross-correlation of the '
                 f'{side_names[int(np.where(~measured)[0][0])]} slit edges, so the detector-level '
@@ -458,8 +473,9 @@ def spat_flexure_shift(sciimg, slits, method="detector", bpm=None, maxlag=20, si
         log.warning(
             f'Only {100*match_frac:.1f}% of the traced slit-edge pixels coincide with an edge '
             f'detected in the science/calibration image at the measured spatial flexure '
-            f'({det_spat_flexure:.3f} pixels).\nThe minimum is {100*minfrac:.1f}% (set by the '
-            '"spat_flexure_minfrac" parameter), so the slit edges are deemed to be undetected.\n'
+            f'({utils.format_float(det_spat_flexure, ".3f")} pixels).\nThe minimum is '
+            f'{100*minfrac:.1f}% (set by the "spat_flexure_minfrac" parameter), so the slit '
+            'edges are deemed to be undetected.\n'
             'Assuming there is NO SPATIAL FLEXURE.\nIf the slit edges are visible in this frame, '
             'consider either:\n'
             '  (1) decreasing the "spat_flexure_minfrac" parameter\n'
@@ -483,9 +499,10 @@ def spat_flexure_shift(sciimg, slits, method="detector", bpm=None, maxlag=20, si
         det_measured = False
     else:
         det_measured = True
-        msg = f'Detector spatial flexure measured: {det_spat_flexure:5.3f} pixels ' \
+        msg = 'Detector spatial flexure measured: ' \
+              f'{utils.format_float(det_spat_flexure, ".3f")} pixels ' \
               f'({100*match_frac:.1f}% of the traced slit-edge pixels are matched)'
-        if inconsistent:
+        if use_all_edges:
             msg += '; peak of the cross-correlation of all slit edges'
         elif np.all(measured):
             msg += f'; mean of the {side_msg} cross-correlation peaks'
@@ -536,19 +553,14 @@ def spat_flexure_shift(sciimg, slits, method="detector", bpm=None, maxlag=20, si
     # The facing edges of the neighbouring slits (of all slits, since excluded
     # slits are also illuminated), so that their light is accounted for
     left_nbr, right_nbr = trace.facing_edges(left, right)
-    spec = np.arange(_sciimg.shape[0])
+    edges, nbrs = [left, right], [left_nbr, right_nbr]
     mid = left.shape[0] // 2
     edge_pos = np.column_stack((left[mid], right[mid]))
-
-    def _refine(slit_idx, i):
-        """Refine edge i (0 = left, 1 = right) of a slit; return NaN if it cannot be refined."""
-        # Only use the spectral extent of the slit
-        rows = (spec >= slits.specmin[slit_idx]) & (spec <= slits.specmax[slit_idx])
-        edge, nbr = (left, left_nbr) if i == 0 else (right, right_nbr)
-        shift, refined = trace.refine_edge(_sciimg, bpm, edge[:, slit_idx], side_names[i],
-                                           rows=rows, max_rows=refine_max_rows,
-                                           neighbour=nbr[:, slit_idx], return_success=True)
-        return shift if refined else np.nan
+    # The small correction to the flexure of each slit edge, and whether the
+    # edge was refined (the correction is 0 for the edges that were not, or
+    # could not be, refined)
+    delta_flexure = np.zeros((slits.nslits, 2), dtype=float)
+    refined = np.zeros((slits.nslits, 2), dtype=bool)
 
     if one_sided:
         # The traced edges are all on one side of the slits (e.g. a long slit
@@ -566,21 +578,24 @@ def spat_flexure_shift(sciimg, slits, method="detector", bpm=None, maxlag=20, si
             '(refine_edges = True in the [calibrations][[slitedges]] parameter block), it can be '
             'wrong by about a pixel.'
         )
-        delta_flexure = np.full((slits.nslits, 2), np.nan)
         for slit_idx in np.where(traced[:, iside])[0]:
-            delta_flexure[slit_idx, iside] = _refine(slit_idx, iside)
-        delta_flexure, rejected = reject_edge_flexure_outliers(delta_flexure, edge_pos,
-                                                               nsig=outlier_nsig,
-                                                               min_tol=outlier_min_tol)
+            delta_flexure[slit_idx, iside], refined[slit_idx, iside] = _refine_spat_flexure_edge(
+                _sciimg, bpm, slits, slit_idx, edges[iside][:, slit_idx],
+                nbrs[iside][:, slit_idx], side_names[iside], refine_max_rows
+            )
+        delta_flexure, rejected = reject_edge_spat_flexure_outliers(
+            delta_flexure, edge_pos, gpm=refined, nsig=outlier_nsig, min_tol=outlier_min_tol
+        )
         if np.any(rejected):
             log.warning(f'The spatial flexure of {np.sum(rejected)} refined slit edge(s) is '
                         'inconsistent with that of the other slit edges; these are assigned the '
                         'spatial flexure interpolated from the other slit edges.')
         delta = delta_flexure[:, iside]
-        refined = np.isfinite(delta)
+        refined = refined[:, iside]
         if not np.any(refined):
             msg = f'None of the {side_names[iside]} slit edges could be refined, starting from ' \
-                  f'the detector-level spatial flexure ({total_flexure[0, 0]:.3f} pixels).'
+                  'the detector-level spatial flexure ' \
+                  f'({utils.format_float(total_flexure[0, 0], ".3f")} pixels).'
             if det_measured and match_frac >= fallback_match_frac:
                 # The cross-correlation clearly detected the slit edges: use
                 # the detector-level flexure
@@ -610,22 +625,23 @@ def spat_flexure_shift(sciimg, slits, method="detector", bpm=None, maxlag=20, si
 
     # Compute the small correction to the flexure for each slit edge
     log.info(f"Calculating the spatial flexure using the '{method}' method.")
-    # Store an array of the small correction to the flexure for each slit edge.
-    # NaN means that the edge was not (or could not be) refined.
-    delta_flexure = np.full((slits.nslits, 2), np.nan)
     # Only refine the edges that are needed, and that were traced
     attempted = traced & np.array([method != 'rightedge', method != 'leftedge'])[None, :]
     for slit_idx, i in zip(*np.where(attempted)):
-        delta_flexure[slit_idx, i] = _refine(slit_idx, i)
+        delta_flexure[slit_idx, i], refined[slit_idx, i] = _refine_spat_flexure_edge(
+            _sciimg, bpm, slits, slit_idx, edges[i][:, slit_idx], nbrs[i][:, slit_idx],
+            side_names[i], refine_max_rows
+        )
     # Check that the slit edges have been detected in the image: if too few of
     # the edges can be refined (i.e. no edge is found close to the edges
     # shifted by the detector-level flexure), the slit edges are not visible in
     # the image, or the detector-level flexure is spurious.
     nattempted = np.sum(attempted)
-    nrefined = np.sum(np.isfinite(delta_flexure) & attempted)
+    nrefined = np.sum(refined & attempted)
     if nattempted > 0 and nrefined < min_refined_frac * nattempted:
         msg = (f'Only {nrefined} of the {nattempted} slit edges could be refined, starting from '
-               f'the detector-level spatial flexure ({total_flexure[0, 0]:.3f} pixels).\nAt least '
+               'the detector-level spatial flexure '
+               f'({utils.format_float(total_flexure[0, 0], ".3f")} pixels).\nAt least '
                f'{100*min_refined_frac:.0f}% are required.')
         if det_measured and match_frac >= fallback_match_frac:
             # The cross-correlation clearly detected the slit edges, which are
@@ -650,40 +666,43 @@ def spat_flexure_shift(sciimg, slits, method="detector", bpm=None, maxlag=20, si
     # other edges on the same side of the slits (e.g. because an object or the
     # sky lines near the edge shift the refined position), and interpolate
     # their flexure from the remaining edges
-    delta_flexure, rejected = reject_edge_flexure_outliers(delta_flexure, edge_pos,
-                                                           nsig=outlier_nsig,
-                                                           min_tol=outlier_min_tol)
+    delta_flexure, rejected = reject_edge_spat_flexure_outliers(
+        delta_flexure, edge_pos, gpm=refined, nsig=outlier_nsig, min_tol=outlier_min_tol
+    )
     if np.any(rejected):
         log.warning(f'The spatial flexure of {np.sum(rejected)} refined slit edge(s) is '
                     'inconsistent with that of the other slit edges; these are assigned the '
                     'spatial flexure interpolated from the other slit edges.')
     # The slit edges where the spatial flexure was measured
-    gpm = np.isfinite(delta_flexure) & np.logical_not(rejected)
+    gpm = refined & np.logical_not(rejected)
 
     # The inserted edges are not visible in the image: assign them the spatial
     # flexure of the other edge of their slit
     for i in range(2):
-        fill = inserted[:, i] & np.isfinite(delta_flexure[:, 1-i])
+        fill = inserted[:, i] & refined[:, 1-i]
         delta_flexure[fill, i] = delta_flexure[fill, 1-i]
+        refined[fill, i] = True
         gpm[fill, i] = gpm[fill, 1-i]
 
     if method == "slit":
         # Use the average flexure of both edges as the flexure for the slit
         # (or the flexure of one edge, if only that edge could be refined)
-        with warnings.catch_warnings():
-            warnings.simplefilter('ignore', category=RuntimeWarning)
-            delta_flexure = np.nanmean(delta_flexure, axis=1)[:, None].repeat(2, axis=1)
+        nref = np.sum(refined, axis=1)
+        mean = np.sum(np.where(refined, delta_flexure, 0.), axis=1) / np.maximum(nref, 1)
+        delta_flexure = mean[:, None].repeat(2, axis=1)
+        refined = (nref > 0)[:, None].repeat(2, axis=1)
         gpm = np.any(gpm, axis=1)[:, None].repeat(2, axis=1)
     elif method == "leftedge":
         # Assign the left edge flexure to the right edge
         delta_flexure[:, 1] = delta_flexure[:, 0]
+        refined[:, 1] = refined[:, 0]
         gpm[:, 1] = gpm[:, 0]
     elif method == "rightedge":
         # Assign the right edge flexure to the left edge
         delta_flexure[:, 0] = delta_flexure[:, 1]
+        refined[:, 0] = refined[:, 1]
         gpm[:, 0] = gpm[:, 1]
     # Edges that could not be refined are assigned the detector level flexure
-    refined = np.isfinite(delta_flexure)
     if not np.all(refined):
         log.warning(f'The spatial flexure could not be refined for {np.sum(~refined)} slit '
                     'edge(s); these are assigned the detector level spatial flexure.')
@@ -692,8 +711,81 @@ def spat_flexure_shift(sciimg, slits, method="detector", bpm=None, maxlag=20, si
     return (total_flexure, gpm) if return_gpm else total_flexure
 
 
-def reject_edge_flexure_outliers(delta_flexure, edge_pos, nsig=4., min_tol=0.25, min_edges=5,
-                                 maxiter=10):
+def _spat_flexure_xcorr_peak(xcorr, lags, maxlag):
+    """
+    Find the peak of a cross-correlation of the slit edges, for the spatial
+    flexure.
+
+    The peak is the centroid of the 5 lags around the maximum.  A peak beyond
+    the search window (+/- ``maxlag``) is rejected, because the
+    cross-correlation has then most likely failed (or the flexure exceeds
+    ``maxlag``).
+
+    Args:
+        xcorr (:class:`numpy.ndarray`):
+            The cross-correlation, within the search window (padded by a few
+            lags on either side, so that a peak close to +/- ``maxlag`` can
+            still be centroided).
+        lags (:class:`numpy.ndarray`):
+            The lags of ``xcorr``.
+        maxlag (:obj:`int`):
+            The maximum spatial flexure searched for.
+
+    Returns:
+        :obj:`tuple`: The (centroided) lag of the peak (0 if no peak was
+        found), whether a peak was found within the search window, and whether
+        the peak is beyond the search window.
+    """
+    imax = np.argmax(xcorr)
+    if xcorr[imax] <= 0:
+        return 0., False, False
+    ww = slice(max(imax - 2, 0), min(imax + 3, xcorr.size))
+    wgt = np.clip(xcorr[ww], 0, None)
+    peak = np.sum(wgt * lags[ww]) / np.sum(wgt)
+    if np.abs(lags[imax]) > maxlag or np.abs(peak) > maxlag:
+        return 0., False, True
+    return peak, True, False
+
+
+def _refine_spat_flexure_edge(sciimg, bpm, slits, slit_idx, edge, neighbour, side, max_rows):
+    """
+    Refine a slit edge (shifted by the detector-level spatial flexure), using
+    :func:`~pypeit.core.trace.refine_edge`.
+
+    Only the spectral extent of the slit is used.
+
+    Args:
+        sciimg (:class:`numpy.ndarray`):
+            The science (or calibration) image.
+        bpm (:class:`numpy.ndarray`):
+            Bad pixel mask (True = bad); can be None.
+        slits (:class:`~pypeit.slittrace.SlitTraceSet`):
+            The slits.
+        slit_idx (:obj:`int`):
+            The index of the slit.
+        edge (:class:`numpy.ndarray`):
+            The (shifted) edge, one position per spectral row.
+        neighbour (:class:`numpy.ma.MaskedArray`):
+            The facing edge of the neighbouring slit (masked if there is
+            none); see :func:`~pypeit.core.trace.facing_edges`.
+        side (:obj:`str`):
+            ``'left'`` or ``'right'``.
+        max_rows (:obj:`int`):
+            Maximum number of spectral rows used to refine the edge.
+
+    Returns:
+        :obj:`tuple`: The shift of the edge (0 if it could not be refined),
+        and whether the edge was refined.
+    """
+    spec = np.arange(sciimg.shape[0])
+    rows = (spec >= slits.specmin[slit_idx]) & (spec <= slits.specmax[slit_idx])
+    return trace.refine_edge(sciimg, bpm, edge, side, rows=rows, max_rows=max_rows,
+                             neighbour=neighbour, return_success=True)
+
+
+def reject_edge_spat_flexure_outliers(
+    delta_spat_flexure, edge_pos, gpm=None, nsig=4., min_tol=0.25, min_edges=5, maxiter=10
+):
     """
     Reject slit edges whose refined spatial flexure is inconsistent with that
     of the other slit edges, and interpolate their spatial flexure from the
@@ -711,34 +803,39 @@ def reject_edge_flexure_outliers(delta_flexure, edge_pos, nsig=4., min_tol=0.25,
     remaining edges).
 
     Args:
-        delta_flexure (`numpy.ndarray`_):
+        delta_spat_flexure (`numpy.ndarray`_):
             The (refined) spatial flexure of each slit edge, with shape
             (nslits, 2), where the first (second) column provides the
-            flexure of the left (right) edge of each slit.  NaN values (e.g.
-            edges that could not be refined) are ignored and returned as is.
+            flexure of the left (right) edge of each slit.
         edge_pos (`numpy.ndarray`_):
             The spatial position of each slit edge (e.g. in the middle of the
-            spectral range), with the same shape as ``delta_flexure``.
+            spectral range), with the same shape as ``delta_spat_flexure``.
+        gpm (`numpy.ndarray`_, optional):
+            Boolean array with the same shape as ``delta_spat_flexure``,
+            which is True for the edges with a measured spatial flexure.  The
+            other edges (e.g. edges that could not be refined) are ignored
+            and returned as is.  If None, all edges are used.
         nsig (:obj:`float`, optional):
             Rejection threshold, in units of the robust standard deviation of
             the differences from the fit.
         min_tol (:obj:`float`, optional):
             Minimum rejection threshold, in pixels.
         min_edges (:obj:`int`, optional):
-            Minimum number of edges (with a finite spatial flexure) on one
+            Minimum number of edges (with a measured spatial flexure) on one
             side of the slits needed to reject outliers on that side.
         maxiter (:obj:`int`, optional):
             Maximum number of rejection iterations.
 
     Returns:
-        :obj:`tuple`: A copy of ``delta_flexure`` in which the rejected edges
+        :obj:`tuple`: A copy of ``delta_spat_flexure`` in which the rejected edges
         are assigned the interpolated spatial flexure, and a boolean array
         with the same shape, which is True for the rejected edges.
     """
-    _delta = np.array(delta_flexure, dtype=float)
+    _delta = np.array(delta_spat_flexure, dtype=float)
+    _gpm = np.ones(_delta.shape, dtype=bool) if gpm is None else np.asarray(gpm, dtype=bool)
     rejected = np.zeros(_delta.shape, dtype=bool)
     for ii in range(_delta.shape[1]):
-        meas = np.where(np.isfinite(_delta[:, ii]))[0]
+        meas = np.where(_gpm[:, ii])[0]
         if meas.size < min_edges:
             continue
         pos, val = edge_pos[meas, ii], _delta[meas, ii]
@@ -1225,7 +1322,7 @@ def get_fwhm_gauss_smooth(arx_skyspec, obj_skyspec, arx_fwhm_pix, spec_fwhm_pix=
     return smooth_fwhm_pix
 
 
-def flexure_interp(spec_flexure, wave):
+def spec_flexure_interp(spec_flexure, wave):
     """
     Perform interpolation on wave given a shift in pixels
 
@@ -1309,7 +1406,7 @@ def spec_flex_shift_global(slit_specs, islit, sky_file, empty_flex_dict,
         for key in keys_to_update[:-1]:
             flex_dict[key].append(fdict[key])
         # Interpolate
-        sky_wave_new = flexure_interp(fdict['spec_flexure'], slit_specs[islit].wave)
+        sky_wave_new = spec_flexure_interp(fdict['spec_flexure'], slit_specs[islit].wave)
         flex_dict['sky_spec'].append(onespec.OneSpec(sky_wave_new, None, slit_specs[islit].flux))
     else:
         # No success, come back to it later
@@ -1441,7 +1538,7 @@ def spec_flex_shift_local(slits, slitord, specobjs, islit, sky_file, empty_flex_
                 # insert the median value at the location of the object that failed the calculation
                 flex_dict[key].insert(obj_idx, flex_dict[key][idx_med_shift])
             # Interpolate
-            sky_wave_new = flexure_interp(flex_dict['spec_flexure'][obj_idx], this_specobjs[obj_idx].BOX_WAVE)
+            sky_wave_new = spec_flexure_interp(flex_dict['spec_flexure'][obj_idx], this_specobjs[obj_idx].BOX_WAVE)
             flex_dict['sky_spec'].insert(
                 obj_idx,
                 onespec.OneSpec(sky_wave_new, None, this_specobjs[obj_idx].BOX_COUNTS_SKY)
@@ -1597,7 +1694,7 @@ def spec_flexure_slit(slits, slitord, slit_bpm, sky_file, method="boxcar", speco
                     for key in keys_to_update[:-1]:
                         flex_dict[key].append(fdict[key][0])
                     # Interpolate
-                    sky_wave_new = flexure_interp(fdict['spec_flexure'][0], slit_specs[sidx].wave)
+                    sky_wave_new = spec_flexure_interp(fdict['spec_flexure'][0], slit_specs[sidx].wave)
                     flex_dict['sky_spec'].append(
                         onespec.OneSpec(sky_wave_new, None, slit_specs[sidx].flux)
                     )
@@ -1625,7 +1722,7 @@ def spec_flexure_slit(slits, slitord, slit_bpm, sky_file, method="boxcar", speco
                         for key in keys_to_update[:-1]:
                             flex_dict[key].append(fdict[key][0])
                         # Interpolate
-                        sky_wave_new = flexure_interp(fdict['spec_flexure'][0], specobjs[indx][i].BOX_WAVE)
+                        sky_wave_new = spec_flexure_interp(fdict['spec_flexure'][0], specobjs[indx][i].BOX_WAVE)
                         flex_dict['sky_spec'].append(
                             onespec.OneSpec(sky_wave_new, None, specobjs[indx][i].BOX_COUNTS_SKY)
                         )
@@ -1671,9 +1768,11 @@ def spec_flexure_slit_global(sciImg, waveimg, global_sky, par, slits, slitmask,
         dict if the slit is skipped.
     """
     slit_specs = []
-    # get boxcar radius. Needs to be in pixels
+    # Boxcar radius in binned pixels: boxcar_radius is in arcsec, and the
+    # platescale is in arcsec per unbinned pixel
     _, binspat = parse.parse_binning(sciImg.detector.binning)
-    box_radius = par['reduce']['extraction']['boxcar_radius'] * sciImg.detector.platescale * binspat
+    binned_platescale = sciImg.detector.platescale * binspat
+    box_radius = par['reduce']['extraction']['boxcar_radius'] / binned_platescale
 
     for ss in range(slits.nslits):
         if not gd_slits[ss]:

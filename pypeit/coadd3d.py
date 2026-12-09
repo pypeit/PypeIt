@@ -748,7 +748,7 @@ class CoAdd3D:
         self.scalecorr_default = "none"
         self.relScaleImgDef = np.array([1])
         # The slits and spatial flexure of the default scale correction frame
-        self.relScaleSlitsDef, self.relScaleFlexDef = None, None
+        self.relScaleSlitsDef, self.relScaleSpatFlexDef = None, None
         self.set_default_scalecorr()
 
         # Load the default sky frame to be used for sky subtraction
@@ -756,7 +756,7 @@ class CoAdd3D:
         # This is the default behaviour (i.e. to use the "image" for the sky subtraction)
         self.skyImgDef, self.skySclDef = None, None
         # The slits and spatial flexure of the default sky frame
-        self.skySlitsDef, self.skyFlexDef = None, None
+        self.skySlitsDef, self.skySpatFlexDef = None, None
         self.set_default_skysub()
 
     @staticmethod
@@ -947,7 +947,7 @@ class CoAdd3D:
                 else:
                     self.relScaleImgDef = spec2DObj.scaleimg
                     self.relScaleSlitsDef = spec2DObj.slits
-                    self.relScaleFlexDef = spec2DObj.sci_spat_flexure
+                    self.relScaleSpatFlexDef = spec2DObj.sci_spat_flexure
                     self.scalecorr_default = self.cubepar['scale_corr']
 
     def remap_frame_image(self, img, spec2DObj, src_slits, src_spat_flexure, label):
@@ -1026,22 +1026,22 @@ class CoAdd3D:
         relScaleImg = self.relScaleImgDef.copy()
         # The slits and spatial flexure of the frame used for the scale
         # correction (None if no remapping is needed)
-        src_slits, src_flexure = self.relScaleSlitsDef, self.relScaleFlexDef
+        src_slits, src_spat_flexure = self.relScaleSlitsDef, self.relScaleSpatFlexDef
         if scalecorr is not None:
             if scalecorr.lower() == 'default':
                 if self.scalecorr_default == "image":
                     relScaleImg = spec2DObj.scaleimg
-                    src_slits, src_flexure = None, None
+                    src_slits, src_spat_flexure = None, None
                     this_scalecorr = "image"  # Use the current spec2d for the relative spectral illumination scaling
                 else:
                     this_scalecorr = self.scalecorr_default  # Use the default value for the scale correction
             elif scalecorr.lower() == 'image':
                 relScaleImg = spec2DObj.scaleimg
-                src_slits, src_flexure = None, None
+                src_slits, src_spat_flexure = None, None
                 this_scalecorr = "image"  # Use the current spec2d for the relative spectral illumination scaling
             elif scalecorr.lower() == 'none':
                 relScaleImg = np.array([1])
-                src_slits, src_flexure = None, None
+                src_slits, src_spat_flexure = None, None
                 this_scalecorr = "none"  # Don't do relative spectral illumination scaling
             else:
                 # Load a user specified frame for sky subtraction
@@ -1057,7 +1057,7 @@ class CoAdd3D:
                     raise PypeItError("Could not load skysub image from spec2d file:\n" + scalecorr)
                 else:
                     relScaleImg = spec2DObj_scl.scaleimg
-                    src_slits, src_flexure = spec2DObj_scl.slits, spec2DObj_scl.sci_spat_flexure
+                    src_slits, src_spat_flexure = spec2DObj_scl.slits, spec2DObj_scl.sci_spat_flexure
                     this_scalecorr = scalecorr
         if this_scalecorr == "none":
             log.info("Relative spectral illumination correction will not be performed.")
@@ -1068,7 +1068,7 @@ class CoAdd3D:
             )
         if src_slits is not None:
             # Account for the spatial flexure of both frames
-            relScaleImg = self.remap_frame_image(relScaleImg, spec2DObj, src_slits, src_flexure,
+            relScaleImg = self.remap_frame_image(relScaleImg, spec2DObj, src_slits, src_spat_flexure,
                                                  'scale correction')
         # Return the scaling correction for this frame
         return this_scalecorr, relScaleImg
@@ -1102,7 +1102,7 @@ class CoAdd3D:
                 # self.skyImgDef = spec2DObj.skymodel/skysub_exptime  # Sky counts/second
                 self.skySclDef = spec2DObj.scaleimg
                 self.skySlitsDef = spec2DObj.slits
-                self.skyFlexDef = spec2DObj.sci_spat_flexure
+                self.skySpatFlexDef = spec2DObj.sci_spat_flexure
 
     def get_current_skysub(self, spec2DObj, exptime, opts_skysub=None):
         """
@@ -1139,36 +1139,36 @@ class CoAdd3D:
         this_skysub = self.skysub_default
         # The slits and spatial flexure of the sky frame (None if no remapping
         # is needed)
-        src_slits, src_flexure = None, None
+        src_slits, src_spat_flexure = None, None
         if self.skysub_default == "image":
             skyImg = spec2DObj.skymodel
             skyScl = spec2DObj.scaleimg
         else:
             skyImg = self.skyImgDef.copy() * exptime
             skyScl = self.skySclDef.copy()
-            src_slits, src_flexure = self.skySlitsDef, self.skyFlexDef
+            src_slits, src_spat_flexure = self.skySlitsDef, self.skySpatFlexDef
         # See if there's any changes from the default behaviour
         if opts_skysub is not None:
             if opts_skysub.lower() == 'default':
                 if self.skysub_default == "image":
                     skyImg = spec2DObj.skymodel
                     skyScl = spec2DObj.scaleimg
-                    src_slits, src_flexure = None, None
+                    src_slits, src_spat_flexure = None, None
                     this_skysub = "image"  # Use the current spec2d for sky subtraction
                 else:
                     skyImg = self.skyImgDef.copy() * exptime
                     skyScl = self.skySclDef.copy()
-                    src_slits, src_flexure = self.skySlitsDef, self.skyFlexDef
+                    src_slits, src_spat_flexure = self.skySlitsDef, self.skySpatFlexDef
                     this_skysub = self.skysub_default  # Use the global value for sky subtraction
             elif opts_skysub.lower() == 'image':
                 skyImg = spec2DObj.skymodel
                 skyScl = spec2DObj.scaleimg
-                src_slits, src_flexure = None, None
+                src_slits, src_spat_flexure = None, None
                 this_skysub = "image"  # Use the current spec2d for sky subtraction
             elif opts_skysub.lower() == 'none':
                 skyImg = np.array([0.0])
                 skyScl = np.array([1.0])
-                src_slits, src_flexure = None, None
+                src_slits, src_spat_flexure = None, None
                 this_skysub = "none"  # Don't do sky subtraction
             else:
                 # Load a user specified frame for sky subtraction
@@ -1183,7 +1183,7 @@ class CoAdd3D:
                     )
                 skyImg = spec2DObj_sky.sciimg * exptime / skysub_exptime  # Sky counts
                 skyScl = spec2DObj_sky.scaleimg
-                src_slits, src_flexure = spec2DObj_sky.slits, spec2DObj_sky.sci_spat_flexure
+                src_slits, src_spat_flexure = spec2DObj_sky.slits, spec2DObj_sky.sci_spat_flexure
                 this_skysub = opts_skysub  # User specified spec2d for sky subtraction
         if this_skysub == "none":
             log.info("Sky subtraction will not be performed.")
@@ -1191,8 +1191,8 @@ class CoAdd3D:
             log.info("Using the following frame for sky subtraction:\n" + this_skysub)
         if src_slits is not None:
             # Account for the spatial flexure of both frames
-            skyImg = self.remap_frame_image(skyImg, spec2DObj, src_slits, src_flexure, 'sky')
-            skyScl = self.remap_frame_image(skyScl, spec2DObj, src_slits, src_flexure, 'sky')
+            skyImg = self.remap_frame_image(skyImg, spec2DObj, src_slits, src_spat_flexure, 'sky')
+            skyScl = self.remap_frame_image(skyScl, spec2DObj, src_slits, src_spat_flexure, 'sky')
         # Return the skysub params for this frame
         return this_skysub, skyImg, skyScl
 
@@ -1426,19 +1426,19 @@ class SlicerIFUCoAdd3D(CoAdd3D):
             return traces
         nslits = traces.shape[2]
         _spat_flexure = np.zeros((nslits, 2)) if spat_flexure is None else spat_flexure
-        _align_flexure = np.zeros((nslits, 2)) if align_spat_flexure is None else align_spat_flexure
+        _align_spat_flexure = np.zeros((nslits, 2)) if align_spat_flexure is None else align_spat_flexure
         _locations = np.atleast_1d(locations).astype(float)
-        if _spat_flexure.shape != (nslits, 2) or _align_flexure.shape != (nslits, 2) \
+        if _spat_flexure.shape != (nslits, 2) or _align_spat_flexure.shape != (nslits, 2) \
                 or _locations.size != traces.shape[1]:
             raise PypeItError(f'Spatial flexure shapes {_spat_flexure.shape} and '
-                              f'{_align_flexure.shape}, and/or number of alignment locations '
+                              f'{_align_spat_flexure.shape}, and/or number of alignment locations '
                               f'({_locations.size}) are inconsistent with the alignment traces '
                               f'shape {traces.shape}.')
         # Relative spatial flexure between the frame and the alignment frame
-        rel_flexure = _spat_flexure - _align_flexure
+        rel_spat_flexure = _spat_flexure - _align_spat_flexure
         # Shift of each trace in each slit, with shape (ntrace, nslits)
-        shift = rel_flexure[None, :, 0] \
-                    + _locations[:, None] * (rel_flexure[None, :, 1] - rel_flexure[None, :, 0])
+        shift = rel_spat_flexure[None, :, 0] \
+                    + _locations[:, None] * (rel_spat_flexure[None, :, 1] - rel_spat_flexure[None, :, 0])
         return traces + shift[None, :, :]
 
     def load_data(self):

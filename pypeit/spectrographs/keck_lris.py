@@ -158,6 +158,15 @@ class KeckLRISSpectrograph(spectrograph.Spectrograph):
             # TODO: Why is this here and not in KeckLRISRSpectrograph???
             if self.name == 'keck_lris_red':
                 par['calibrations']['slitedges']['edge_thresh'] = 1000.
+            elif self.name == 'keck_lris_red_mark4':
+                # The trace flat is brighter just inside the slit ends.  With
+                # the default threshold (20), the rise of this bright rim can
+                # be detected as a slit edge, and the real slit end is then
+                # replaced by an edge inserted several pixels inside the slit.
+                # The spurious edges have a significance of up to about 200,
+                # and the real ones of more than 500; with 1000, the real
+                # edges can be lost.
+                par['calibrations']['slitedges']['edge_thresh'] = 300.
 
         # Wave FWHM
         bin_spec, _ = parse.parse_binning(binning)

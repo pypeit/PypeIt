@@ -932,8 +932,17 @@ class EchelleFindObjects(FindObjects):
             Number of objects identified
         """
 
+        reduce_gpm = np.logical_not(self.reduce_bpm)
+        if not np.any(reduce_gpm):
+            log.warning('All echelle orders are masked; skipping object finding.')
+            return specobjs.SpecObjs(), 0
+
+        # The slitmask can retain orders rejected during sky fitting. Exclude
+        # their pixels as well as their per-order edge and order arrays below.
+        ech_slitmask = self.slitmask.copy()
+        ech_slitmask[~np.isin(ech_slitmask, self.slits.spat_id[reduce_gpm])] = -1
         plate_scale = self.spectrograph.order_platescale(self.order_vec, binning=self.binning)
-        inmask = self.sciImg.select_flag(invert=True)
+        inmask = self.sciImg.select_flag(invert=True) & (ech_slitmask != -1)
         # Find objects
         # TODO: Not sure how this fairs if self.det is a tuple...
         specobj_dict = {'SLITID': 999, 'DET': self.sciImg.detector.name,
@@ -946,9 +955,8 @@ class EchelleFindObjects(FindObjects):
         # finding cannot work because the smashed spatial profile has no
         # peak.  Instead, force one object per order at the order center.
         if self.par['reduce']['findobj']['force_center_obj']:
-            reduce_gpm = np.logical_not(self.reduce_bpm)
             sobjs_ech = findobj_skymask.ech_slit_center_objs(
-                image, ivar, self.slitmask,
+                image, ivar, ech_slitmask,
                 self.slits_left[:, reduce_gpm],
                 self.slits_right[:, reduce_gpm],
                 self.slits.spat_id[reduce_gpm], self.order_vec[reduce_gpm],
@@ -968,9 +976,8 @@ class EchelleFindObjects(FindObjects):
         nperorder =  self.par['reduce']['findobj']['maxnumber_std'] if self.std_redux \
             else self.par['reduce']['findobj']['maxnumber_sci']
 
-        reduce_gpm = np.logical_not(self.reduce_bpm)
         sobjs_ech = findobj_skymask.ech_objfind(
-            image, ivar, self.slitmask, self.slits_left[:, reduce_gpm], self.slits_right[:, reduce_gpm],
+            image, ivar, ech_slitmask, self.slits_left[:, reduce_gpm], self.slits_right[:, reduce_gpm],
             self.slits.spat_id[reduce_gpm], self.order_vec[reduce_gpm],
             np.vstack((self.slits.specmin, self.slits.specmax))[:, reduce_gpm],
             det=self.det,
@@ -1057,7 +1064,7 @@ class SlicerIFUFindObjects(MultiSlitFindObjects):
         # TODO :: Perhaps include a new label for IFU flexure correction - e.g. 'slitcen_relative' or 'slitcenIFU' or 'IFU'
         #      :: If a new label is introduced, change the other instances of 'method' (see below), and in qa.spec_flexure_qa()
         if method in ['slitcen']:
-            self.spec_flexure = self.calculate_flexure(global_sky_sep)
+            self.spec_flexure = self.calculate_spec_flexure(global_sky_sep)
             # Recalculate the wavelength image, and the global sky taking into account the spectral flexure
             log.info("Generating wavelength image, accounting for spectral flexure")
             self.waveimg = self.wv_calib.build_waveimg(self.tilts, self.slits, spec_flexure=self.spec_flexure,
@@ -1148,7 +1155,7 @@ class SlicerIFUFindObjects(MultiSlitFindObjects):
             # global_sky_sep = super().global_skysub(skymask=skymask, update_crmask=update_crmask,
             #                                        trim_edg=trim_edg, show_fit=show_fit, show=show,
             #                                        show_objs=show_objs)
-            # self.calculate_flexure(global_sky_sep)
+            # self.calculate_spec_flexure(global_sky_sep)
 
             # Check if the relative scaling isn't changing much after at least 4 iterations
             minv, maxv = np.min(scaleImg[thismask]), np.max(scaleImg[thismask])
@@ -1194,7 +1201,7 @@ class SlicerIFUFindObjects(MultiSlitFindObjects):
         return _global_sky
 
     # TODO :: This function should be removed from the find_objects() class, once the flexure code has been tidied up.
-    def calculate_flexure(self, global_sky):
+    def calculate_spec_flexure(self, global_sky):
         """
         Convenience function to calculate the flexure of an IFU. The flexure is calculated by cross-correlating the
         sky model of a reference slit with an archival sky spectrum. This gives an "absolute" flexure correction for

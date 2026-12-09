@@ -144,6 +144,20 @@ def test_occurrences():
     assert np.array_equal(outarr, tstarr), 'Occurrences has failed'
 
 
+def test_format_float():
+    # Negative values that round to zero are printed without a minus sign
+    assert utils.format_float(-0.004, '.2f') == '0.00', '-0.004 must be printed as 0.00'
+    assert utils.format_float(-0.004, '+.2f') == '+0.00', '-0.004 must be printed as +0.00'
+    assert utils.format_float(-0.0, '.3f') == '0.000', '-0.0 must be printed as 0.000'
+    assert utils.format_float(np.float64(-4e-5), '.1e') == '-4.0e-05', \
+        'a value that does not round to zero must keep its sign'
+    # Other values are printed as by format
+    assert utils.format_float(-0.006, '.2f') == '-0.01', '-0.006 must be printed as -0.01'
+    assert utils.format_float(0.004, '+.2f') == '+0.00', '0.004 must be printed as +0.00'
+    assert utils.format_float(9.999588885887752, '.3f') == '10.000', \
+        'the value must be rounded to the precision of the format'
+
+
 
 def test_radeccoord():
     lcoord = ['J124511+144523', '124511+144523',

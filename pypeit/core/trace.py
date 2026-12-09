@@ -12,7 +12,6 @@ accessible by the docstring of all modules?
 .. include:: ../include/links.rst
 """
 from collections import Counter
-import warnings
 
 from IPython import embed
 
@@ -1611,26 +1610,25 @@ def facing_edges(left, right, cross=1.):
 
     Returns
     -------
-    left_nbr : `numpy.ndarray`_
+    left_nbr : `numpy.ma.MaskedArray`_
         For each left edge, the facing (right) edge of the neighbouring slit
-        on the left; NaN if there is none.  Same shape as ``left``.
-    right_nbr : `numpy.ndarray`_
+        on the left; masked if there is none.  Same shape as ``left``.
+    right_nbr : `numpy.ma.MaskedArray`_
         For each right edge, the facing (left) edge of the neighbouring slit
-        on the right; NaN if there is none.  Same shape as ``right``.
+        on the right; masked if there is none.  Same shape as ``right``.
     """
     left = np.asarray(left, dtype=float)
     right = np.asarray(right, dtype=float)
-    left_nbr = np.full(left.shape, np.nan)
-    right_nbr = np.full(right.shape, np.nan)
+    left_nbr = np.ma.array(np.zeros(left.shape), mask=np.ones(left.shape, dtype=bool))
+    right_nbr = np.ma.array(np.zeros(right.shape), mask=np.ones(right.shape, dtype=bool))
     if left.shape[1] == 0 or right.shape[1] == 0:
         return left_nbr, right_nbr
-    with warnings.catch_warnings():
-        warnings.simplefilter('ignore', category=RuntimeWarning)
-        lmed = np.nanmedian(left, axis=0)
-        rmed = np.nanmedian(right, axis=0)
+    lmed = np.median(left, axis=0)
+    rmed = np.median(right, axis=0)
     for i in range(left.shape[1]):
         cand = np.where(rmed < lmed[i] + cross)[0]
         if cand.size > 0:
+            # Assigning a value unmasks it
             left_nbr[:, i] = right[:, cand[np.argmax(rmed[cand])]]
     for i in range(right.shape[1]):
         cand = np.where(lmed > rmed[i] - cross)[0]
@@ -1961,13 +1959,14 @@ def refine_edge(trcimg, bpm, edge, l_or_r, min_rows=10, search=2.0, rows=None, m
         time.  For line-dominated images (e.g. arcs), a subset of fewer than
         about 1000 rows can miss the brightest rows of some lines, which makes
         the refined position less reliable.
-    neighbour : numpy.ndarray, optional
+    neighbour : numpy.ndarray, numpy.ma.MaskedArray, optional
         The spatial positions (one per spectral row, like ``edge``) of the
         facing edge of the neighbouring slit; i.e. the right edge of the slit
         to the left of a left edge, or the left edge of the slit to the right
         of a right edge.  Rows where the neighbouring slit is not defined can
-        be NaN.  If None, or if the neighbouring slit is too far from the edge
-        to affect the fit, its light is not modelled.
+        be masked (see :func:`facing_edges`).  If None, or if the neighbouring
+        slit is too far from the edge to affect the fit, its light is not
+        modelled.
     return_success : bool, optional
         If True, also return a flag indicating whether the edge was refined.
 
@@ -2003,8 +2002,10 @@ def refine_edge(trcimg, bpm, edge, l_or_r, min_rows=10, search=2.0, rows=None, m
     # the neighbouring slit is well constrained.
     near = None
     if neighbour is not None:
-        _sep = np.asarray(neighbour, dtype=float) - _edge
-        near = np.isfinite(_sep) & (side * _sep < 1.) & (np.absolute(_sep) < hw + 4)
+        _neighbour = np.ma.asarray(neighbour, dtype=float)
+        _sep = _neighbour.filled(0.) - _edge
+        near = np.logical_not(np.ma.getmaskarray(_neighbour)) & (side * _sep < 1.) \
+                    & (np.absolute(_sep) < hw + 4)
         if rows is not None:
             near &= np.asarray(rows, dtype=bool)
         if np.any(near):
@@ -2047,18 +2048,24 @@ def refine_edge(trcimg, bpm, edge, l_or_r, min_rows=10, search=2.0, rows=None, m
     # The off-slit level is the mean of the outermost pixels on the other side,
     # or, if the neighbouring slit is modelled, the mean of the faintest pixels
     # on that side (i.e. in the gap between the slits).
+    # Rows without good pixels to define either level are not used.
     nout = 2
     _flux = np.where(gpm, flux, 0.)
-    with np.errstate(invalid='ignore', divide='ignore'):
-        left_mean = np.sum(_flux[:, :nout], axis=1) / np.sum(gpm[:, :nout], axis=1)
-        right_mean = np.sum(_flux[:, -nout:], axis=1) / np.sum(gpm[:, -nout:], axis=1)
+    nleft = np.sum(gpm[:, :nout], axis=1)
+    nright = np.sum(gpm[:, -nout:], axis=1)
+    left_mean = np.sum(_flux[:, :nout], axis=1) / np.maximum(nleft, 1)
+    right_mean = np.sum(_flux[:, -nout:], axis=1) / np.maximum(nright, 1)
     off, on = (left_mean, right_mean) if side == 1 else (right_mean, left_mean)
+    noff, non = (nleft, nright) if side == 1 else (nright, nleft)
+    off_ok = noff > 0
     if sep is not None:
-        off_side = np.where(gpm, flux, np.inf)[:, side * offsets < 0]
-        with np.errstate(invalid='ignore'):
-            off = np.mean(np.sort(off_side, axis=1)[:, :nout], axis=1)
+        off_pix = side * offsets < 0
+        off_ok = np.sum(gpm[:, off_pix], axis=1) >= nout
+        # The faintest good pixels (the bad pixels are sorted to the end)
+        off_side = np.sort(np.where(gpm, flux, np.inf)[:, off_pix], axis=1)
+        off = np.where(off_ok, np.mean(off_side[:, :nout], axis=1), 0.)
     step = on - off
-    use = np.isfinite(step) & (step > 0)
+    use = (non > 0) & off_ok & (step > 0)
     if np.sum(use) < min_rows:
         return _refine_edge_failed(f'No flux step was found across the {l_or_r} edge.',
                                    l_or_r, return_success)

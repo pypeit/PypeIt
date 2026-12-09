@@ -14,7 +14,6 @@ from pypeit.core.bspline import Knots
 from pypeit.containers.bspline import BSplineContainer
 from pypeit.spectrographs.util import load_spectrograph
 from pypeit.tests.tstutils import data_output_path
-# from pypeitdev.flats.dev_flats import pixelflat
 
 
 def test_flatimages():

@@ -222,21 +222,62 @@ def test_spat_flexure_single_edge_not_refined(monkeypatch, fallback_match_frac):
 
 def test_spat_flexure_detector_inconsistent_sides():
     # Six slits, shifted by 1 pixel, except for the right edges of the last
-    # four slits, which are shifted by 4.5 pixels (e.g. a spurious feature).
-    # The left edges of the last three slits are masked, so that the peak of
-    # the right-edge cross-correlation (4.5 pixels, four edges) is stronger
-    # than that of the left-edge cross-correlation (1 pixel, three edges).
-    # The peaks are inconsistent, so the cross-correlation of all edges is
-    # used, which peaks at 1 pixel (five edges).
+    # four slits, which are shifted by 4.5 pixels (e.g. a spurious feature),
+    # so that the peak of the right-edge cross-correlation is at 4.5 pixels
+    # (four edges).  The slits are only illuminated in 2 of every 10 spectral
+    # rows (e.g. by the sky lines of a near-IR frame), so that both sides are
+    # poorly detected (fewer than 50% of their edge pixels are matched, as for
+    # HIRES Q1009+2956).  The peaks are inconsistent, so the
+    # cross-correlation of all edges is used, which peaks at 1 pixel (eight
+    # edges).
     edges = [(40.3 + 100 * i, 90.7 + 100 * i) for i in range(6)]
     nspat = 660
     slits = _trace_slits(_longslit_image(edges, seed=2, nspat=nspat), refine=True)
     assert np.all(slits.traced_edges()) and slits.nslits == 6, 'Incorrect traced slits'
-    sci_edges = [(left + 1., right + (1. if i < 2 else 4.5)) for i, (left, right) in enumerate(edges)]
+    sci_edges = [
+        (left + 1., right + (1. if i < 2 else 4.5)) for i, (left, right) in enumerate(edges)
+    ]
     sci = _longslit_image(sci_edges, level=500., seed=10, nspat=nspat)
-    bpm = np.zeros(sci.shape, dtype=int)
-    for left, _ in edges[3:]:
-        bpm[:, int(left) - 6:int(left) + 8] = 1
-    spat_flexure = flexure.spat_flexure_shift(sci, slits, bpm=bpm, method='detector', maxlag=20,
-                                              sigdetect=5.)
-    assert np.allclose(spat_flexure, 1., atol=0.3), 'Incorrect detector-level flexure'
+    dark = np.arange(sci.shape[0]) % 10 >= 2
+    sci[dark] = np.random.default_rng(11).normal(50., np.sqrt(50.), size=sci[dark].shape)
+    spat_flexure = flexure.spat_flexure_shift(
+        sci, slits, method='detector', maxlag=20, sigdetect=5.
+    )
+    assert np.allclose(spat_flexure, 1., atol=0.3), \
+        'The peak of the cross-correlation of all edges should be used'
+    # The mean of the two peaks (forced here by fallback_match_frac = 0) is
+    # wrong
+    spat_flexure = flexure.spat_flexure_shift(
+        sci, slits, method='detector', maxlag=20, sigdetect=5., fallback_match_frac=0.
+    )
+    assert np.all(np.absolute(spat_flexure - 1.) > 1.), \
+        'Test is not sensitive: the mean of the two peaks should be wrong'
+
+
+def test_spat_flexure_detector_narrower_slits():
+    # Six slits whose image is 3 pixels narrower than the traced slits (both
+    # edges move inwards by 1.5 pixels), and whose centers are shifted by
+    # ``shift``.  Both sides are clearly detected, so the left- and right-edge
+    # peaks are both genuine, although they differ by more than 2.5 pixels
+    # (as for the NGPS standard star 0088).  The detector-level flexure is
+    # their mean, the shift of the slit centers.
+    edges = [(40.3 + 100 * i, 90.7 + 100 * i) for i in range(6)]
+    nspat = 660
+    slits = _trace_slits(_longslit_image(edges, seed=2, nspat=nspat), refine=True)
+    assert np.all(slits.traced_edges()) and slits.nslits == 6, 'Incorrect traced slits'
+    for i, shift in enumerate([0.4, -0.7]):
+        sci_edges = [(left + shift + 1.5, right + shift - 1.5) for left, right in edges]
+        sci = _longslit_image(sci_edges, level=500., seed=12 + i, nspat=nspat)
+        spat_flexure = flexure.spat_flexure_shift(
+            sci, slits, method='detector', maxlag=20, sigdetect=5.
+        )
+        assert np.allclose(spat_flexure, shift, atol=0.15), \
+            'The mean of the left- and right-edge peaks should be used'
+        # The peak of the cross-correlation of all edges (forced here by a
+        # fallback_match_frac that cannot be reached) follows one of the
+        # sides, so it is wrong
+        spat_flexure = flexure.spat_flexure_shift(
+            sci, slits, method='detector', maxlag=20, sigdetect=5., fallback_match_frac=1.1
+        )
+        assert np.all(np.absolute(spat_flexure - shift) > 1.), \
+            'Test is not sensitive: the peak of the cross-correlation of all edges should be wrong'

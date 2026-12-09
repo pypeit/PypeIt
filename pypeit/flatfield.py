@@ -59,8 +59,9 @@ class FlatImages(calibframe.CalibFrame):
 
     """
     # NOTE: Bumped to 1.2.0 when the nested spatial B-spline models changed
-    # from pypeit.bspline.bspline.bspline to BSplineContainer.
-    version = '1.2.0'
+    # from pypeit.bspline.bspline.bspline to BSplineContainer.  Bumped to 1.2.1
+    # when the spatial flexure of the pixel and illumination flats was added.
+    version = '1.2.1'
 
     # Calibration frame attributes
     calib_type = 'Flat'
@@ -946,7 +947,7 @@ class FlatField:
 
     def show(self, wcs_match=True):
         """
-        Show all of the flat field products in ginga.
+        Show all the flat field products in ginga.
 
         Args:
             wcs_match (:obj:`bool`, optional):

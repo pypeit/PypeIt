@@ -15,9 +15,17 @@ Breaking Changes
   :math:`(N_{\rm slits}, 2)`, instead of a single value: e.g., the
   ``sci_spat_flexure`` of the spec2d files, and the ``spat_flexure`` of the
   processed images, the processed calibration frames, and the tilts.  The
-  alignment calibration frames now also store their spatial flexure (datamodel
-  version 1.2.0).  Processed files from previous versions should be
+  alignment calibration frames (datamodel version 1.2.0) and the flat-field
+  calibration frames (``Flat``; datamodel version 1.2.1) now also store their
+  spatial flexure.  Processed files from previous versions should be
   regenerated.
+- The spectral-flexure keywords of the ``spec1d`` files
+  (:class:`~pypeit.specobj.SpecObj`, datamodel version 1.1.15) have been
+  renamed: ``FLEX_SHIFT_GLOBAL``, ``FLEX_SHIFT_LOCAL`` and ``FLEX_SHIFT_TOTAL``
+  are now ``SPEC_FLEXURE_GLOBAL``, ``SPEC_FLEXURE_LOCAL`` and
+  ``SPEC_FLEXURE_TOTAL``.  Likewise, the ``flex_shift`` of the processed images
+  (datamodel version 1.3.2) is now ``spec_flexure``.  ``spec1d`` files from
+  previous versions should be regenerated.
 - The slit-edge calibration files (``Slits``; datamodel version 1.1.7) now
   record which slit edges were traced, as opposed to inserted (e.g., at the
   detector boundary); see :ref:`flexure-spatial`.  Slit-edge files from
@@ -55,7 +63,7 @@ Functionality/Performance Improvements and Additions
   spatial flexure can only be determined for frame types that are processed
   with the slit edges; requesting it for other frame types now raises an error.
 - The spatial flexure of each input frame is recorded in the header of the
-  datacubes constructed by ``pypeit_coadd_datacube`` (``SPFLXnnn`` keywords);
+  datacubes constructed by ``pypeit_coadd_datacube`` (``SPATFnnn`` keywords);
   see :ref:`coadd3d_spatflex`.
 - Added the ``refine_edges`` slit-edge tracing parameter, which shifts each
   traced slit edge to the position of the steepest flux gradient (the traced
@@ -102,10 +110,13 @@ Functionality/Performance Improvements and Additions
   detected).  If none of the slit edges were traced (e.g., if the slits were
   placed at the detector boundaries with ``bound_detector = True``), no
   spatial flexure is applied.  If the left- and right-edge peaks differ by
-  more than 2.5 pixels (e.g., because the edges of one side are poorly
-  detected), the peak of the single cross-correlation of all edges is used
-  instead.  Each peak, and the fraction of the traced edge pixels of its side
-  that it matches, are printed in the log.
+  more than 2.5 pixels, and the edges of at least one side are poorly
+  detected (fewer than 50% of its traced edge pixels are matched at its
+  peak), the peak of the single cross-correlation of all edges is used
+  instead; if the edges of both sides are clearly detected (i.e., the slits
+  in the frame are narrower or wider than the traced slits), the average of
+  the two peaks is used, with a warning.  Each peak, and the fraction of the
+  traced edge pixels of its side that it matches, are printed in the log.
 - The spatial flexure of each frame is accounted for when constructing
   datacubes (``pypeit_coadd_datacube``): the RA and Dec of each detector pixel,
   and the astrometric alignment traces, are now evaluated using the spatial
@@ -117,7 +128,13 @@ Functionality/Performance Improvements and Additions
   column; see :ref:`flexure-spatial-manual`) now applies to any frame type
   that is processed using the slit traces, including background and
   calibration (arc, tilt, and flat-field) frames; it previously only applied
-  to science and standard frames.
+  to science and standard frames.  The spatial flexure QA plot
+  (:ref:`qa-spat-flex`) is now also generated for frames with a manual
+  correction.
+- The spatial flexure QA plot (:ref:`qa-spat-flex`) now prints the spatial
+  flexure of each slit, or of each slit edge, in the middle of each slit when
+  the slits (or edges) have different spatial flexures; previously, only the
+  values of one slit were given in the title.
 - Added the ``cc_synth_arc`` wavelength-calibration parameter.  If False, the
   arc spectra are cross-correlated directly with the archived arc spectra (by
   the ``full_template`` and ``holy-grail`` methods, and for the ``echelle``
@@ -154,6 +171,12 @@ Instrument-specific Updates
   to the steepest flux gradient (``refine_edges = True``), since the spatial
   flexure of such frames (with one slit edge on each detector) is measured
   from the refined slit edge; see :ref:`flexure-spatial`.
+- Keck/LRIS red (Mark4 detector): the slit-edge detection threshold
+  (``edge_thresh``) of long-slit observations is now 300 (previously 20).  The
+  trace flats are brighter just inside the slit ends, and the rise of this
+  bright rim was detected as a slit edge, so that the real end of the slit was
+  replaced by an edge inserted 7--9 pixels inside the slit.  See
+  :ref:`keck-lris-red`.
 - Keck/KCWI and Keck/KCRM: the spatial flexure is now determined by default
   for the arc, tilt, pixel-flat and illumination-flat frames (``edge``
   method) and for the science frames (``detector`` method, with
@@ -214,8 +237,9 @@ Bug Fixes
   accepted.  If there are too few lines for the order of the final fit
   (``n_final``, or ``n_first`` if this is larger), the order is reduced so
   that at least two degrees of freedom remain (with a warning), and the fit
-  fails if fewer than four lines are available.  Previously, a handful of misidentified lines could produce an
-  apparently perfect, but incorrect, wavelength solution.  The exception is
+  fails if fewer than four lines are available.  Previously, a handful of
+  misidentified lines could produce an apparently perfect, but incorrect,
+  wavelength solution.  The exception is
   the re-analysis of failed echelle orders after the first 2D fit, where the
   lines are identified using the 2D solution; there, orders with only a few
   lines (at least two) are still fit, so that they can rejoin the 2D fit.
@@ -264,7 +288,14 @@ Bug Fixes
   profile of their slit was extrapolated there), and the gap between two
   slits whose padded footprints overlap is split at its midpoint (it was
   assigned to the second slit).  See the new ``split_overlap`` option of
-  :func:`~pypeit.slittrace.SlitTraceSet.slit_img`.
+  :func:`~pypeit.slittrace.SlitTraceSet.slit_img`.  As a result, the right
+  edges of such slits are now tweaked (``tweak_slits`` of
+  :ref:`flatfieldpar`) like their left edges and the edges of isolated slits:
+  they were rarely tweaked before, because the illumination profile near them
+  was extrapolated and never fell below ``tweak_slits_thresh``.  This narrows
+  many closely packed slits and echelle orders by 1--3 pixels, so it changes
+  the reductions of most multi-slit and echelle data (e.g., the objects found
+  near the slit edges, and the size of the ``pypeit_coadd_2dspec`` images).
 - ``pypeit_coadd_datacube``: dedicated sky frames (``skysub_frame``) and
   relative scale-correction frames (``scale_corr``) are now remapped to the
   slits of each science frame, accounting for the spatial flexure of both
@@ -297,6 +328,10 @@ Bug Fixes
   when ``skysub_frame = default`` is given for a frame in the ``spec2d`` block
   of the ``coadd3d`` file; the relative scale was multiplied by the exposure
   time of the science frame.
+- ``pypeit_rectify_2dspec``: fix the world coordinate system of the rectified
+  images.  The reference pixel (``CRPIX1`` and ``CRPIX2``) was set to 0,
+  whereas FITS pixel numbers start at 1, so the wavelengths given by the
+  header were one pixel too red (and the spatial pixel numbers started at 1).
 - Spectral flexure was not previously included when generating a wavelength
   image for a spec2d file during ``global_skysub``. This caused a multiple
   correction to the spectral flexure, and only affected IFU data reduction.

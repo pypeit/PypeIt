@@ -450,7 +450,6 @@ def trace_tilts_work(arcimg, lines_spec, lines_spat, thismask, slit_cen, inmask=
         # spat_fit_now = np.interp(spec_fit_now,spec_vec, slit_cen)
         # tilts_spec[:, iline] = np.full(nspat, spec_fit_now)
 
-        # spat_vec = np.arange(nspat)
         tilts_dspat[:, iline] = (spat_vec - lines_spat[iline])
         imask = tilts_mask[:, iline]
         try:
