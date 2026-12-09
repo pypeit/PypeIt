@@ -247,6 +247,17 @@ class RawImage:
                           flatfield=False)
 
     @property
+    def filenames(self):
+        """
+        List of the raw file names; see ``ifile``.
+
+        :attr:`filename` is a :obj:`list` when a mosaic is built from one file
+        per detector (e.g., JWST/NIRSpec), and a :obj:`str` otherwise; it is
+        passed unchanged to the spectrograph methods.
+        """
+        return self.filename if isinstance(self.filename, list) else [self.filename]
+
+    @property
     def shape(self):
         return () if self.image is None else self.image.shape
 
@@ -633,10 +644,7 @@ class RawImage:
         if self.nimg == 1 and mosaic:
             log.warning('Only processing a single detector; mosaicing is ignored.')
 
-        fname_txt = (
-            '\n' + '\n'.join([Path(f).name for f in self.filename])
-            if isinstance(self.filename, list) else Path(self.filename).name
-        )
+        fname_txt = ', '.join([Path(f).name for f in self.filenames])
         log.info(f'Performing basic image processing on {fname_txt}')
         # TODO: Checking for bit saturation should be done here.
 
@@ -700,8 +708,7 @@ class RawImage:
                 raise PypeItError(f'CODING ERROR: From-scratch BPM has incorrect shape!')
             # If the above was successful, the code can continue, but first warn
             # the user that the code ignored the provided bpm.
-            fname_txt = ','.join([Path(f).name for f in self.filename]) if isinstance(self.filename, list) \
-                        else Path(self.filename).name
+            fname_txt = ', '.join([Path(f).name for f in self.filenames])
             log.warning(f'Bad-pixel mask has incorrect shape: found {bpm_shape}, expected '
                       f'{self.image.shape}.  Assuming this is because different binning used for '
                       'various frames.  Recreating BPM specifically for this/these frame(s) '
@@ -784,7 +791,7 @@ class RawImage:
                                               noise_floor=self.par['noise_floor'],
                                               shot_noise=self.par['shot_noise'],
                                               bpm=_bpm.astype(bool), 
-                                              filename=','.join(self.filename) if isinstance(self.filename, list) else self.filename)
+                                              filename=','.join(self.filenames))
 
         pypeitImage.rawheadlist = self.headarr
         pypeitImage.process_steps = [key for key in self.steps.keys() if self.steps[key]]
@@ -874,8 +881,7 @@ class RawImage:
 
         # get filename for QA.  self.filename is a list when a mosaic is built
         # from several files (e.g., JWST/NIRSpec); use the first one.
-        _filename = self.filename[0] if isinstance(self.filename, (list, tuple)) \
-                        else self.filename
+        _filename = self.filenames[0]
         root = outputfiles.strip_raw_extension(_filename, self.spectrograph.allowed_extensions)
         basename = f'{root}_{self.spectrograph.get_det_name(self.det)}'
         outdir = str(Path(slits.calib_dir).parent) if slits.calib_dir is not None else None
@@ -1576,11 +1582,12 @@ class RawImage:
                 getattr(self, attr), _tforms, mosaic_shape=shape, order=self.mosaic.msc_ord
             )[0]
             setattr(self, attr, np.expand_dims(_img, 0))
-        # The DQ flags are integers: transform them as floats and round them
+        # The DQ flags are bitmasks: transform them as floats without
+        # interpolation (order 0), whatever the order used for the image, so
+        # that each value is copied whole, and convert them back to integers
         if self.dq is not None:
             self.dq = build_image_mosaic(
-                [_dq.astype(float) for _dq in self.dq], _tforms, mosaic_shape=shape,
-                order=self.mosaic.msc_ord
+                [_dq.astype(float) for _dq in self.dq], _tforms, mosaic_shape=shape, order=0
             )[0]
             self.dq = np.expand_dims(np.round(self.dq).astype(int), 0)
 
@@ -1596,7 +1603,7 @@ class RawImage:
         self.steps[inspect.stack()[0][3]] = True
 
     def __repr__(self):
-        fname=','.join(self.filename) if isinstance(self.filename, list) else self.filename
+        fname = ','.join(self.filenames)
         return f'<{self.__class__.__name__}: file={fname}, nimg={self.nimg}, ' \
                f'steps={self.steps}>'
 
@@ -1732,10 +1739,8 @@ class NIRSpecRawImage(RawImage):
         if self.nimg == 1:
             var_ronoise = np.expand_dims(var_ronoise, 0)
 
-        rn2 = [None]*self.nimg
-        for i in range(self.nimg):
-            # Compute and return the readnoise variance image
-            rn2[i] = var_ronoise[i] * self.electrons_per_rate(i)**2
+        # Convert the readnoise variance from (DN/s)^2 to electrons^2
+        rn2 = [var_ronoise[i] * self.electrons_per_rate(i)**2 for i in range(self.nimg)]
         return self._stack_images(rn2)
 
     def estimate_readnoise(self):
@@ -1756,9 +1761,9 @@ class NIRSpecRawImage(RawImage):
 
             - If the PypeIt file lists other exposures with the same
               configuration (e.g., the exposures of a nod sequence), the
-              excess readnoise is measured on the differences of these
+              excess detector noise is measured on the differences of these
               exposures (see
-              :func:`~pypeit.spectrographs.jwst_nirspec.JWSTNIRSpecSpectrograph.get_rn_excess`).
+              :func:`~pypeit.spectrographs.jwst_nirspec.JWSTNIRSpecSpectrograph.get_noise_excess`).
               This is the preferred measurement, because faint fixed
               structure in the pixels without signal (e.g., light leaking
               through the closed MSA shutters) cancels in the differences.
@@ -1797,17 +1802,17 @@ class NIRSpecRawImage(RawImage):
             # NOTE: rn2img can be a view of self.rn2img, so the median must be
             # computed before self.rn2img is updated.
             rn_median = np.sqrt(np.median(rn2img[gpm])) / e_per_rate
-            rn_excess = self.spectrograph.get_rn_excess(self._detector_file(i))
-            if rn_excess is None:
+            noise_excess = self.spectrograph.get_noise_excess(self._detector_file(i))
+            if noise_excess is None:
                 excess = self._measure_excess_variance(i)
                 if excess is None:
                     continue
                 source = 'measured on this exposure'
             else:
-                excess = (rn_excess * e_per_rate)**2
+                excess = (noise_excess * e_per_rate)**2
                 source = 'measured on the exposure differences'
             self.rn2img[i] = np.where(gpm, rn2img + excess, rn2img)
-            log.info(f'{self.detector[i].name}: adding an excess readnoise of '
+            log.info(f'{self.detector[i].name}: adding an excess detector noise of '
                      f'{np.sqrt(excess)/e_per_rate:.3g} DN/s ({source}) to VAR_RNOISE (median '
                      f'noise {rn_median:.3g} DN/s).')
 
@@ -1822,7 +1827,7 @@ class NIRSpecRawImage(RawImage):
         Returns:
             :obj:`str`: The file name.
         """
-        files = self.filename if isinstance(self.filename, list) else [self.filename]
+        files = self.filenames
         match = [f for f in files if f'nrs{self.detector[i].det}' in Path(f).name]
         if len(match) == 0:
             raise PypeItError(f'Could not find the file of detector nrs{self.detector[i].det} '
@@ -1854,13 +1859,13 @@ class NIRSpecRawImage(RawImage):
         nfree = np.sum(free)
         if nfree < min_pixels:
             log.warning(f'{self.detector[i].name}: only {nfree} pixels without signal; cannot '
-                        'measure the excess readnoise.')
+                        'measure the excess detector noise.')
             return None
         log.warning(f'{self.detector[i].name}: no other exposure with the same configuration '
-                    'is listed in the PypeIt file, so the excess readnoise cannot be measured on '
-                    'the exposure differences.  Measuring it on this exposure only, which '
-                    'overestimates the noise if the pixels without signal contain faint fixed '
-                    'structure.')
+                    'is listed in the PypeIt file, so the excess detector noise cannot be '
+                    'measured on the exposure differences.  Measuring it on this exposure only, '
+                    'which overestimates the noise if the pixels without signal contain faint '
+                    'fixed structure.')
         # The readnoise variance is in electrons^2; see build_rn2img
         electrons = rate * self.electrons_per_rate(i)
         return procimg.excess_variance(electrons[free], rn2img[free])
@@ -2037,10 +2042,7 @@ class NIRSpecRawImage(RawImage):
         if self.nimg == 1 and mosaic:
             log.warning('Only processing a single detector; mosaicing is ignored.')
 
-        fname_txt = (
-            '\n' + '\n'.join([Path(f).name for f in self.filename])
-            if isinstance(self.filename, list) else Path(self.filename).name
-        )
+        fname_txt = ', '.join([Path(f).name for f in self.filenames])
         log.info(f'Performing basic image processing on {fname_txt}')
 
         # get dq flag image from jwst output. It used to update the PypeIt bitmask
@@ -2132,8 +2134,7 @@ class NIRSpecRawImage(RawImage):
                                               noise_floor=self.par['noise_floor'],
                                               shot_noise=self.par['shot_noise'],
                                               bpm=_bpm.astype(bool),
-                                              filename=','.join(self.filename) if isinstance(self.filename,
-                                                                                             list) else self.filename)
+                                              filename=','.join(self.filenames))
 
         pypeitImage.rawheadlist = self.headarr
         pypeitImage.process_steps = [key for key in self.steps.keys() if self.steps[key]]

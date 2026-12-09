@@ -46,9 +46,9 @@ class JWSTNIRSpecSpectrograph(spectrograph.Spectrograph):
 
     def __init__(self):
         super().__init__()
-        # Full-frame science files used to measure the excess readnoise; set
+        # Full-frame science files used to measure the excess detector noise; set
         # by cache_metadata
-        self._rn_excess_files = ()
+        self._noise_excess_files = ()
         # Dither offsets of the metadata table before they are replaced by
         # the slit-specific values; set by set_slit_metadata
         self._header_dithoff = None
@@ -278,9 +278,11 @@ class JWSTNIRSpecSpectrograph(spectrograph.Spectrograph):
                         use_specillum=False, apply_gain=False, trim=True)
         par.reset_all_processimages_par(**turn_off)
 
-        # this is just so the code does not complain if this is not set. This
-        # parameter is not really used for NIRSpec. detnum is determined by where
-        # the slit that is being reduced is located.
+        # By default, use both detectors: the detector of each slit is
+        # determined by where the slit falls, and the slits that fall on both
+        # detectors are reduced on their mosaic (see reduction_slits).  It must
+        # be set (not None) because the slits are usually selected with
+        # maskIDs, which requires detnum.
         par['rdx']['detnum'] = [(1,2)]
 
         # Reduce
@@ -828,13 +830,13 @@ class JWSTNIRSpecSpectrograph(spectrograph.Spectrograph):
     def cache_metadata(self, fitstbl):
         """
         Record the full-frame science files (``_assign_wcs.fits``) listed in
-        the metadata table, used to measure the excess readnoise of each
-        exposure (see :func:`get_rn_excess`).
+        the metadata table, used to measure the excess detector noise of each
+        exposure (see :func:`get_noise_excess`).
 
         Overrides the base
         :func:`~pypeit.spectrographs.spectrograph.Spectrograph.cache_metadata`
         no-op.  Only the file names are recorded; the measurement is done
-        lazily, when the excess readnoise of an exposure is first needed.
+        lazily, when the excess detector noise of an exposure is first needed.
 
         Parameters
         ----------
@@ -842,19 +844,19 @@ class JWSTNIRSpecSpectrograph(spectrograph.Spectrograph):
             The class holding the metadata for all the frames.
         """
         files = fitstbl.frame_paths(np.ones(len(fitstbl['filename']), dtype=bool))
-        self._rn_excess_files = tuple(sorted(str(Path(f).resolve()) for f in files
+        self._noise_excess_files = tuple(sorted(str(Path(f).resolve()) for f in files
                                              if f.endswith('_assign_wcs.fits')))
 
-    def get_rn_excess(self, raw_file):
+    def get_noise_excess(self, raw_file):
         """
         Return the readnoise missing from the JWST ``VAR_RNOISE`` array of an
         exposure.
 
-        The excess readnoise is measured on the differences of the exposures
-        with the same configuration (see :func:`group_exposures` and
-        :func:`measure_rn_excess`) among the files recorded by
-        :func:`cache_metadata`, i.e., the files listed in the PypeIt file.
-        The measurement is done once for each group of exposures and cached.
+        The excess detector noise is measured on the differences of the
+        exposures with the same configuration (see :func:`group_exposures` and
+        :func:`measure_noise_excess`) among the files recorded by
+        :func:`cache_metadata`, i.e., the files listed in the PypeIt file.  The
+        measurement is done once for each group of exposures and cached.
 
         Parameters
         ----------
@@ -864,14 +866,14 @@ class JWSTNIRSpecSpectrograph(spectrograph.Spectrograph):
         Returns
         -------
         :obj:`float`
-            The excess readnoise in DN/s, or None if it cannot be measured
+            The excess detector noise in DN/s, or None if it cannot be measured
             (e.g., if no other exposure with the same configuration is
             listed in the PypeIt file).
         """
         raw_file = str(Path(raw_file).resolve())
-        for group in _cached_groups(self._rn_excess_files):
+        for group in _cached_groups(self._noise_excess_files):
             if raw_file in group:
-                return None if len(group) < 2 else _cached_rn_excess(group)
+                return None if len(group) < 2 else _cached_noise_excess(group)
         return None
 
     def group_rawfiles(self, raw_files, det=1):
@@ -898,15 +900,27 @@ class JWSTNIRSpecSpectrograph(spectrograph.Spectrograph):
         if det in [1,2]:
             detname = f'nrs{det}'
             # select only the files that have detname in their name
-            return [f for f in raw_files if detname in f]
+            return [f for f in raw_files if detname in Path(f).name.lower()]
         if det in self.allowed_mosaics:
             grouped_files = {}
-            # group files with the same basename and different detectors
+            # group the files of the same exposure (same file name up to the
+            # detector name) and different detectors
             for _file in raw_files:
-                key = str(_file).split('nrs')[0]
+                key = Path(_file).name.lower().split('nrs')[0]
                 if key not in grouped_files:
                     grouped_files[key] = []
                 grouped_files[key].append(_file)
+            # A slit that falls on both detectors needs the NRS1 and NRS2 files
+            # of each exposure
+            for files in grouped_files.values():
+                if len(files) != 2:
+                    raise PypeItError(
+                        'A slit that falls on both NIRSpec detectors needs the NRS1 and NRS2 '
+                        'files of each exposure, but found: '
+                        + ', '.join([Path(f).name for f in files])
+                        + '.  To reduce the slits on a single detector, set detnum or list only '
+                        'the files of that detector.'
+                    )
             return list(grouped_files.values())
         else:
             log.warning(f'Detector {det} not supported.')
@@ -991,8 +1005,12 @@ class JWSTNIRSpecSpectrograph(spectrograph.Spectrograph):
 
         The slits are read from the headers of the ``_cal.fits`` files of the
         calibration group (see :func:`_read_slits`), possibly restricted by the
-        ``maskIDs`` parameter (see :func:`_select_slits`).  A slit that falls on
-        both detectors is reduced on their mosaic.  Overrides the base
+        ``maskIDs`` parameter (see :func:`_select_slits`).  Each slit is
+        reduced on the detector on which it falls.  A slit that falls on both
+        detectors is reduced on their mosaic if both detectors are selected by
+        the ``detnum`` parameter (the default), or on the selected detector
+        otherwise; the slits that fall only on a detector that is not selected
+        are skipped.  Overrides the base
         :func:`~pypeit.spectrographs.spectrograph.Spectrograph.reduction_slits`.
 
         Parameters
@@ -1017,17 +1035,25 @@ class JWSTNIRSpecSpectrograph(spectrograph.Spectrograph):
         slits = self._read_slits(cal_files)
         if par['rdx']['maskIDs'] is not None:
             slits = self._select_slits(slits, par['rdx']['maskIDs'])
-        if len(slits) == 0:
+        # Detectors selected by the detnum parameter: single detectors or the
+        # mosaic of both
+        detnum = [(1, 2)] if par['rdx']['detnum'] is None else par['rdx']['detnum']
+        selected = set()
+        for d in (detnum if isinstance(detnum, list) else [detnum]):
+            selected |= set(d) if isinstance(d, tuple) else {d}
+        reduce = []
+        for name, slit in slits.items():
+            dets = [d for d in slit['dets'] if d in selected]
+            if len(dets) > 0:
+                reduce.append((name, (1, 2) if len(dets) == 2 else dets[0], slit['source'][0]))
+        if len(reduce) == 0:
             log.warning(f'No slits found for calibration group {calib_ID}.')
             return []
         log.info(
-            f'Found {len(slits)} slit(s) to process (slit_name, src_name): '
-            + ', '.join([f'({name}, {slit["source"][0]})' for name, slit in slits.items()])
+            f'Found {len(reduce)} slit(s) to process (slit_name, src_name): '
+            + ', '.join([f'({name}, {src})' for name, _, src in reduce])
         )
-        return [
-            (name, (1, 2) if len(slit['dets']) == 2 else slit['dets'][0])
-            for name, slit in slits.items()
-        ]
+        return [(name, det) for name, det, _ in reduce]
 
     @staticmethod
     def _read_slits(cal_files):
@@ -1515,7 +1541,7 @@ def group_exposures(files):
     return list(groups.values())
 
 
-def measure_rn_excess(files, min_pixels=10000):
+def measure_noise_excess(files, min_pixels=10000):
     """
     Measure the readnoise missing from the JWST ``VAR_RNOISE`` arrays of a
     group of exposures with the same configuration (see
@@ -1533,9 +1559,9 @@ def measure_rn_excess(files, min_pixels=10000):
     excess variance of the difference is found with
     :func:`~pypeit.core.procimg.excess_variance` using the sum of the
     ``VAR_RNOISE`` arrays of the two exposures, and half of it is attributed
-    to each exposure.  The excess readnoise of the group is the square root of
-    the median of these values, i.e., the excess is assumed to be the same for
-    all the exposures of the group.
+    to each exposure.  The excess detector noise of the group is the square
+    root of the median of these values, i.e., the excess is assumed to be the
+    same for all the exposures of the group.
 
     Args:
         files (:obj:`list`):
@@ -1546,7 +1572,7 @@ def measure_rn_excess(files, min_pixels=10000):
             use a pair.
 
     Returns:
-        :obj:`tuple`: The excess readnoise in DN/s (None if it cannot be
+        :obj:`tuple`: The excess detector noise in DN/s (None if it cannot be
         measured) and the number of exposure pairs used.
     """
     do_not_use = JWSTNIRSpecSpectrograph.bitmask()['DO_NOT_USE']
@@ -1580,7 +1606,7 @@ def measure_rn_excess(files, min_pixels=10000):
 def _cached_groups(files):
     """
     Cached call to :func:`group_exposures`, which reads the headers of all the
-    files, for :func:`JWSTNIRSpecSpectrograph.get_rn_excess`.
+    files, for :func:`JWSTNIRSpecSpectrograph.get_noise_excess`.
 
     Args:
         files (:obj:`tuple`):
@@ -1593,10 +1619,10 @@ def _cached_groups(files):
 
 
 @functools.lru_cache(maxsize=256)
-def _cached_rn_excess(group):
+def _cached_noise_excess(group):
     """
-    Cached call to :func:`measure_rn_excess` for
-    :func:`JWSTNIRSpecSpectrograph.get_rn_excess`, so that each group of
+    Cached call to :func:`measure_noise_excess` for
+    :func:`JWSTNIRSpecSpectrograph.get_noise_excess`, so that each group of
     exposures is measured only once per reduction.
 
     Args:
@@ -1604,13 +1630,15 @@ def _cached_rn_excess(group):
             JWST ``_assign_wcs.fits`` files of the exposures in the group.
 
     Returns:
-        :obj:`float`: The excess readnoise in DN/s, or None if it cannot be
-        measured.
+        :obj:`float`: The excess detector noise in DN/s, or None if it cannot
+        be measured.
     """
-    rn_excess, npairs = measure_rn_excess(group)
+    noise_excess, npairs = measure_noise_excess(group)
     names = ', '.join(Path(f).name for f in group)
-    if rn_excess is None:
-        log.warning(f'Too few pixels without signal to measure the excess readnoise of {names}.')
+    if noise_excess is None:
+        log.warning(
+            f'Too few pixels without signal to measure the excess detector noise of {names}.'
+        )
     else:
-        log.info(f'Excess readnoise of {names}: {rn_excess:.3g} DN/s ({npairs} pairs).')
-    return rn_excess
+        log.info(f'Excess detector noise of {names}: {noise_excess:.3g} DN/s ({npairs} pairs).')
+    return noise_excess

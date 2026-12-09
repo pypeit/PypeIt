@@ -463,20 +463,9 @@ def reduce_calibID(spectrograph, par, fitstbl, calib_ID:str,
 #                              'in the first combination group!')
 #                    break
         #
-        frames = np.where(fitstbl['comb_id'] == comb_id)[0]
-        # Find all frames whose comb_id matches the current frames bkg_id.
-        # NOTE: The comma-separated parsing handles both single bkg_id values
-        # (standard pipeline) and comma-separated lists (NIRSpec).
-        bg_frames = np.where(
-            (np.isin(fitstbl['comb_id'],
-                     [int(b) for b in str(fitstbl['bkg_id'][frames][0]).split(',')]))
-            & (fitstbl['comb_id'] >= 0))[0]
-        # JFH changed the syntax below to that above, which allows
-        # frames to be used more than once as a background image. The
-        # syntax below would require that we could somehow list multiple
-        # numbers for the bkg_id which is impossible without a comma
-        # separated list
-#                bg_frames = np.where(self.fitstbl['bkg_id'] == comb_id)[0]
+        # The frames of this combination group and their background frames
+        # (given by bkg_id, which can list several combination groups)
+        frames, bg_frames = fitstbl.get_frames_from_combid(comb_id)
 
         outfile2d = outputfiles.spec_output_file(fitstbl, par,
                                             frames[0], slitname=slitname, twod=True)

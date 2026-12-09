@@ -1095,8 +1095,7 @@ class CoAdd2D:
         `numpy.ndarray`_
             Array with shape ``(nexp,)``.
         """
-        pixscales = self.pixscales
-        return pixscales / pixscales[0]
+        return self.pixscales / self.pixscales[0]
 
     def offsets_from_positions(self, positions):
         """

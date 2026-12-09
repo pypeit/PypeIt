@@ -2859,8 +2859,14 @@ class NIRSpecSlitCalibrations(Calibrations):
         return img.image
 
     def slit_slices_state(self):
-        # Not tracked by the run state (no calibration file is written); see
-        # :data:`~pypeit.state.run_state.calib_classes`.
+        """
+        Record the state of the ``slit_slices`` step in the run state.
+
+        This does nothing: the slit cutout writes no calibration file, so it is
+        not tracked by the run state (see
+        :data:`~pypeit.state.run_state.calib_classes`).  The method exists
+        because :func:`run_calibrations` calls ``<step>_state`` after each step.
+        """
         pass
 
     def get_slit_slices(self, force:str=None):

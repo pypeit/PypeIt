@@ -3003,17 +3003,17 @@ def get_spat_bins(thismask_stack, trace_stack, spat_samp_fact=1.0, spat_scale=No
     """
 
     nimgs = len(thismask_stack)
-    if spat_scale is None:
-        spat_scale = np.ones(nimgs, dtype=float)
-    elif len(spat_scale) != nimgs:
+    if spat_scale is not None and len(spat_scale) != nimgs:
         raise PypeItError(f'Length of spat_scale ({len(spat_scale)}) does not match the number '
                           f'of images ({nimgs}).')
     dspat_stack = []
     spat_min = np.inf
     spat_max = -np.inf
-    for thismask, trace, scale in zip(thismask_stack, trace_stack, spat_scale):
+    for i, (thismask, trace) in enumerate(zip(thismask_stack, trace_stack)):
         nspec, nspat = thismask.shape
-        dspat_iexp = (np.arange(nspat)[np.newaxis, :] - trace[:, np.newaxis]) * scale / spat_samp_fact
+        dspat_iexp = (np.arange(nspat)[np.newaxis, :] - trace[:, np.newaxis]) / spat_samp_fact
+        if spat_scale is not None:
+            dspat_iexp *= spat_scale[i]
         dspat_stack.append(dspat_iexp)
         spat_min = min(spat_min, np.amin(dspat_iexp[thismask]))
         spat_max = max(spat_max, np.amax(dspat_iexp[thismask]))

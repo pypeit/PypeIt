@@ -306,9 +306,11 @@ target.
 
 The NRS1 and NRS2 files of the same exposure are grouped together: they are
 assigned to the same calibration group (``calib``), and the science files get
-the same ``comb_id``.  Each exposure is calibrated using its own ``_cal.fits``
-and ``_interpolatedflat.fits`` files.  Here is an example of the
-:ref:`data_block` for an FS observation with a 3-point nod:
+the same ``comb_id``.  A slit that falls on both detectors needs both files of
+each exposure; if one is missing, PypeIt stops with an error (see below to
+reduce the slits on a single detector).  Each exposure is calibrated using its
+own ``_cal.fits`` and ``_interpolatedflat.fits`` files.  Here is an example of
+the :ref:`data_block` for an FS observation with a 3-point nod:
 
 .. code-block:: console
 
@@ -349,7 +351,11 @@ number for the MSA), by source ID (``SOURCEID``), or by source alias
 The detector(s) used for each slit are determined automatically: a slit that
 falls only on NRS1 is reduced as ``DET01``, a slit that falls only on NRS2 as
 ``DET02``, and a slit that falls on both detectors is reduced as a mosaic of
-the two (``MSC01``).  The ``detnum`` parameter is not used.
+the two (``MSC01``).  To use a single detector, set the ``detnum`` parameter
+(e.g., ``detnum = 1``): the slits that fall on that detector, including those
+that also fall on the other, are reduced on it alone, and the other slits are
+skipped.  The same happens if the PypeIt file lists only the files of one
+detector.
 
 Sky and nod subtraction
 -----------------------
@@ -416,12 +422,12 @@ given by its ``BUNIT`` header keyword: MJy (flux density per pixel) for point
 sources and MJy/sr (surface brightness) for extended sources, depending on the
 source type set by the JWST ``srctype`` step (see the ``--source_type`` option
 of ``pypeit_preprocess_jwst``).  PypeIt processes all slits in **MJy per
-pixel**: for point sources, the processed science image reproduces the ``SCI``
-extension of the slit; for extended sources, it is the ``SCI`` extension
-multiplied by the solid angle of a pixel (the ``PIXAR_SR`` keyword).  The
-reduced 2D spectra (the ``sciimg``, ``skymodel``, and ``objmodel`` arrays of
-the spec2d files) are therefore in MJy per pixel, and the inverse variances are
-in MJy\ :sup:`-2`.
+pixel, regardless of the source type**: for point sources, the processed
+science image reproduces the ``SCI`` extension of the slit; for extended
+sources, it is the ``SCI`` extension multiplied by the solid angle of a pixel
+(the ``PIXAR_SR`` keyword).  The reduced 2D spectra (the ``sciimg``,
+``skymodel``, and ``objmodel`` arrays of the spec2d files) are therefore in MJy
+per pixel, and the inverse variances are in MJy\ :sup:`-2`.
 
 The extracted 1D spectra (the ``OPT_COUNTS`` and ``BOX_COUNTS`` columns of the
 spec1d files, and their errors) are the 2D spectra summed over the spatial
@@ -432,7 +438,7 @@ is the flux within the extraction aperture.  Despite their names, the
 flux calibrated, no sensitivity function is needed: the ``_FLAM`` columns
 (and their errors) are filled with the same spectra converted to
 :math:`f_\lambda`, in the PypeIt flux units of :math:`10^{-17}\ {\rm erg\
-s^{-1}\ cm^{-2}\ \AA^{-1}}` (see
+s^{-1}\ cm^{-2}}\ \mathrm{\mathring{A}}^{-1}` (see
 :func:`~pypeit.specobj.SpecObj.apply_fnu_calib`).  This conversion is
 controlled by the ``fnu_to_flam`` parameter of the extraction (see
 :ref:`extractionpar`), which is true by default for JWST/NIRSpec.  The 2D coadds (see
@@ -448,9 +454,13 @@ keyword in the primary header of the spec1d files gives the units of the
 The variance of the science image follows the PypeIt noise model (see
 :ref:`image_proc`): the readnoise variance is taken from the ``VAR_RNOISE``
 extension, and the shot noise is computed from the image counts.  The
-``VAR_POISSON`` extension is not used, because it also includes the shot noise
-of the dark current, which the JWST pipeline subtracts.  The noise model needs
-the number of detected electrons in each pixel: the JWST count rates are in
+``VAR_POISSON`` extension is not used: the JWST pipeline subtracts the dark
+current from the data before fitting the ramps, but adds the average dark
+current back to the count rate when computing ``VAR_POISSON``, so this
+extension includes the shot noise of a signal that is no longer in the image.
+In PypeIt, the shot noise of the dark current is instead part of the excess
+readnoise measured on the pixels without signal (see below).  The noise model
+needs the number of detected electrons in each pixel: the JWST count rates are in
 DN/s and the ramp fit measures them over the ramp time, :math:`t_{\rm ramp} =
 (N_{\rm groups}-1)\ t_{\rm group}\ N_{\rm ints}`, which is shorter than the
 effective exposure time (``EFFEXPTM``).  The conversion between the image
@@ -463,25 +473,29 @@ The ``VAR_RNOISE`` extension underestimates the noise of the pixels without
 signal, mostly because of the detector noise that accumulates along the ramp
 (a random walk that includes the shot noise of the dark current).  For this
 reason, the ``empirical_rn`` parameter is set to true by default for the
-science frames, and, for each detector, PypeIt adds an excess readnoise to the
-readnoise variance (see
+science frames, and, for each detector, PypeIt measures the excess detector
+noise, i.e., the noise of the pixels without signal that is missing from
+``VAR_RNOISE``.  Besides the detector noise, it includes the shot noise of any
+faint light below the threshold used to select these pixels.  It is added to
+the readnoise variance because, like the readnoise, it does not scale with the
+signal in the pixel (see
 :func:`~pypeit.images.rawimage.NIRSpecRawImage.estimate_readnoise`):
 
     - If the PypeIt file lists other exposures with the same configuration
       (e.g., the exposures of a nod sequence, used as science and background
-      frames), the excess readnoise is measured on the differences of
+      frames), the excess detector noise is measured on the differences of
       consecutive exposures, in the pixels that receive no light in both
       (e.g., between the slits).  Faint fixed structure in these pixels, such
       as the light leaking through the closed MSA shutters, cancels in the
       differences.  The measurement is done once for each group of exposures
       and applied to all of them.
 
-    - Otherwise (e.g., for a single exposure), the excess readnoise is
+    - Otherwise (e.g., for a single exposure), the excess detector noise is
       measured on the pixels without signal of the science image itself, and
       a warning is issued: this overestimates the noise if these pixels
       contain faint fixed structure.
 
-The excess readnoise used is reported in the log.
+The excess detector noise used is reported in the log.
 
 Pixels flagged as ``DO_NOT_USE``, ``HOT``, or ``DEAD`` in the ``DQ`` extension
 are masked.

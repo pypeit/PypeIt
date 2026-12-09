@@ -50,8 +50,8 @@ class _MetaData:
         return [f for f, i in zip(self.files, indx) if i]
 
 
-def test_measure_rn_excess(tmp_path):
-    # The excess readnoise measured on exposure differences ignores the fixed
+def test_measure_noise_excess(tmp_path):
+    # The excess detector noise measured on exposure differences ignores the fixed
     # structure of the pixels without signal
     rng = np.random.default_rng(seed=11)
     readnoise, excess = 0.0013, 0.002
@@ -63,14 +63,14 @@ def test_measure_rn_excess(tmp_path):
         _write_rate(f, rng, structure, readnoise, excess, exposure=i+1)
     groups = jwst_nirspec.group_exposures(files)
     assert len(groups) == 1, 'Exposures with the same configuration should be grouped together.'
-    rn_excess, npairs = jwst_nirspec.measure_rn_excess(groups[0], min_pixels=1000)
+    noise_excess, npairs = jwst_nirspec.measure_noise_excess(groups[0], min_pixels=1000)
     assert npairs == 2, 'The consecutive exposures of the group should be paired.'
-    assert np.isclose(rn_excess, excess, rtol=0.05), \
-        'The excess readnoise should be measured without the fixed structure.'
+    assert np.isclose(noise_excess, excess, rtol=0.05), \
+        'The excess detector noise should be measured without the fixed structure.'
 
 
-def test_get_rn_excess(tmp_path):
-    # The spectrograph measures the excess readnoise of the exposures listed in
+def test_get_noise_excess(tmp_path):
+    # The spectrograph measures the excess detector noise of the exposures listed in
     # the metadata table, grouping them by configuration; an exposure without
     # another exposure of the same configuration is not measured
     rng = np.random.default_rng(seed=12)
@@ -85,17 +85,17 @@ def test_get_rn_excess(tmp_path):
     other.touch()
 
     spec = load_spectrograph('jwst_nirspec')
-    assert spec.get_rn_excess(nrs1[0]) is None, \
-        'Without the metadata, the excess readnoise should not be measured.'
+    assert spec.get_noise_excess(nrs1[0]) is None, \
+        'Without the metadata, the excess detector noise should not be measured.'
     spec.cache_metadata(_MetaData(nrs1 + [nrs2, other]))
-    groups = jwst_nirspec.group_exposures(spec._rn_excess_files)
+    groups = jwst_nirspec.group_exposures(spec._noise_excess_files)
     assert sorted(len(g) for g in groups) == [1, 2], \
         'Exposures of different detectors should be in different groups.'
-    assert np.isclose(spec.get_rn_excess(nrs1[0]), 0.002, rtol=0.05), \
-        'The excess readnoise of a pair of exposures should be measured.'
-    assert spec.get_rn_excess(nrs1[1]) == spec.get_rn_excess(nrs1[0]), \
-        'All the exposures of a group should have the same excess readnoise.'
-    assert spec.get_rn_excess(nrs2) is None, \
+    assert np.isclose(spec.get_noise_excess(nrs1[0]), 0.002, rtol=0.05), \
+        'The excess detector noise of a pair of exposures should be measured.'
+    assert spec.get_noise_excess(nrs1[1]) == spec.get_noise_excess(nrs1[0]), \
+        'All the exposures of a group should have the same excess detector noise.'
+    assert spec.get_noise_excess(nrs2) is None, \
         'An exposure without another exposure of the same configuration should not be measured.'
 
 
@@ -286,10 +286,47 @@ def test_reduction_slits(tmp_path, caplog):
     par['rdx']['maskIDs'] = [1003]
     assert spec.reduction_slits(fitstbl, 1, par) == [('14', 2)], \
         'Only the slit with the selected source ID should be reduced'
+
+    # A single detector selected by detnum: the slits that fall on it are
+    # reduced on it alone, including the slit that also falls on the other
+    par['rdx']['maskIDs'] = None
+    par['rdx']['detnum'] = 1
+    assert spec.reduction_slits(fitstbl, 1, par) == [('12', 1), ('13', 1)], \
+        'With detnum = 1, the slits on NRS1 should be reduced on NRS1 only'
+    par['rdx']['detnum'] = [2]
+    assert spec.reduction_slits(fitstbl, 1, par) == [('12', 2), ('14', 2)], \
+        'With detnum = [2], the slits on NRS2 should be reduced on NRS2 only'
+    par['rdx']['detnum'] = [1, 2]
+    assert spec.reduction_slits(fitstbl, 1, par) == [('12', (1, 2)), ('13', 1), ('14', 2)], \
+        'With both detectors selected, the slit on both should be reduced on the mosaic'
+
+    # Only the files of one detector: the slits are reduced on that detector
+    fitstbl_nrs1 = types.SimpleNamespace(
+        find_frame_files=lambda ftype, calib_ID=None: cal_files[:1]
+    )
+    par['rdx']['detnum'] = [(1, 2)]
+    assert spec.reduction_slits(fitstbl_nrs1, 1, par) == [('12', 1), ('13', 1)], \
+        'With only the NRS1 files, all the slits should be reduced on NRS1'
     selected = jwst_nirspec.JWSTNIRSpecSpectrograph._select_slits(
         jwst_nirspec.JWSTNIRSpecSpectrograph._read_slits(cal_files), ['nope', '13']
     )
     assert list(selected.keys()) == ['13'], 'Only the slit named 13 should be selected'
+
+
+def test_group_rawfiles():
+    spec = load_spectrograph('jwst_nirspec')
+    # The directory name contains "nrs", which must not affect the grouping
+    files = [
+        '/data/nrs_run/jw01_00001_nrs1_cal.fits', '/data/nrs_run/jw01_00001_nrs2_cal.fits',
+        '/data/nrs_run/jw01_00002_nrs1_cal.fits', '/data/nrs_run/jw01_00002_nrs2_cal.fits'
+    ]
+    assert spec.group_rawfiles(files, det=1) == [files[0], files[2]], \
+        'Only the NRS1 files should be selected for detector 1'
+    assert spec.group_rawfiles(files, det=(1, 2)) == [files[:2], files[2:]], \
+        'The NRS1 and NRS2 files of each exposure should be grouped together'
+    # A missing detector file of an exposure is an error for the mosaic
+    with pytest.raises(PypeItError, match='needs the NRS1 and NRS2 files'):
+        spec.group_rawfiles(files[:3], det=(1, 2))
 
 
 def test_set_slit_metadata(monkeypatch):

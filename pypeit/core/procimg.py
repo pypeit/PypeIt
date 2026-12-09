@@ -1523,10 +1523,11 @@ def signal_free_pixels(image, gpm, threshold, box=15, edge=16):
     """
     Select the pixels of an image that receive no signal.
 
-    The image is smoothed with a ``box`` x ``box`` boxcar, after setting the
-    masked pixels to 0, and the pixels without signal are the unmasked pixels
-    whose absolute smoothed value is below ``threshold`` and that are at least
-    ``edge`` pixels from the image edges.
+    The image is smoothed with a ``box`` x ``box`` boxcar that ignores the
+    masked pixels (i.e., the average of the good pixels in each box), and the
+    pixels without signal are the unmasked pixels whose absolute smoothed value
+    is below ``threshold`` and that are at least ``edge`` pixels from the image
+    edges.
 
     Parameters
     ----------
@@ -1552,7 +1553,11 @@ def signal_free_pixels(image, gpm, threshold, box=15, edge=16):
     if image.shape != gpm.shape:
         raise PypeItError('Image and good-pixel mask have different shape.')
     smooth = scipy.ndimage.uniform_filter(np.where(gpm, image, 0.), size=box)
-    free = gpm & (np.absolute(smooth) < threshold)
+    # Fraction of good pixels in each box: smooth / ngood is the average of the
+    # good pixels only.  Comparing with threshold * ngood avoids the division;
+    # ngood > 0 for every good pixel, which counts itself.
+    ngood = scipy.ndimage.uniform_filter(gpm.astype(float), size=box)
+    free = gpm & (np.absolute(smooth) < threshold * ngood)
     free[:edge] = False
     free[-edge:] = False
     free[:,:edge] = False

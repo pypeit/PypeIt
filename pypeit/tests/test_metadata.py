@@ -272,3 +272,24 @@ def test_cache_metadata_hook():
         'PypeItMetaData construction must call cache_metadata exactly once'
     assert called[0] is fitstbl, \
         'cache_metadata must receive the PypeItMetaData instance being built'
+
+
+def test_get_frames_from_combid():
+    # Three nod positions: the first two are background-subtracted with each
+    # other (single bkg_id), and the third with both (comma-separated bkg_id)
+    spectrograph = load_spectrograph('shane_kast_blue')
+    t = Table(
+        names=['filename', 'frametype', 'target', 'calib', 'comb_id', 'bkg_id'],
+        rows=[['f1.fits', 'science', 'targ', '1', 1, '2'],
+              ['f2.fits', 'science', 'targ', '1', 2, '1'],
+              ['f3.fits', 'science', 'targ', '1', 3, '1,2'],
+              ['f4.fits', 'arc', 'targ', '1', -1, '-1']]
+    )
+    pmd = PypeItMetaData(spectrograph, spectrograph.default_pypeit_par(), data=t)
+    frames, bg_frames = pmd.get_frames_from_combid(1)
+    assert np.array_equal(frames, [0]), 'Only the first frame has comb_id = 1'
+    assert np.array_equal(bg_frames, [1]), 'The background of comb_id = 1 should be comb_id = 2'
+    frames, bg_frames = pmd.get_frames_from_combid(3)
+    assert np.array_equal(frames, [2]), 'Only the third frame has comb_id = 3'
+    assert np.array_equal(bg_frames, [0, 1]), \
+        'The background of comb_id = 3 should be the frames of comb_id = 1 and 2'

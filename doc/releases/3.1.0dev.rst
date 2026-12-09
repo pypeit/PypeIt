@@ -5,13 +5,15 @@ Version 3.1.0dev
 Breaking Changes
 ----------------
 
-- The :class:`~pypeit.wavecalib.WaveCalib` and
-  :class:`~pypeit.wavetilts.WaveTilts` datamodels are updated (see
-  *Under-the-hood Improvements* below); calibration files made with previous
-  versions must be recreated.
-- The call signature of :func:`~pypeit.outputfiles.construct_basename` has
-  changed to ``construct_basename(filename, camera, allowed_extensions,
-  target=None, mjd=None, slit=None)``.
+- New ``waveimg`` and ``tiltsimg`` datamodel attributes of
+  :class:`~pypeit.wavecalib.WaveCalib` (version 1.1.3) and
+  :class:`~pypeit.wavetilts.WaveTilts` (version 1.2.1), which hold the 2D
+  wavelength and tilts images provided directly by the calibrations.
+  Currently, these images are only saved for JWST/NIRSpec; for the other
+  spectrographs they are not set and not written to the files, and the
+  wavelength and tilts images are computed from the fits, as before.  WaveCalib
+  and WaveTilts calibration files made with previous versions must be
+  recreated.
 
 
 Documentation Updates
@@ -26,8 +28,9 @@ Dependency Changes
 ------------------
 
 - New ``jwst`` optional dependencies (``pip install "pypeit[jwst]"``), also
-  included in the ``dev`` dependencies: ``jwst>=3.0.0,<3.1.0``, needed to run
-  ``pypeit_preprocess_jwst``, and ``stdatamodels>=6.0.0,<6.1.0``, needed to
+  included in the ``dev`` dependencies: ``jwst>=3.0.0,<3.1.0`` and
+  ``crds>=12.0.4,!=13.1.15``, needed to run ``pypeit_preprocess_jwst``, and
+  ``stdatamodels>=6.0.0,<6.1.0``, needed to
   compute the platescale of each JWST/NIRSpec slit and the position of the
   source in the slit from the GWCS in the JWST ``_cal.fits`` files.  Without
   ``stdatamodels``, PypeIt falls back to the nominal NIRSpec platescale and to
@@ -137,8 +140,8 @@ Testing
   :class:`~pypeit.images.combineimage.CombineImage`.
 - Added unit tests for :func:`~pypeit.core.procimg.excess_variance`,
   :func:`~pypeit.core.procimg.signal_free_pixels`, the measurement of the
-  JWST/NIRSpec excess readnoise, and the JWST/NIRSpec conversion between image
-  counts and electrons.
+  JWST/NIRSpec excess detector noise, and the JWST/NIRSpec conversion between
+  image counts and electrons.
 - Added unit tests for ``pypeit_preprocess_jwst`` (with a mocked JWST
   pipeline), the JWST/NIRSpec slit platescale and dither offsets, the
   ``pypeit_coadd_2dspec`` offsets of exposures with different platescales and
@@ -149,13 +152,6 @@ Testing
 
 Under-the-hood Improvements
 ---------------------------
-
-- New ``waveimg`` and ``tiltsimg`` datamodel attributes of
-  :class:`~pypeit.wavecalib.WaveCalib` (version 1.1.3) and
-  :class:`~pypeit.wavetilts.WaveTilts` (version 1.2.1), which hold the 2D
-  wavelength and tilts images provided directly by the calibrations (e.g., for
-  JWST/NIRSpec).  WaveCalib and WaveTilts calibration files made with previous
-  versions must be recreated.
 
 - The ``units`` of a :class:`~pypeit.images.pypeitimage.PypeItImage` are now
   the units of the processed image (also recorded in the ``BUNIT`` header

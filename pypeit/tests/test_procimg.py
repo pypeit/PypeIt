@@ -242,3 +242,13 @@ def test_signal_free_pixels():
     assert not np.any(free[:16]) and not np.any(free[:, -16:]), \
         'Pixels near the image edges should not be selected.'
     assert np.all(free[16:-16, 20:50]), 'Pixels far from the signal should be selected.'
+
+    # The masked pixels must not dilute the smoothed value: next to a large
+    # masked region, pixels at a uniform level above the threshold are not
+    # selected.
+    image = np.full((200, 200), 0.6)
+    gpm = np.ones(image.shape, dtype=bool)
+    gpm[:, :100] = False
+    free = procimg.signal_free_pixels(image, gpm, 0.5, box=15, edge=16)
+    assert not np.any(free), \
+        'Pixels above the threshold should not be selected next to masked pixels.'

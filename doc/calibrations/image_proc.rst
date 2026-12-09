@@ -152,8 +152,16 @@ readnoise estimate regardless of the value provided by the
 :class:`~pypeit.images.detector_container.DetectorContainer` object can also be
 explicitly requested by setting the ``empirical_rn`` parameter to true.  For
 JWST/NIRSpec, which has no overscan regions, this parameter instead adds the
-noise missing from the JWST readnoise variance, measured on the pixels without
-signal; see :ref:`jwst_nirspec`.
+detector noise missing from the JWST readnoise variance (the ``VAR_RNOISE``
+extension of the JWST products).  For each detector, PypeIt selects the pixels
+that receive no light (e.g., between the slits) and finds the constant variance
+that must be added to their readnoise variance for their normalized residuals
+(the pixel values divided by the square root of the readnoise variance plus the
+excess) to have a robust standard deviation of unity; see
+:func:`~pypeit.core.procimg.excess_variance`.  This excess is measured on the
+differences of the exposures with the same configuration or, if there are none,
+on the science image itself, and it is added to :math:`V_{\rm rn}` for all the
+pixels of the detector.  See :ref:`jwst_nirspec_noise` for the details.
 
 By default, the readnoise variance image does *not* include digitization noise.
 Digitization noise is driven by the conversion from counts to ADU via the gain
