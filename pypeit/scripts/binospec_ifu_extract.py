@@ -78,9 +78,8 @@ class BinospecIFUExtract(scriptbase.ScriptBase):
                                       prefix=prefix)
         log.info(f"  Loaded {len(fibers)} science fibers")
 
-        # Use the fiber coordinates in the spec1d file.  Files written by
-        # PypeIt 3.0 or earlier do not have them, so project the
-        # instrument-frame offsets of those fibers to the sky.
+        # Use the fiber coordinates in the spec1d file.  For any fibers without
+        # them, project their instrument-frame offsets to the sky.
         missing = [f for f in fibers if f['ra'] is None or f['dec'] is None]
         if len(missing) > 0:
             log.warning(
