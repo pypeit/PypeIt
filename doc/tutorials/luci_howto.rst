@@ -37,7 +37,7 @@ Run :ref:`pypeit_setup` to check that the frame types (:doc:`../frametype`) are 
  pypeit_setup -r /path/to/RAW_DATA/lbt_luci/luci2_G210K -s lbt_luci2
 
 This will create a directory, *setup_files/* and write 3 files into it: *lbt_luci2.obslog*, *lbt_luci2.sorted* and *lbt_luci2.calib*. View the *lbt_luci2.sorted* file with any text editor to insure that the different instrument configurations are grouped properly and that the frame types are correctly assigned. 
-This dataset uses only one configuration of the spectrograph, but some datasets might use 2, e.g. the low resolution G200 grating at 1st and 2nd order to cover the z+J bands and H+K bands, respectively.  The file *lbt_luci2.calib* lists all of the images that will be used for each type of calibration.
+This dataset uses only one configuration of the spectrograph, but some datasets might use 2, e.g. the low resolution G200 grating at 1st and 2nd order to cover the H+K bands and z+J bands, respectively.  The file *lbt_luci2.calib* lists all of the images that will be used for each type of calibration.
 
 The frame types tell pypeit how to use each file.  Here, 
 
