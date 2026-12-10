@@ -299,6 +299,8 @@ field center (e.g. for a bright extended target):
             joint_fit_use_sci = True
             sci_exclude_radius = 3.0
 
+.. _mmt_binospec_ifu_coordinates:
+
 Position angle and fiber coordinates
 ++++++++++++++++++++++++++++++++++++
 
@@ -339,11 +341,18 @@ pointing, which is referenced to the IFU center with guide stars.
    ``DEC`` with :ref:`pypeit_collate_1d` groups neighboring fibers together
    unless the ``tolerance`` is well below 0.6 arcsec.
 
-.. note::
+.. warning::
 
-   Files reduced with PypeIt 3.0 or earlier do not include ``POSANG`` or the
-   fiber coordinates.  Datacubes built from them are not rotated to the
-   position angle, and a warning is issued; re-reduce the data to include it.
+   IFU data reduced with PypeIt 3.0 or earlier should be re-reduced:
+
+   - The spatial scale of the fiber positions was 3 times too large, so the
+     dimensions and WCS of the datacubes, and the coordinates used by
+     ``pypeit_binospec_ifu_extract``, are incorrect.  The scale also affected
+     which fibers were excluded from the sky model by ``sci_exclude_radius``;
+     divide any value that was adjusted to the previous scale by 3.
+   - The spec1d files do not include ``POSANG`` or the fiber coordinates.
+     Rebuilding the datacubes from these files corrects the scale, but not the
+     rotation to the position angle; a warning is issued.
 
 Producing datacubes
 +++++++++++++++++++
@@ -476,7 +485,7 @@ By default the script uses optimal (``OPT_*``) extraction columns; pass
 defaults to the input basename with ``spec1d_`` replaced by
 ``extract1d_`` (e.g. ``spec1d_obj.fits`` → ``extract1d_obj.fits``).  The fibers
 are placed on the sky using their ``RA`` and ``DEC`` in the spec1d file (see
-`Position angle and fiber coordinates`_).
+:ref:`mmt_binospec_ifu_coordinates`).
 
 Command-line options
 ^^^^^^^^^^^^^^^^^^^^

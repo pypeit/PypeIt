@@ -645,8 +645,7 @@ def load_fibers(sobjs, spectrograph, targetx, targety, prefix='OPT'):
         ``ivar``, ``x``, ``y``, ``ra``, ``dec``, ``fiber_id``, ``fiber_type``,
         ``det``.  ``ra`` and ``dec`` are the sky coordinates of the fiber in
         degrees from the spec1d file (``RA`` and ``DEC``); they are None if
-        the file does not have them, i.e. it was written by PypeIt 3.0 or
-        earlier.
+        the file does not have them.
 
     Raises
     ------
