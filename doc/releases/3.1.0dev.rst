@@ -61,10 +61,10 @@ Bug Fixes
   the fibers excluded by the ``sci_exclude_radius`` parameter.  Any value of
   this parameter that was adjusted to the previous scale should be divided by 3.
 - MMT/Binospec: The position angle (``POSANG``) is now written to the headers of
-  the ``spec1d``, ``spec2d``, and datacube files.  It was missing because the
-  card is not in the primary header of the raw frames, which meant that IFU
-  datacubes were not rotated to the position angle.  Existing data must be
-  re-reduced.
+  the ``spec1d`` and ``spec2d`` files for all modes.  It was missing because the
+  card is not in the primary header of the raw frames.  For the IFU, this meant
+  that datacubes were not rotated to the position angle; existing IFU data must
+  be re-reduced to correct this.  Longslit and multislit results are unaffected.
 - MMT/Binospec IFU: The reference pixel of the datacube WCS is now at the center
   of the fiber layout, instead of half the number of pixels along each axis.
 
