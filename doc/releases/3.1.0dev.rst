@@ -35,12 +35,21 @@ Functionality/Performance Improvements and Additions
   extrapolates) every row of a 2D array at once, giving the same result (to
   within rounding errors) as applying ``scipy.interpolate.interp1d`` to each
   row.
+- Added the reusable :func:`~pypeit.core.meta.parallactic_angle` helper and the
+  :func:`~pypeit.spectrographs.spectrograph.Spectrograph.compute_parangle`
+  method, which compute the parallactic angle (North through East, relative to
+  ICRS North) at the exposure midpoint from the pointing, observation time, and
+  observatory location, for instruments whose raw headers do not record it.
 
 
 Instrument-specific Updates
 ---------------------------
 
-- placeholder
+- GTC/MAAT: The parallactic angle used for the differential atmospheric
+  refraction correction of the datacubes is now computed at the exposure
+  midpoint, because the OSIRIS headers do not record it (it was previously set
+  to 0).  The exposure start is taken from ``DATE-OBS``, which matches the
+  shutter opening and the ``LST`` card, rather than ``MJD-OBS``.
 
 
 Script Changes

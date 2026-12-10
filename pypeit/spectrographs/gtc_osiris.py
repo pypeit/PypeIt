@@ -214,8 +214,12 @@ class GTCOSIRISPlusSpectrograph(spectrograph.Spectrograph):
             try:
                 return headarr[0]['PARANG']  # Must be expressed in radians
             except KeyError:
-                # TODO :: Calculate the parallactic angle at the midpoint of the observation in radians using the RA, Dec, and time of observation for this self.telescope
-                return 0.0
+                # The OSIRIS headers do not record the parallactic angle, so
+                # compute it (in radians) at the midpoint of the exposure.
+                # The exposure start is taken from DATE-OBS, which matches the
+                # shutter opening (OPENTIME) and the LST card; MJD-OBS is
+                # ~36-37 s later than both.
+                return self.compute_parangle(headarr, obstime=Time(headarr[0]['DATE-OBS']))
         elif meta_key == 'obstime':
             return Time(headarr[0]['DATE-OBS'])
         elif meta_key == 'gain':

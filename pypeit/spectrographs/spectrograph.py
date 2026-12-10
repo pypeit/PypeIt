@@ -1943,6 +1943,47 @@ class Spectrograph:
         # Return
         return retvalue
 
+    def compute_parangle(self, headarr, obstime=None):
+        """
+        Compute the parallactic angle at the midpoint of an exposure.
+
+        This is intended for spectrographs whose raw headers do not record
+        the parallactic angle; e.g., it can be called by the
+        :func:`~pypeit.spectrographs.spectrograph.Spectrograph.compound_meta`
+        method of any derived class to construct the ``parangle`` metadata.
+        The pointing (``ra``, ``dec``), exposure start (``mjd``), and exposure
+        time (``exptime``) are read from the headers using
+        :func:`~pypeit.spectrographs.spectrograph.Spectrograph.get_meta_value`,
+        and the observatory location is taken from ``telescope``.  See
+        :func:`~pypeit.core.meta.parallactic_angle` for the definition of the
+        angle.
+
+        Args:
+            headarr (:obj:`list`):
+                List of `astropy.io.fits.Header`_ objects for the raw frame.
+            obstime (:obj:`float`, :obj:`str`, or `astropy.time.Time`_, optional):
+                UT of the *start* of the exposure, used instead of the
+                ``mjd`` metadata; e.g., when another header card gives a more
+                accurate start time.  A :obj:`float` is interpreted as an MJD,
+                a :obj:`str` is parsed by `astropy.time.Time`_ (e.g. an ISOT
+                string), and an `astropy.time.Time`_ is used directly.  If
+                None, the ``mjd`` metadata is used.
+
+        Returns:
+            :obj:`float`: The parallactic angle (North through East) at the
+            midpoint of the exposure in radians, in the range
+            :math:`[-\\pi, \\pi)`.
+        """
+        self._check_telescope()
+        ra = self.get_meta_value(headarr, 'ra', required=True)
+        dec = self.get_meta_value(headarr, 'dec', required=True)
+        exptime = self.get_meta_value(headarr, 'exptime', required=True)
+        if obstime is None:
+            obstime = self.get_meta_value(headarr, 'mjd', required=True)
+        return meta.parallactic_angle(ra, dec, obstime, self.telescope['longitude'],
+                                      self.telescope['latitude'],
+                                      self.telescope['elevation'], exptime=exptime)
+
     def get_wcs(self, hdr, slits, platescale, wave0, dwv, spatial_scale=None):
         """
         Construct/Read a World-Coordinate System for a frame.
