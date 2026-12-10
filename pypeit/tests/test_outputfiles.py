@@ -47,44 +47,52 @@ def test_strip_raw_extension_unrecognized_extension():
     assert outputfiles.strip_raw_extension('b27.dat', ['.fits']) == 'b27.dat'
 
 def test_construct_basename_fits():
-    basename = outputfiles.construct_basename('b27.fits', _CAMERA, ['.fits'], target=_TARGET,
-                                               mjd=_MJD)
+    basename = outputfiles.construct_basename(
+        'b27.fits', _CAMERA, ['.fits'], target=_TARGET, mjd=_MJD
+    )
     assert basename == f'b27-{_ROOT}'
 
 def test_construct_basename_fits_gz():
-    basename = outputfiles.construct_basename('b27.fits.gz', _CAMERA, ['.fits', '.fits.gz'],
-                                               target=_TARGET, mjd=_MJD)
+    basename = outputfiles.construct_basename(
+        'b27.fits.gz', _CAMERA, ['.fits', '.fits.gz'], target=_TARGET, mjd=_MJD
+    )
     assert basename == f'b27-{_ROOT}'
 
 def test_construct_basename_non_fits_extension():
     # SOAR Goodman-style raw file extension that does not contain '.fits'
-    basename = outputfiles.construct_basename('b27.fz', _CAMERA, ['.fz'], target=_TARGET,
-                                               mjd=_MJD)
+    basename = outputfiles.construct_basename(
+        'b27.fz', _CAMERA, ['.fz'], target=_TARGET, mjd=_MJD
+    )
     assert basename == f'b27-{_ROOT}'
 
 def test_construct_basename_path_input():
-    basename = outputfiles.construct_basename(Path('/some/dir/b27.fits.gz'), _CAMERA,
-                                               ['.fits', '.fits.gz'], target=_TARGET, mjd=_MJD)
+    basename = outputfiles.construct_basename(
+        Path('/some/dir/b27.fits.gz'), _CAMERA, ['.fits', '.fits.gz'], target=_TARGET, mjd=_MJD
+    )
     assert basename == f'b27-{_ROOT}'
 
 def test_construct_basename_unrecognized_extension():
     # No extension in allowed_extensions matches; the full name is kept and a
     # warning is issued, but the function should not raise an exception.
-    basename = outputfiles.construct_basename('b27.dat', _CAMERA, ['.fits'], target=_TARGET,
-                                               mjd=_MJD)
+    basename = outputfiles.construct_basename(
+        'b27.dat', _CAMERA, ['.fits'], target=_TARGET, mjd=_MJD
+    )
     assert basename == f'b27.dat-{_ROOT}'
 
 
 def test_parse_basename_slit():
-    basename = outputfiles.construct_basename('b27.fits', _CAMERA, ['.fits'], target=_TARGET,
-                                               mjd=_MJD, slit='S200 A2')
+    basename = outputfiles.construct_basename(
+        'b27.fits', _CAMERA, ['.fits'], target=_TARGET, mjd=_MJD, slit='S200 A2'
+    )
     assert outputfiles.parse_basename_slit(f'spec2d_{basename}.fits', ['.fits']) == 'S200A2', \
         'The slit name (spaces removed) should be read from a spec2d file name.'
     assert outputfiles.parse_basename_slit(f'spec1d_{basename}.txt', ['.txt']) == 'S200A2', \
         'The slit name should be read with any allowed extension.'
     assert outputfiles.parse_basename_slit(f'spec2d_b27-{_ROOT}.fits', ['.fits']) is None, \
         'A file name without a slit should return None.'
-    assert outputfiles.parse_basename_slit('spec2d_b27-my_slitless_KAST.fits', ['.fits']) is None, \
+    assert outputfiles.parse_basename_slit(
+        'spec2d_b27-my_slitless_KAST.fits', ['.fits']
+    ) is None, \
         '"_slit" in another part of the name (e.g., the target) is not a slit name.'
 
 
@@ -170,8 +178,10 @@ def test_find_reduced_spec2d_slitname(tmp_path):
     # JWST/NIRSpec writes one spec2d file per slit, with the slit name at the end
     # of the file name and the detector tag (_nrs1) removed.
     spec = load_spectrograph('jwst_nirspec')
-    row = Table({'filename': ['jw01967012001_03102_00001_nrs1_cal.fits'],
-                 'target': ['J2255+0251'], 'mjd': [59880.26487402199]})[0]
+    row = Table({
+        'filename': ['jw01967012001_03102_00001_nrs1_cal.fits'], 'target': ['J2255+0251'],
+        'mjd': [59880.26487402199]
+    })[0]
     spec2d_paths = {}
     for slit in ['S200A1', 'S200A2']:
         basename = outputfiles.construct_basename(

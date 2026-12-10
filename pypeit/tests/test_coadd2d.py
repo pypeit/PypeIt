@@ -32,7 +32,7 @@ from astropy.table import Table
 
 from pypeit import PypeItError
 from pypeit.coadd2d import CoAdd2dStack, MultiSlitCoAdd2D
-from pypeit.core import coadd as core_coadd
+from pypeit.core.coadd import get_spat_bins
 from pypeit.images.imagebitmask import ImageBitMaskArray
 from pypeit.slittrace import SlitTraceSet
 from pypeit.spec2dobj import Spec2DObj
@@ -83,13 +83,13 @@ def _coadd2d_stack(platescales, slits_list=None, maskdef_designtab=None):
         detector = SPECTROGRAPH.get_detector_par(1)
         detector.platescale = platescale
         detectors.append(detector)
-    return CoAdd2dStack(specobjs_list=[], slits_list=[] if slits_list is None else slits_list,
-                        slitmask_stack=[], sciimg_stack=[], sciivar_stack=[], skymodel_stack=[],
-                        mask_stack=[], waveimg_stack=[], exptime_stack=[], exptime_coadd=None,
-                        redux_path=Path.cwd(), detectors=detectors,
-                        spectrograph=SPECTROGRAPH.name, pypeline=SPECTROGRAPH.pypeline,
-                        maskdef_designtab_list=[maskdef_designtab]*nexp,
-                        spat_flexure_list=[None]*nexp)
+    return CoAdd2dStack(
+        specobjs_list=[], slits_list=[] if slits_list is None else slits_list, slitmask_stack=[],
+        sciimg_stack=[], sciivar_stack=[], skymodel_stack=[], mask_stack=[], waveimg_stack=[],
+        exptime_stack=[], exptime_coadd=None, redux_path=Path.cwd(), detectors=detectors,
+        spectrograph=SPECTROGRAPH.name, pypeline=SPECTROGRAPH.pypeline,
+        maskdef_designtab_list=[maskdef_designtab]*nexp, spat_flexure_list=[None]*nexp
+    )
 
 
 def test_offsets_same_pixscale(coadd):
@@ -124,8 +124,9 @@ def test_offsets_and_spat_bins_different_pixscale(coadd):
     nspec, nspat = 5, 100
     thismask_stack = [np.ones((nspec, nspat), dtype=bool)] * 2
     ref_trace_stack = [np.full(nspec, c - o) for c, o in zip(slitcen, offsets)]
-    _, dspat_stack = core_coadd.get_spat_bins(thismask_stack, ref_trace_stack,
-                                              spat_scale=coadd.pixscale_ratios)
+    _, dspat_stack = get_spat_bins(
+        thismask_stack, ref_trace_stack, spat_scale=coadd.pixscale_ratios
+    )
 
     # Every pixel must land on the coadd grid (in pixels of the first exposure)
     # at a position set only by its angular distance from the source
@@ -138,14 +139,14 @@ def test_offsets_and_spat_bins_different_pixscale(coadd):
 
     # Without accounting for the pixel scales the alignment away from the
     # reference position degrades
-    _, dspat_stack = core_coadd.get_spat_bins(thismask_stack, ref_trace_stack)
+    _, dspat_stack = get_spat_bins(thismask_stack, ref_trace_stack)
     sky = (xpix - srcpos[1]) * platescales[1] / platescales[0]
     assert not np.allclose(dspat_stack[1][0] - sky, srcpos[0] - slitcen[0]), \
         'Without the pixel-scale ratios, the alignment away from the source should degrade.'
 
     # Wrong number of scale factors
     with pytest.raises(PypeItError, match='spat_scale'):
-        core_coadd.get_spat_bins(thismask_stack, ref_trace_stack, spat_scale=[1.])
+        get_spat_bins(thismask_stack, ref_trace_stack, spat_scale=[1.])
 
 
 def test_maskdef_offsets_different_pixscale(coadd):
@@ -168,18 +169,23 @@ def test_maskdef_offsets_different_pixscale(coadd):
     # measured position of the object
     srcpos = left + objpos + maskdef_offset
 
-    slits_list = [SlitTraceSet(np.full((nspec, 1), left[i]), np.full((nspec, 1), left[i] + slitlen[i]),
-                               SPECTROGRAPH.pypeline, nspat=nspat, maskdef_id=np.array([7]),
-                               maskdef_objpos=np.array([objpos[i]]),
-                               maskdef_slitcen=np.full((nspec, 1), slitcen[i]),
-                               maskdef_offset=maskdef_offset[i])
-                  for i in range(2)]
+    slits_list = [
+        SlitTraceSet(
+            np.full((nspec, 1), left[i]), np.full((nspec, 1), left[i] + slitlen[i]),
+            SPECTROGRAPH.pypeline, nspat=nspat, maskdef_id=np.array([7]),
+            maskdef_objpos=np.array([objpos[i]]), maskdef_slitcen=np.full((nspec, 1), slitcen[i]),
+            maskdef_offset=maskdef_offset[i]
+        ) for i in range(2)
+    ]
     spat_ids = slits_list[0].spat_id
-    designtab = Table({'SPAT_ID': spat_ids, 'TRACEID': [0], 'TRACESROW': [0], 'TRACELPIX': [0.],
-                       'TRACERPIX': [0.], 'SLITLMASKDEF': [0.], 'SLITRMASKDEF': [0.]})
+    designtab = Table({
+        'SPAT_ID': spat_ids, 'TRACEID': [0], 'TRACESROW': [0], 'TRACELPIX': [0.],
+        'TRACERPIX': [0.], 'SLITLMASKDEF': [0.], 'SLITRMASKDEF': [0.]
+    })
 
-    coadd.coadd2d_stack = _coadd2d_stack(platescales, slits_list=slits_list,
-                                         maskdef_designtab=designtab)
+    coadd.coadd2d_stack = _coadd2d_stack(
+        platescales, slits_list=slits_list, maskdef_designtab=designtab
+    )
     coadd.obj_id_bri = None
     coadd.spat_ids = spat_ids
     coadd.nspec_array = [nspec]
@@ -189,15 +195,18 @@ def test_maskdef_offsets_different_pixscale(coadd):
 
     coadd.compute_offsets()
     # offsets, converted to arcsec, are the difference of the slitmask offsets
-    assert np.allclose(coadd.offsets * platescales,
-                       maskdef_offset[0] * platescales[0] - maskdef_offset * platescales), \
+    assert np.allclose(
+        coadd.offsets * platescales,
+        maskdef_offset[0] * platescales[0] - maskdef_offset * platescales
+    ), \
         'The offsets, converted to arcsec, should be the differences of the slitmask offsets.'
 
     # the object lands at the same position of the coadd spatial grid
     ref_trace_stack = coadd.reference_trace_stack(0, offsets=coadd.offsets)
     thismask_stack = [np.ones((nspec, nspat), dtype=bool)] * 2
-    _, dspat_stack = core_coadd.get_spat_bins(thismask_stack, ref_trace_stack,
-                                              spat_scale=coadd.pixscale_ratios)
+    _, dspat_stack = get_spat_bins(
+        thismask_stack, ref_trace_stack, spat_scale=coadd.pixscale_ratios
+    )
     xpix = np.arange(nspat)
     obj_dspat = [np.interp(srcpos[i], xpix, dspat_stack[i][0]) for i in range(2)]
     assert np.isclose(obj_dspat[0], obj_dspat[1]), \
@@ -222,12 +231,14 @@ def _spec2dobj(exptime, units):
     flex = Table()
     flex['spat_id'] = slits.spat_id
     flex['sci_spec_flexure'] = np.zeros(1)
-    s2dobj = Spec2DObj(sciimg=np.full(shape, 10.), ivarraw=np.ones(shape), skymodel=np.ones(shape),
-                       bkg_redux_skymodel=None, objmodel=np.zeros(shape), ivarmodel=np.ones(shape),
-                       scaleimg=np.ones(shape), waveimg=np.full(shape, 5000.),
-                       bpmmask=ImageBitMaskArray(shape), detector=SPECTROGRAPH.get_detector_par(1),
-                       sci_spat_flexure=None, sci_spec_flexure=flex, vel_type=None, vel_corr=None,
-                       slits=slits, wavesol=None, tilts=np.ones(shape), maskdef_designtab=None)
+    s2dobj = Spec2DObj(
+        sciimg=np.full(shape, 10.), ivarraw=np.ones(shape), skymodel=np.ones(shape),
+        bkg_redux_skymodel=None, objmodel=np.zeros(shape), ivarmodel=np.ones(shape),
+        scaleimg=np.ones(shape), waveimg=np.full(shape, 5000.), bpmmask=ImageBitMaskArray(shape),
+        detector=SPECTROGRAPH.get_detector_par(1), sci_spat_flexure=None, sci_spec_flexure=flex,
+        vel_type=None, vel_corr=None, slits=slits, wavesol=None, tilts=np.ones(shape),
+        maskdef_designtab=None
+    )
     s2dobj.head0 = fits.Header({'EXPTIME': exptime})
     s2dobj.units = units
     return s2dobj

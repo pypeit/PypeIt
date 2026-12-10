@@ -119,8 +119,9 @@ class CalibFrame(datamodel.DataContainer):
         # TODO: Use Path object instead of string here?
         self.calib_dir = str(self.calib_dir)
         self.calib_id = CalibFrame.ingest_calib_id(calib_id)
-        self.calib_key = self.construct_calib_key(setup, self.calib_id, detname,
-                                                  slit_name=slit_name)
+        self.calib_key = self.construct_calib_key(
+            setup, self.calib_id, detname, slit_name=slit_name
+        )
 
     def copy_calib_internals(self, other):
         """
@@ -420,9 +421,9 @@ class CalibFrame(datamodel.DataContainer):
 
         Returns:
             :obj:`tuple`: The four components of the calibration key: the
-            setup, calibration group(s), detector, and slit name.  The slit name
-            is None if the key does not include one (i.e., the calibrations
-            are not per-slit).
+            setup, calibration group(s), detector, and slit name.  The slit
+            name is None if the key does not include one (i.e., the
+            calibrations are not per-slit).
         """
         setup, calib_id_name, detname, *slit = calib_key.split('_', 3)
         slit_name = slit[0].removeprefix('slit') if len(slit) > 0 else None

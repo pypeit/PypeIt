@@ -1,5 +1,6 @@
 """
-Tests for the image combination in :class:`~pypeit.images.combineimage.CombineImage`.
+Tests for the image combination in
+:class:`~pypeit.images.combineimage.CombineImage`.
 """
 import numpy as np
 import pytest
@@ -65,8 +66,9 @@ def test_combine_units():
     # detector counts
     rng = np.random.default_rng(seed=43)
     shape = (20, 10)
-    par = pypeitpar.ProcessImagesPar(combine='mean', clip=False, shot_noise=False,
-                                     noise_floor=0., apply_gain=False)
+    par = pypeitpar.ProcessImagesPar(
+        combine='mean', clip=False, shot_noise=False, noise_floor=0., apply_gain=False
+    )
     # Pixel values above the saturation limit of the test detector, if
     # interpreted as detector counts
     level = 1e6
@@ -84,7 +86,9 @@ def test_combine_units():
     assert np.all(comb.select_flag(flag='SATURATION')), \
         'The default saturation limit should be applied to an image in detector counts.'
 
-    images = [_scaled_image(rng, shape, 9., 1., units='e-'),
-              _scaled_image(rng, shape, 9., 1., units='MJy/sr')]
+    images = [
+        _scaled_image(rng, shape, 9., 1., units='e-'),
+        _scaled_image(rng, shape, 9., 1., units='MJy/sr')
+    ]
     with pytest.raises(PypeItError):
         CombineImage(images, par).run()

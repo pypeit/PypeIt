@@ -382,7 +382,8 @@ def test_jwst_nirspec_slit_platescale_fallback(tmp_path):
         jwst_nirspec.slit_platescale_from_gwcs(cal_file, 'S200A2')
 
     # The nominal platescale is the along-slit one
-    assert spec.get_detector_par(1).platescale == 0.105
+    assert spec.get_detector_par(1).platescale == 0.105, \
+        'The nominal NIRSpec platescale should be the along-slit value, 0.105 arcsec/pixel.'
 
 
 def test_jwst_nirspec_dithoff_meta():
@@ -391,13 +392,16 @@ def test_jwst_nirspec_dithoff_meta():
     hdr['FILENAME'] = 'jw01967012001_03102_00001_nrs1_assign_wcs.fits'
     hdr['YOFFSET'] = 0.919
     # Raw files: the dither offset is -YOFFSET
-    assert spec.compound_meta([hdr], 'dithoff') == -0.919
+    assert spec.compound_meta([hdr], 'dithoff') == -0.919, \
+        'For the raw files, the dither offset should be -YOFFSET.'
     # PypeIt output files: the (slit-specific) DITHOFF card is used
     hdr['DITHOFF'] = -1.0405
-    assert spec.compound_meta([hdr], 'dithoff') == -1.0405
+    assert spec.compound_meta([hdr], 'dithoff') == -1.0405, \
+        'For the PypeIt output files, the slit-specific DITHOFF card should be used.'
     # Not a science frame
     hdr['FILENAME'] = 'jw01967012001_03102_00001_nrs1_cal.fits'
-    assert spec.compound_meta([hdr], 'dithoff') == 0
+    assert spec.compound_meta([hdr], 'dithoff') == 0, \
+        'Frames that are not science frames should have a dither offset of 0.'
 
 
 def test_jwst_nirspec_check_import_requirements(monkeypatch):
@@ -418,11 +422,17 @@ def test_jwst_nirspec_slit_has_source():
     hdr = astropy.io.fits.Header
     # Fixed slits: only the targeted slit includes the source
     pri = hdr({'EXP_TYPE': 'NRS_FIXEDSLIT', 'FXD_SLIT': 'S200A2'})
-    assert slit_has_source(pri, hdr({'SLTNAME': 'S200A2'}))
-    assert not slit_has_source(pri, hdr({'SLTNAME': 'S200A1'}))
+    assert slit_has_source(pri, hdr({'SLTNAME': 'S200A2'})), \
+        'The fixed slit targeted by the observation should include a source.'
+    assert not slit_has_source(pri, hdr({'SLTNAME': 'S200A1'})), \
+        'The other fixed slits should not include a source.'
     # MSA: background slitlets do not include a source
     pri = hdr({'EXP_TYPE': 'NRS_MSASPEC'})
-    assert slit_has_source(pri, hdr({'SLTNAME': '289', 'SRCALIAS': '20013731',
-                                     'SRCRA': 53.06, 'SRCDEC': -27.89}))
-    assert not slit_has_source(pri, hdr({'SLTNAME': '254', 'SRCALIAS': 'BKG254',
-                                         'SRCRA': 0.0, 'SRCDEC': 0.0}))
+    assert slit_has_source(
+        pri, hdr({'SLTNAME': '289', 'SRCALIAS': '20013731', 'SRCRA': 53.06, 'SRCDEC': -27.89})
+    ), \
+        'An MSA slitlet with a planned source should include a source.'
+    assert not slit_has_source(
+        pri, hdr({'SLTNAME': '254', 'SRCALIAS': 'BKG254', 'SRCRA': 0.0, 'SRCDEC': 0.0})
+    ), \
+        'An MSA background slitlet should not include a source.'

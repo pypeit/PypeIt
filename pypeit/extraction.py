@@ -255,7 +255,10 @@ class Extract:
             log.warning("No flat image was found. A spectrum of the flatfield will not be extracted!")
 
         # Now apply a global flexure correction to each slit provided it's not a standard star
-        if self.par['flexure']['spec_method'] != 'skip' and not self.std_redux and self.wv_calib is not None:
+        if (
+            self.par['flexure']['spec_method'] != 'skip' and not self.std_redux
+            and self.wv_calib is not None
+        ):
             # Update slitshift values
             self.spec_flexure_correct(mode='global')
             # Apply?
@@ -460,7 +463,10 @@ class Extract:
                 self.sobjs.make_neg_pos() if self.return_negative else self.sobjs.purge_neg()
 
             # Correct for local spectral flexure
-            if self.par['flexure']['spec_method'] not in ['skip', 'slitcen'] and not self.std_redux and self.wv_calib is not None:
+            if (
+                self.par['flexure']['spec_method'] not in ['skip', 'slitcen']
+                and not self.std_redux and self.wv_calib is not None
+            ):
                 # Apply a refined estimate of the flexure to objects
                 self.spec_flexure_correct(mode='local', sobjs=self.sobjs)
 

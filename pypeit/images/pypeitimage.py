@@ -123,8 +123,11 @@ class PypeItImage(datamodel.DataContainer):
                                   descr='The detector (see :class:`~pypeit.images.detector_container.DetectorContainer`) '
                                         'or mosaic (see :class:`~pypeit.images.mosaic.Mosaic`) '
                                         'parameters'),
-                 'units': dict(otype=str, descr='Units of the processed image (e.g., e-, ADU, '
-                                                'or MJy/sr)'),
+                 'units': dict(
+                     otype=str,
+                     descr='Units of the processed image (e.g., e-, ADU, '
+                           'or MJy/sr)'
+                 ),
                  # TODO: Consider forcing exptime to be a float.
                  'exptime': dict(otype=(int, float), descr='Effective exposure time (s)'),
                  'noise_floor': dict(otype=float, descr='Noise floor included in variance'),
@@ -588,8 +591,10 @@ class PypeItImage(datamodel.DataContainer):
                 if self.units == 'e-':
                     _saturation *= self.map_detector_value('gain')
             else:
-                log.info(f'The image is in {self.units}, not in detector counts; the default '
-                         'saturation limit is not applied.')
+                log.info(
+                    f'The image is in {self.units}, not in detector counts; the default '
+                    'saturation limit is not applied.'
+                )
                 _saturation = None
         else:
             _saturation = saturation
@@ -603,8 +608,10 @@ class PypeItImage(datamodel.DataContainer):
                 if self.units == 'ADU':
                     _mincounts /= self.map_detector_value('gain')
             else:
-                log.info(f'The image is in {self.units}, not in detector counts; the default '
-                         'minimum counts is not applied.')
+                log.info(
+                    f'The image is in {self.units}, not in detector counts; the default '
+                    'minimum counts is not applied.'
+                )
                 _mincounts = None
         else:
             _mincounts = mincounts

@@ -26,8 +26,10 @@ def write_jwst_preprocess_defaults(ofile):
         ('det1_config.json', jwst_preprocess.default_det1_params()),
         ('spec2_config.json', jwst_preprocess.default_spec2_params())
     ]:
-        lines += [f'``{fname}``:', '', '.. code-block:: json', '',
-                  textwrap.indent(json.dumps(params, indent=4), '    '), '']
+        lines += [
+            f'``{fname}``:', '', '.. code-block:: json', '',
+            textwrap.indent(json.dumps(params, indent=4), '    '), ''
+        ]
     ofile.write_text('\n'.join(lines))
     print(f'Wrote: {ofile}')
 

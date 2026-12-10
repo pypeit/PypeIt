@@ -153,10 +153,10 @@ class PypeItMetaData:
             columns (:obj:`list`):
                 List of column names
             types (:obj:`list`):
-                List of types. Each element can be a single type or a tuple/list
-                of types. When a tuple/list is provided, the column is cast to
-                the first type that succeeds; if none succeeds, the column is
-                left unchanged.
+                List of types. Each element can be a single type or a
+                tuple/list of types. When a tuple/list is provided, the column
+                is cast to the first type that succeeds; if none succeeds, the
+                column is left unchanged.
         """
         for c, t in zip(columns, types):
             if c not in self.keys():

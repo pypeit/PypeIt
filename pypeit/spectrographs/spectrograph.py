@@ -1362,8 +1362,8 @@ class Spectrograph:
 
         Args:
             mosaic (:obj:`tuple`):
-                Tuple of detector numbers used to construct the mosaic.  Must be
-                one among the list of possible mosaics as hard-coded by the
+                Tuple of detector numbers used to construct the mosaic.  Must
+                be one among the list of possible mosaics as hard-coded by the
                 :func:`allowed_mosaics` function.
             hdu (`astropy.io.fits.HDUList`_, optional):
                 The open fits file with the raw image of interest.  If not
@@ -1692,10 +1692,12 @@ class Spectrograph:
             written, this flag should be set to true so that this reader returns
             the correct image sections.
         keys : :obj:`list` of or single int, :obj:`str` or :obj:`tuple` of (string, int)
-            A list of keys or a single key identifying the HDU to read.  If a key is a tuple, it is of the
-            form `(name, ver)` where `ver` is an `EXTVER`` value that must
-            match the HDU being searched for. If keys is a list, it has to be of the same length as the number of
-            raw files. This parameter is currently only used for the JWST NIRSpec reduction.
+            A list of keys or a single key identifying the HDU to read.  If a
+            key is a tuple, it is of the form ``(name, ver)``, where ``ver``
+            is an ``EXTVER`` value that must match the HDU being searched for.
+            If keys is a list, it must have the same length as the number of
+            raw files.  This parameter is currently only used for the JWST
+            NIRSpec reduction.
 
         Returns
         -------
@@ -1730,7 +1732,10 @@ class Spectrograph:
 
         # add warning about the `keys` parameter
         if keys is not None:
-            log.warning(f'The `keys` parameter is not used for this spectrograph: {self.name}. Ignoring it.')
+            log.warning(
+                f'The `keys` parameter is not used for this spectrograph: {self.name}. '
+                'Ignoring it.'
+            )
 
 
         # Grab the detector or mosaic parameters

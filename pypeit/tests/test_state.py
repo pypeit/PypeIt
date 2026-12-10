@@ -402,7 +402,8 @@ def test_current_det_mosaic_roundtrip(tmp_path):
         warnings.simplefilter('error')
         s.write()
     loaded = s.load()
-    assert loaded.current_det == [1, 2]
+    assert loaded.current_det == [1, 2], \
+        'A mosaic current_det should round-trip through the state file.'
 
 
 def test_wv_calib_state_without_wv_fits(tmp_path):
@@ -417,19 +418,24 @@ def test_wv_calib_state_without_wv_fits(tmp_path):
     calib = Calibrations.__new__(Calibrations)
     calib.state = make_state(tmp_path)
     calib.calib_ID, calib.det, calib.raw_files = 1, (1, 2), ['raw.fits']
-    calib.slits = SlitTraceSet(np.full((10, 1), 2.), np.full((10, 1), 8.), 'MultiSlit',
-                               nspat=10, PYP_SPEC='jwst_nirspec')
+    calib.slits = SlitTraceSet(
+        np.full((10, 1), 2.), np.full((10, 1), 8.), 'MultiSlit', nspat=10, PYP_SPEC='jwst_nirspec'
+    )
     calib.wv_calib = SimpleNamespace(wv_fits=None, get_path=lambda: 'WaveCalib.fits')
     calib._wv_calib_qa_files = lambda: []
 
     calib.wv_calib_state()
 
     entry = calib.state.wv_calib[0]
-    assert entry.status == 'success'
+    assert entry.status == 'success', \
+        'The wavelength calibration should be recorded as successful.'
     slit_id = int(calib.slits.slitord_id[0])
-    assert list(entry.slits.keys()) == [slit_id]
-    assert entry.slits[slit_id].status == 'success'
-    assert entry.slits[slit_id].rms is None
+    assert list(entry.slits.keys()) == [slit_id], \
+        'The state should record the slit of the wavelength calibration.'
+    assert entry.slits[slit_id].status == 'success', \
+        'The slit should be recorded as successfully calibrated.'
+    assert entry.slits[slit_id].rms is None, \
+        'The rms should not be recorded when there are no per-slit fits.'
 
 
 # -----------------------------------------------------------------------

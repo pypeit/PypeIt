@@ -309,7 +309,10 @@ class SpecObjs:
         meta_spec['DET'] = np.array(detector)
         meta_spec['DISPNAME'] = self.header['DISPNAME']
         # Return
-        if self[0].PYPELINE in ['MultiSlit', 'SlicerIFU', 'Fiber', 'NIRSpecSlit'] and self.nobj == 1:
+        if (
+            self[0].PYPELINE in ['MultiSlit', 'SlicerIFU', 'Fiber', 'NIRSpecSlit']
+            and self.nobj == 1
+        ):
             meta_spec['ECH_ORDERS'] = None
             blaze_ret = blaze_function.reshape(nspec) if blaze_function is not None else None
             return wave.reshape(nspec), flux.reshape(nspec), flux_ivar.reshape(nspec), \
@@ -743,8 +746,10 @@ class SpecObjs:
                 from which they are extracted.
         """
         if not flux_calib.is_flux_density(fnu_unit):
-            log.warning(f'The extracted spectra are in {fnu_unit}, not a flux density per unit '
-                        'frequency; they are not converted to the PypeIt flux units.')
+            log.warning(
+                f'The extracted spectra are in {fnu_unit}, not a flux density per unit '
+                'frequency; they are not converted to the PypeIt flux units.'
+            )
             return
         log.info(f'Converting the extracted spectra from {fnu_unit} to the PypeIt flux units.')
         for sobj in self.specobjs:

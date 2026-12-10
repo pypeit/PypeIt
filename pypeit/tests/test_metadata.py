@@ -280,10 +280,12 @@ def test_get_frames_from_combid():
     spectrograph = load_spectrograph('shane_kast_blue')
     t = Table(
         names=['filename', 'frametype', 'target', 'calib', 'comb_id', 'bkg_id'],
-        rows=[['f1.fits', 'science', 'targ', '1', 1, '2'],
-              ['f2.fits', 'science', 'targ', '1', 2, '1'],
-              ['f3.fits', 'science', 'targ', '1', 3, '1,2'],
-              ['f4.fits', 'arc', 'targ', '1', -1, '-1']]
+        rows=[
+            ['f1.fits', 'science', 'targ', '1', 1, '2'],
+            ['f2.fits', 'science', 'targ', '1', 2, '1'],
+            ['f3.fits', 'science', 'targ', '1', 3, '1,2'],
+            ['f4.fits', 'arc', 'targ', '1', -1, '-1']
+        ]
     )
     pmd = PypeItMetaData(spectrograph, spectrograph.default_pypeit_par(), data=t)
     frames, bg_frames = pmd.get_frames_from_combid(1)

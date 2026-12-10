@@ -3004,8 +3004,10 @@ def get_spat_bins(thismask_stack, trace_stack, spat_samp_fact=1.0, spat_scale=No
 
     nimgs = len(thismask_stack)
     if spat_scale is not None and len(spat_scale) != nimgs:
-        raise PypeItError(f'Length of spat_scale ({len(spat_scale)}) does not match the number '
-                          f'of images ({nimgs}).')
+        raise PypeItError(
+            f'Length of spat_scale ({len(spat_scale)}) does not match the number '
+            f'of images ({nimgs}).'
+        )
     dspat_stack = []
     spat_min = np.inf
     spat_max = -np.inf
@@ -3167,8 +3169,9 @@ def compute_coadd2d(ref_trace_stack, sciimg_stack, sciivar_stack, skymodel_stack
 
     # Determine the wavelength grid that we will use for the current slit/order
     wave_bins = get_wave_bins(thismask_stack, waveimg_stack, wave_grid)
-    dspat_bins, dspat_stack = get_spat_bins(thismask_stack, ref_trace_stack, spat_samp_fact=spat_samp_fact,
-                                            spat_scale=spat_scale)
+    dspat_bins, dspat_stack = get_spat_bins(
+        thismask_stack, ref_trace_stack, spat_samp_fact=spat_samp_fact, spat_scale=spat_scale
+    )
 
     skysub_stack = [sciimg - skymodel for sciimg, skymodel in zip(sciimg_stack, skymodel_stack)]
     #sci_list = [weights_stack, sciimg_stack, skysub_stack, tilts_stack,

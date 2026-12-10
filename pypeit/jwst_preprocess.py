@@ -145,7 +145,7 @@ def filter_jwst_files(
     # Match the JWST naming pattern:
     #   jw<ppppp><ooo><vvv>_<gg><s><aa>_<eeeee>_<detector>_<prodType>.fits
     pattern = re.compile(
-        r'^jw(\d{5})(\d{3})(\d{3})_(\d{2})(\d)([0-9a-z]{2})_(\d{5})_', re.IGNORECASE
+        r'^jw(\d{5})(\d{3})(\d{3})_(\d{2})(\d)([0-9a-z]{2})_(\d{5})_', flags=re.IGNORECASE
     )
     # Zero-pad / normalize the filter values
     pid_set = None if program is None else {p.zfill(5) for p in program}
@@ -230,12 +230,16 @@ def _require_pypeit_products(params):
     for step, (flag, suffix) in PYPEIT_SPEC2_PRODUCTS.items():
         step_params = params.setdefault(step, {})
         if step_params.get(flag, True) is not True:
-            log.warning(f'The {suffix} files are needed by PypeIt: setting '
-                        f'{step}.{flag} = True (it was {step_params[flag]}).')
+            log.warning(
+                f'The {suffix} files are needed by PypeIt: setting '
+                f'{step}.{flag} = True (it was {step_params[flag]}).'
+            )
         step_params[flag] = True
         if step_params.get('skip', False):
-            log.warning(f'The {step} step is skipped, so the {suffix} files needed by '
-                        'PypeIt will not be produced.')
+            log.warning(
+                f'The {step} step is skipped, so the {suffix} files needed by '
+                'PypeIt will not be produced.'
+            )
     return params
 
 
@@ -257,8 +261,10 @@ def save_default_params(output_dir, source_type='EXTENDED'):
     _output_dir.mkdir(parents=True, exist_ok=True)
     for name, params, ofile in [
         ('Detector1Pipeline', default_det1_params(), _output_dir / 'det1_config.json'),
-        ('Spec2Pipeline', default_spec2_params(source_type=source_type),
-         _output_dir / 'spec2_config.json')
+        (
+            'Spec2Pipeline', default_spec2_params(source_type=source_type),
+            _output_dir / 'spec2_config.json'
+        )
     ]:
         ofile.write_text(json.dumps(params, indent=4))
         log.info(f'Saved default {name} parameters to {ofile}')
@@ -391,8 +397,10 @@ def resolve_crds_context(offline):
         context = heavy_client.get_processing_mode('jwst')[1]
     except SystemExit as e:
         # CRDS logs an error and exits if it cannot load its configuration
-        raise RuntimeError('CRDS could not load its configuration (see the CRDS error '
-                           'above)') from e
+        raise RuntimeError(
+            'CRDS could not load its configuration (see the CRDS error '
+            'above)'
+        ) from e
     except Exception as e:
         raise RuntimeError(f'CRDS could not be configured: {e}') from e
     if offline and not Path(config.locate_mapping(context)).is_file():
@@ -420,27 +428,37 @@ def _check_crds(crds_env, crds_context, offline):
         Raised if the CRDS cache is not set or CRDS cannot be configured.
     """
     if 'CRDS_PATH' not in os.environ:
-        raise PypeItError('CRDS_PATH environment variable is not set and --crds_path was not '
-                          'provided. Please set one of them.')
+        raise PypeItError(
+            'CRDS_PATH environment variable is not set and --crds_path was not '
+            'provided. Please set one of them.'
+        )
     log.info(f"CRDS cache: {os.environ['CRDS_PATH']}")
     if offline:
         log.info('CRDS server: none; only the local CRDS cache is used (read-only)')
     else:
-        log.info(f"CRDS server: {os.environ['CRDS_SERVER_URL']}"
-                 + (' (default)' if 'CRDS_SERVER_URL' in crds_env
-                    else ' (from the CRDS_SERVER_URL environment variable)'))
+        log.info(
+            f"CRDS server: {os.environ['CRDS_SERVER_URL']}"
+            + (
+                ' (default)' if 'CRDS_SERVER_URL' in crds_env
+                else ' (from the CRDS_SERVER_URL environment variable)'
+            )
+        )
     try:
         context = resolve_crds_context(offline)
     except RuntimeError as e:
         if offline:
-            raise PypeItError(f'{e}.  With --crds_offline, the local CRDS cache '
-                              f"({os.environ['CRDS_PATH']}) must contain the CRDS "
-                              'configuration and the files of the CRDS context used; check '
-                              '--crds_path and --crds_context, or run without --crds_offline '
-                              'to download the missing files.') from e
-        raise PypeItError(f"{e}.  Check that the CRDS server ({os.environ['CRDS_SERVER_URL']}) "
-                          'is reachable, or use --crds_offline with a local CRDS cache that '
-                          'contains all the needed files.') from e
+            raise PypeItError(
+                f'{e}.  With --crds_offline, the local CRDS cache '
+                f"({os.environ['CRDS_PATH']}) must contain the CRDS "
+                'configuration and the files of the CRDS context used; check '
+                '--crds_path and --crds_context, or run without --crds_offline '
+                'to download the missing files.'
+            ) from e
+        raise PypeItError(
+            f"{e}.  Check that the CRDS server ({os.environ['CRDS_SERVER_URL']}) "
+            'is reachable, or use --crds_offline with a local CRDS cache that '
+            'contains all the needed files.'
+        ) from e
     if crds_context is not None:
         source = '--crds_context'
     elif 'CRDS_CONTEXT' in os.environ:
@@ -500,8 +518,9 @@ def preprocess(
         Run Stage 2 also for the files that already have a ``_cal.fits`` file
         in the output directory.
     """
-    crds_env = crds_environment(crds_path=crds_path, crds_context=crds_context,
-                                offline=crds_offline)
+    crds_env = crds_environment(
+        crds_path=crds_path, crds_context=crds_context, offline=crds_offline
+    )
     with set_environment(crds_env):
         _check_crds(crds_env, crds_context, crds_offline)
 
@@ -511,8 +530,10 @@ def preprocess(
 
         _raw_dir = Path(raw_dir).resolve()
         if not _raw_dir.exists():
-            raise PypeItError(f'Raw directory {_raw_dir} does not exist. Please download the '
-                              'raw data first.')
+            raise PypeItError(
+                f'Raw directory {_raw_dir} does not exist. Please download the '
+                'raw data first.'
+            )
         _output_dir = Path(output_dir).resolve()
         _output_dir.mkdir(parents=True, exist_ok=True)
 
@@ -532,17 +553,22 @@ def preprocess(
             return
 
         # Stage 1: Detector1Pipeline on each uncalibrated file
-        det1_params = _pipeline_params('Detector1Pipeline', default_det1_params(), det1_config,
-                                       _output_dir / 'det1_config.json')
+        det1_params = _pipeline_params(
+            'Detector1Pipeline', default_det1_params(), det1_config,
+            _output_dir / 'det1_config.json'
+        )
         for uncal_file in uncal_list:
             rate_file = _output_dir / uncal_file.name.replace('_uncal.fits', '_rate.fits')
             if rate_file.exists() and not overwrite_stage1:
-                log.info(f'Stage 1 output {rate_file} already exists. Skipping stage 1 '
-                         'processing.')
+                log.info(
+                    f'Stage 1 output {rate_file} already exists. Skipping stage 1 '
+                    'processing.'
+                )
                 continue
             log.info(f'Running Detector1Pipeline on {uncal_file}')
-            Detector1Pipeline.call(str(uncal_file), save_results=True,
-                                   output_dir=str(_output_dir), steps=det1_params)
+            Detector1Pipeline.call(
+                str(uncal_file), save_results=True, output_dir=str(_output_dir), steps=det1_params
+            )
 
         # Stage 2: Spec2Pipeline on each rate file
         spec2_params = _pipeline_params(
@@ -562,9 +588,13 @@ def preprocess(
             # 2 is skipped only if it completed for this file
             cal_file = _output_dir / rate_file.name.replace('_rate.fits', '_cal.fits')
             if cal_file.exists() and not overwrite_stage2:
-                log.info(f'Stage 2 output {cal_file} already exists. Skipping stage 2 '
-                         'processing.')
+                log.info(
+                    f'Stage 2 output {cal_file} already exists. Skipping stage 2 '
+                    'processing.'
+                )
                 continue
             log.info(f'Running Spec2Pipeline on {rate_file}')
-            Spec2Pipeline.call(rate_file, save_results=True, output_dir=str(_output_dir),
-                               steps=spec2_params, input_dir=str(_raw_dir))
+            Spec2Pipeline.call(
+                rate_file, save_results=True, output_dir=str(_output_dir), steps=spec2_params,
+                input_dir=str(_raw_dir)
+            )

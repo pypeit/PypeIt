@@ -80,11 +80,17 @@ class WaveTilts(calibframe.CalibFrame):
                                                          'pypeit_chk_tilts()'),
                  'tiltimg_filename': dict(otype=str, descr='Path to Tiltimg file. This helps to '
                                                           'find Tiltimg file when running pypeit_chk_tilts()'),
-                 'tilt_traces': dict(otype=table.Table, descr='Table with the positions of the '
-                                                              'traced and fitted tilts for all the slits. '
-                                                              'see :func:`~pypeit.wavetilts.BuildWaveTilts.make_tbl_tilt_traces` for more details. '),
-                 'tiltsimg': dict(otype=np.ndarray, atype=np.floating,
-                                  descr='2D image with the tilts for each pixel.'),}
+                 'tilt_traces': dict(
+                     otype=table.Table,
+                     descr='Table with the positions of the traced and fitted tilts for all the '
+                           'slits. see '
+                           ':func:`~pypeit.wavetilts.BuildWaveTilts.make_tbl_tilt_traces` for '
+                           'more details. '
+                 ),
+                 'tiltsimg': dict(
+                     otype=np.ndarray, atype=np.floating,
+                     descr='2D image with the tilts for each pixel.'
+                 ),}
 
 
     def __init__(self, coeffs, nslit, spat_id, spat_order, spec_order, func2d, bpmtilts=None,

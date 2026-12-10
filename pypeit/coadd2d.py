@@ -60,8 +60,10 @@ def slit_detector(spec2d_files, spectrograph):
     for f in spec2d_files:
         detnames |= set(fits.getheader(f, ext=0)[f'{AllSpec2DObj.hdr_prefix}DETS'].split(','))
     if len(detnames) != 1:
-        raise PypeItError(f'The spec2d files of the slit include more than one detector or '
-                          f'mosaic ({", ".join(sorted(detnames))}); select one with --det.')
+        raise PypeItError(
+            f'The spec2d files of the slit include more than one detector or '
+            f'mosaic ({", ".join(sorted(detnames))}); select one with --det.'
+        )
     detname = detnames.pop()
     candidates = list(range(1, spectrograph.ndet+1)) + list(spectrograph.allowed_mosaics)
     match = [d for d in candidates if spectrograph.get_det_name(d) == detname]
@@ -255,12 +257,16 @@ class CoAdd2D:
             Instance of the subclass appropriate for the requested reduction mode.
         """
 
-        return next(c for c in utils.all_subclasses(CoAdd2D)
-                    if c.__name__ == (spectrograph.pypeline + 'CoAdd2D'))(
-                        spec2dfiles, spectrograph, par, det=det, 
-                        only_slits=only_slits, exclude_slits=exclude_slits,
-                        sn_smooth_npix=sn_smooth_npix, bkg_redux=bkg_redux, find_negative=find_negative,
-                        show=show, show_peaks=show_peaks, debug_offsets=debug_offsets, debug=debug)
+        subclass = next(
+            c for c in utils.all_subclasses(CoAdd2D)
+            if c.__name__ == (spectrograph.pypeline + 'CoAdd2D')
+        )
+        return subclass(
+            spec2dfiles, spectrograph, par, det=det, only_slits=only_slits,
+            exclude_slits=exclude_slits, sn_smooth_npix=sn_smooth_npix, bkg_redux=bkg_redux,
+            find_negative=find_negative, show=show, show_peaks=show_peaks,
+            debug_offsets=debug_offsets, debug=debug
+        )
 
     def __init__(self, spec2d, spectrograph, par, det=1, 
                  only_slits=None, exclude_slits=None, 
@@ -793,7 +799,8 @@ class CoAdd2D:
                                                self.coadd2d_stack.waveimg_stack,
                                                self.wave_grid, self.par['coadd2d']['spat_samp_fact'],
                                                maskdef_dict=self.get_maskdef_dict(slit_idx, ref_trace_stack),
-                                               weights=self._get_weights(indx=slit_idx), interp_dspat=interp_dspat,
+                                               weights=self._get_weights(indx=slit_idx),
+                                               interp_dspat=interp_dspat,
                                                spat_scale=self.pixscale_ratios)
             coadd_list.append(coadd_dict)
 
@@ -1106,8 +1113,9 @@ class CoAdd2D:
         `numpy.ndarray`_
             Array with shape ``(nexp,)``.
         """
-        return np.array([parse.parse_binning(d.binning)[1]*d.platescale
-                         for d in self.coadd2d_stack.detectors])
+        return np.array(
+            [parse.parse_binning(d.binning)[1]*d.platescale for d in self.coadd2d_stack.detectors]
+        )
 
     @property
     def pixscale_ratios(self):
@@ -1161,7 +1169,8 @@ class CoAdd2D:
         Parameters
         ----------
         offsets : array-like
-            Offsets, in pixels of each exposure, applied to the input exposures.
+            Offsets, in pixels of each exposure, applied to the input
+            exposures.
         pixscale : float, array-like
             Pixel scale used to convert the offsets to arcseconds for reporting.
             Either a single value for all exposures or one value per exposure
@@ -1177,7 +1186,8 @@ class CoAdd2D:
             msg_string += '          file#      offset (pixels)    offset (arcsec)\n'
             _pixscale = np.broadcast_to(pixscale, np.shape(offsets))
             for iexp, (off, ps) in enumerate(zip(offsets, _pixscale)):
-                msg_string += f'            {iexp:2d}            {off:6.2f}              {off*ps:6.3f}\n'
+                msg_string += f'            {iexp:2d}            {off:6.2f}' \
+                              f'              {off*ps:6.3f}\n'
             msg_string += '---------------------------------------------------------------------------------'
             log.info(msg_string)
 
@@ -1287,13 +1297,13 @@ class CoAdd2D:
 
         Notes
         -----
-        If the exposure times differ among the inputs beyond the allowed tolerance,
-        the science, sky, and inverse-variance images are rescaled to a common
-        effective exposure time before being stored in the returned stack.  This
-        applies only to images in detector counts (``e-`` or ``ADU``, or with
-        units not recorded in the ``spec2d`` files); flux-calibrated images
-        (e.g., JWST/NIRSpec images in MJy) do not depend on the exposure time
-        and are not rescaled.
+        If the exposure times differ among the inputs beyond the allowed
+        tolerance, the science, sky, and inverse-variance images are rescaled
+        to a common effective exposure time before being stored in the returned
+        stack.  This applies only to images in detector counts (``e-`` or
+        ``ADU``, or with units not recorded in the ``spec2d`` files);
+        flux-calibrated images (e.g., JWST/NIRSpec images in MJy) do not depend
+        on the exposure time and are not rescaled.
         """
         # Grab the files
         #head2d_list = []
@@ -1354,9 +1364,11 @@ class CoAdd2D:
         # flux-calibrated images (e.g., JWST/NIRSpec images in MJy) do not
         counts = units_list[0] in [None, 'e-', 'ADU']
         if not np.all(isclose_exptime) and not counts:
-            log.info(f'Exposure time is not consistent for all frames being coadded, but the '
-                     f'images are in {units_list[0]}, which do not depend on the exposure time; '
-                     'the images are not rescaled.')
+            log.info(
+                f'Exposure time is not consistent for all frames being coadded, but the '
+                f'images are in {units_list[0]}, which do not depend on the exposure time; '
+                'the images are not rescaled.'
+            )
         elif not np.all(isclose_exptime):
             log.warning('Exposure time is not consistent (within 1 sec) for all frames being coadded! '
                       f'Scaling each image by the median exposure time ({exptime_coadd} s) before coadding.')
@@ -2215,11 +2227,15 @@ class MultiSlitCoAdd2D(CoAdd2D):
                 # change reference system
                 ref_trace = ref_trace_stack[iexp]
                 nspec_this = ref_trace.shape[0]
-                slit_cen_dspat_vec[iexp] = (maskdef_slitcen_pixpos - ref_trace[nspec_this // 2]) \
-                                           * pixscale_ratios[iexp] / self.par['coadd2d']['spat_samp_fact']
+                slit_cen_dspat_vec[iexp] = (
+                    (maskdef_slitcen_pixpos - ref_trace[nspec_this // 2]) * pixscale_ratios[iexp]
+                    / self.par['coadd2d']['spat_samp_fact']
+                )
 
-                objpos_dspat_vec[iexp] = (maskdef_obj_pixpos - ref_trace[nspec_this // 2]) \
-                                         * pixscale_ratios[iexp] / self.par['coadd2d']['spat_samp_fact']
+                objpos_dspat_vec[iexp] = (
+                    (maskdef_obj_pixpos - ref_trace[nspec_this // 2]) * pixscale_ratios[iexp]
+                    / self.par['coadd2d']['spat_samp_fact']
+                )
 
             imaskdef_slitcen_dspat = np.mean(slit_cen_dspat_vec)
             imaskdef_objpos_dspat = np.mean(objpos_dspat_vec)

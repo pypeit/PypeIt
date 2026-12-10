@@ -107,8 +107,10 @@ def test_construct_calib_key():
 
 
 def test_parse_calib_key():
-    assert CalibFrame.parse_calib_key('A_1+2_DET01') == ('A', '1,2', 'DET01', None)
-    assert CalibFrame.parse_calib_key('A_1_DET01_slitS200A2') == ('A', '1', 'DET01', 'S200A2')
+    assert CalibFrame.parse_calib_key('A_1+2_DET01') == ('A', '1,2', 'DET01', None), \
+        'A calibration key without a slit name should be parsed with slit_name None.'
+    assert CalibFrame.parse_calib_key('A_1_DET01_slitS200A2') == ('A', '1', 'DET01', 'S200A2'), \
+        'The slit name should be parsed from a calibration key that includes it.'
 
 
 def test_glob_slit(tmp_path):
@@ -116,10 +118,13 @@ def test_glob_slit(tmp_path):
     for key in keys:
         Path(MinimalCalibFrame.construct_file_name(key, calib_dir=tmp_path)).touch()
     files = MinimalCalibFrame.glob(tmp_path, 'A', 1, detname='DET01')
-    assert [f.name for f in files] == [MinimalCalibFrame.construct_file_name(keys[0])]
+    assert [f.name for f in files] == [MinimalCalibFrame.construct_file_name(keys[0])], \
+        'Without a slit name, only the calibration files without a slit should be found.'
     files = MinimalCalibFrame.glob(tmp_path, 'A', 1, detname='DET01', slit_name='S200A2')
-    assert [f.name for f in files] == [MinimalCalibFrame.construct_file_name(keys[1])]
-    assert MinimalCalibFrame.glob(tmp_path, 'A', 1, detname='DET01', slit_name='S200A1') is None
+    assert [f.name for f in files] == [MinimalCalibFrame.construct_file_name(keys[1])], \
+        'With a slit name, only the calibration files of that slit should be found.'
+    assert MinimalCalibFrame.glob(tmp_path, 'A', 1, detname='DET01', slit_name='S200A1') is None, \
+        'No file should be found for a slit without calibration files.'
 
 
 def test_ingest_calib_id():

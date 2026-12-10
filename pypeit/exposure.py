@@ -44,8 +44,8 @@ def adjust_for_slitmask(sciImg_dict:dict, spectrograph, fitstbl, par,
             The parameter set for the reduction process, 
             including slitmask and object finding parameters.
         frame0 (:obj:`int`): The index of the current frame in the FITS table.
-        all_specobjs_objfind (:obj:`list`): A list of SpecObj objects representing
-            detected objects for all detectors.
+        all_specobjs_objfind (:obj:`list`): A list of SpecObj objects
+            representing detected objects for all detectors.
         calib_slits (:obj:`list`): A list of SlitTraceSet objects containing 
             slitmask calibration data for all detectors.
 
@@ -259,10 +259,11 @@ def findobj_on_exposure(sciImg_dict:dict, bkg_redux_sciimg_dict:dict,
         # update the slits in objfind
         this_objfind.slits = all_slits[i]
 
-        final_global_sky, bkg_redux_global_sky, this_objfind = \
-            pypeit_steps.finalize_sky_det(spectrograph, fitstbl, par, frames[0],
-                     det, this_objfind, initial_sky, all_specobjs_objfind,
-                     bkg_redux_sciimg=bkg_redux_sciimg, bkg_redux=bkg_redux, show=show, slit_name=slitname)
+        final_global_sky, bkg_redux_global_sky, this_objfind = pypeit_steps.finalize_sky_det(
+            spectrograph, fitstbl, par, frames[0], det, this_objfind, initial_sky,
+            all_specobjs_objfind, bkg_redux_sciimg=bkg_redux_sciimg, bkg_redux=bkg_redux,
+            show=show, slit_name=slitname
+        )
 
         # store the final skies
         final_sky_dict[det] = final_global_sky
@@ -364,8 +365,9 @@ def extract_exposure(sciImg_dict:dict, spectrograph, fitstbl, par, frames:list, 
         pypeit_steps.extract_det_bydet, detectors,
         ncpu=par['rdx']['ncpu'],
         args=(spectrograph, fitstbl, par, frames, calib_ID, calibrations_path),
-        kwargs=dict(bkg_redux=bkg_redux, find_negative=find_negative,
-                    slit_name=slitname),
+        kwargs=dict(
+            bkg_redux=bkg_redux, find_negative=find_negative, slit_name=slitname
+        ),
         payload=payload, label='detector')
 
     # Assemble in the fixed `detectors` order rather than the order the workers
@@ -440,7 +442,8 @@ def reduce_exposure(spectrograph, fitstbl, par, frames, calib_ID,
         - The function handles background subtraction and finding negative traces if applicable.
         - Calibrations are performed for each detector, and unsuccessful calibrations are skipped.
         - Object finding, sky subtraction, and extraction are performed for the specified frames.
-        - Slitmask adjustments are applied if enabled in the parameters (standard pipeline only).
+        - Slitmask adjustments are applied if enabled in the parameters (standard
+          pipeline only).
     """
 
     # if show is set, clear the ginga channels at the start of each new sci_ID
@@ -486,8 +489,9 @@ def reduce_exposure(spectrograph, fitstbl, par, frames, calib_ID,
         pypeit_steps.calib_status_one, detectors,
         ncpu=par['rdx']['ncpu'],
         args=(spectrograph, fitstbl, par, calib_ID, calibrations_path),
-        kwargs=dict(slitname=slitname, show=show, run_state=run_state,
-                    reuse_calibs=reuse_calibs),
+        kwargs=dict(
+            slitname=slitname, show=show, run_state=run_state, reuse_calibs=reuse_calibs
+        ),
         label='detector')
 
     # Rebuild the surviving-detector list *after* the loop.  The previous
@@ -581,14 +585,11 @@ def reduce_exposure(spectrograph, fitstbl, par, frames, calib_ID,
     # Return
     return all_spec2d, all_specobjs_extract
 
-def save_exposure(spectrograph, fitstbl, par,
-                  frame:int, all_spec2d:spec2dobj.AllSpec2DObj,
-                  all_specobjs:specobjs.SpecObjs, 
-                  calibrations_path:str,
-                  slitname:str=None,
-                  history:History=None,
-                  in_update_det:int=None,
-                  skip_write_2d:bool=False):
+def save_exposure(
+    spectrograph, fitstbl, par, frame:int, all_spec2d:spec2dobj.AllSpec2DObj,
+    all_specobjs:specobjs.SpecObjs, calibrations_path:str, slitname:str=None, history:History=None,
+    in_update_det:int=None, skip_write_2d:bool=False
+):
     """
     Save the outputs from extraction for a given exposure
 
@@ -670,7 +671,9 @@ def save_exposure(spectrograph, fitstbl, par,
                                     slitspatnum=par['rdx']['slitspatnum'],
                                     history=history)
         # Info
-        outfiletxt = outputfiles.spec_output_file(fitstbl, par, frame, slitname=slitname, ext='.txt')
+        outfiletxt = outputfiles.spec_output_file(
+            fitstbl, par, frame, slitname=slitname, ext='.txt'
+        )
         # TODO: Note we re-read in the specobjs from disk to deal with situations where
         # only a single detector is run in a second pass but in the same reduction directory.
         # This was to address Issue #1116 in PR #1154. Slightly inefficient, but only other

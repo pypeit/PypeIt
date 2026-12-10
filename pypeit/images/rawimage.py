@@ -160,9 +160,9 @@ class RawImage:
             spectrograph (:class:`~pypeit.spectrographs.spectrograph.Spectrograph`):
                 The spectrograph from which the data was collected.
             det (:obj:`int`, :obj:`tuple`):
-                1-indexed detector(s) to read.  An image mosaic is selected using a
-                :obj:`tuple` with the detectors in the mosaic, which must be one of
-                the allowed mosaics returned by
+                1-indexed detector(s) to read.  An image mosaic is selected
+                using a :obj:`tuple` with the detectors in the mosaic, which
+                must be one of the allowed mosaics returned by
                 :func:`~pypeit.spectrographs.spectrograph.Spectrograph.allowed_mosaics`.
         Returns:
             :class:`RawImage`: The appropriate subclass instance.
@@ -1014,19 +1014,24 @@ class RawImage:
         # Orient the image to have blue/red run bottom to top.  The images of
         # the detectors can have different shapes (e.g., the cutouts of a
         # JWST/NIRSpec slit); see _stack_images.
-        self.image = self._stack_images([self.spectrograph.orient_image(d, i)
-                                         for d,i in zip(self.detector, self.image)])
+        self.image = self._stack_images(
+            [self.spectrograph.orient_image(d, i) for d,i in zip(self.detector, self.image)]
+        )
         if self.rn2img is not None:
-            self.rn2img = self._stack_images([self.spectrograph.orient_image(d, i)
-                                              for d,i in zip(self.detector, self.rn2img)])
+            self.rn2img = self._stack_images(
+                [self.spectrograph.orient_image(d, i) for d,i in zip(self.detector, self.rn2img)]
+            )
         if self.dq is not None:
-            self.dq = self._stack_images([self.spectrograph.orient_image(d, i)
-                                          for d,i in zip(self.detector, self.dq)])
+            self.dq = self._stack_images(
+                [self.spectrograph.orient_image(d, i) for d,i in zip(self.detector, self.dq)]
+            )
         if self.proc_var is not None:
-            self.proc_var = self._stack_images([self.spectrograph.orient_image(d, i)
-                                                for d,i in zip(self.detector, self.proc_var)])
-        self.datasec_img = self._stack_images([self.spectrograph.orient_image(d, i)
-                                               for d,i in zip(self.detector, self.datasec_img)])
+            self.proc_var = self._stack_images([
+                self.spectrograph.orient_image(d, i) for d, i in zip(self.detector, self.proc_var)
+            ])
+        self.datasec_img = self._stack_images(
+            [self.spectrograph.orient_image(d, i) for d,i in zip(self.detector, self.datasec_img)]
+        )
         self.steps[step] = True
 
     def subtract_bias(self, bias_image, force=False):
@@ -1466,21 +1471,26 @@ class RawImage:
             return
         # The trimmed images of the detectors can have different shapes (e.g.,
         # the cutouts of a JWST/NIRSpec slit); see _stack_images.
-        self.image = self._stack_images([procimg.trim_frame(i, d < 1)
-                                         for i, d in zip(self.image, self.datasec_img)])
+        self.image = self._stack_images(
+            [procimg.trim_frame(i, d < 1) for i, d in zip(self.image, self.datasec_img)]
+        )
         if self.rn2img is not None:
-            self.rn2img = self._stack_images([procimg.trim_frame(r, d < 1)
-                                              for r, d in zip(self.rn2img, self.datasec_img)])
+            self.rn2img = self._stack_images(
+                [procimg.trim_frame(r, d < 1) for r, d in zip(self.rn2img, self.datasec_img)]
+            )
         if self.dq is not None:
-            self.dq = self._stack_images([procimg.trim_frame(dq, d < 1)
-                                          for dq, d in zip(self.dq, self.datasec_img)])
+            self.dq = self._stack_images(
+                [procimg.trim_frame(dq, d < 1) for dq, d in zip(self.dq, self.datasec_img)]
+            )
         if self.proc_var is not None:
-            self.proc_var = self._stack_images([procimg.trim_frame(p, d < 1)
-                                                for p, d in zip(self.proc_var, self.datasec_img)])
+            self.proc_var = self._stack_images(
+                [procimg.trim_frame(p, d < 1) for p, d in zip(self.proc_var, self.datasec_img)]
+            )
         # NOTE: This must be done last because the untrimmed image is used for
         # deciding what to trim!
-        self.datasec_img = self._stack_images([procimg.trim_frame(d, d < 1)
-                                               for d in self.datasec_img])
+        self.datasec_img = self._stack_images(
+            [procimg.trim_frame(d, d < 1) for d in self.datasec_img]
+        )
         self.steps[step] = True
 
     def build_mosaic(self, mosaic_shape=None):
@@ -1527,8 +1537,9 @@ class RawImage:
         # in the mosaic.  These images are created here first *before*
         # `self.image` is mosaiced below. NOTE: This assumes there is no overlap
         # in the detector mosaic (which should be true).
-        self.det_img = self._stack_images([np.full(img.shape, d.det, dtype=int)
-                                           for img,d in zip(self.image, self.detector)])
+        self.det_img = self._stack_images(
+            [np.full(img.shape, d.det, dtype=int) for img,d in zip(self.image, self.detector)]
+        )
 
         # Transform the image data to the mosaic frame.  If the shape of the
         # mosaic is not provided, this call determines it and adjusts the
@@ -1566,13 +1577,17 @@ class RawImage:
         # (e.g., the rn2img mosaic) should be identical.
 
         # Get the pixels associated with each amplifier
-        self.datasec_img = build_image_mosaic([d.astype(float) for d in self.datasec_img], _tforms,
-                                              mosaic_shape=shape, order=self.mosaic.msc_ord)[0]
+        self.datasec_img = build_image_mosaic(
+            [d.astype(float) for d in self.datasec_img], _tforms, mosaic_shape=shape,
+            order=self.mosaic.msc_ord
+        )[0]
         self.datasec_img = np.expand_dims(np.round(self.datasec_img).astype(int), 0)
 
         # Get the pixels associated with each detector
-        self.det_img = build_image_mosaic([d.astype(float) for d in self.det_img], _tforms,
-                                          mosaic_shape=shape, order=self.mosaic.msc_ord)[0]
+        self.det_img = build_image_mosaic(
+            [d.astype(float) for d in self.det_img], _tforms, mosaic_shape=shape,
+            order=self.mosaic.msc_ord
+        )[0]
         self.det_img = np.expand_dims(np.round(self.det_img).astype(int), 0)
 
         # Transform all the variance arrays, as necessary
@@ -1692,8 +1707,9 @@ class NIRSpecRawImage(RawImage):
         # Conversion for each detector, keyed by the detector number: the image
         # counts (count rate times exptime) per detected electron (count rate
         # times electrons_per_rate)
-        scale = {d.det: self.exptime / self.electrons_per_rate(i)
-                 for i, d in enumerate(self.detector)}
+        scale = {
+            d.det: self.exptime / self.electrons_per_rate(i) for i, d in enumerate(self.detector)
+        }
         if self.det_img is not None:
             # Mosaic: det_img gives the detector of each pixel; the gaps
             # between the detectors (det_img = 0) keep a conversion of 1
@@ -1703,8 +1719,10 @@ class NIRSpecRawImage(RawImage):
             return out
         # Separate detectors: a constant conversion image for each detector,
         # with the shape of its image
-        return self._stack_images([np.full(np.shape(img), scale[d.det], dtype=float)
-                                   for img, d in zip(self.image, self.detector)])
+        return self._stack_images([
+            np.full(np.shape(img), scale[d.det], dtype=float)
+            for img, d in zip(self.image, self.detector)
+        ])
 
     def build_rn2img(self, units='e-', digitization=False):
         """
@@ -1722,9 +1740,11 @@ class NIRSpecRawImage(RawImage):
 
         Args:
             units (:obj:`str`, optional):
-                Ignored; present for interface compatibility with the base class.
+                Ignored; present for interface compatibility with the base
+                class.
             digitization (:obj:`bool`, optional):
-                Ignored; present for interface compatibility with the base class.
+                Ignored; present for interface compatibility with the base
+                class.
 
         Returns:
             `numpy.ndarray`_: Readnoise variance image.  Shape is
@@ -1734,9 +1754,11 @@ class NIRSpecRawImage(RawImage):
             reduction where NRS1 and NRS2 have different slit extents).
         """
 
-        # NOTE: We don't use the tabulated self.ronoise, but the already available ronoise image from jwst output
-
-        _, var_ronoise,_, _, _, _ = self.spectrograph.get_rawimage(self.filename, self.det, keys='VAR_RNOISE')
+        # NOTE: We don't use the tabulated self.ronoise, but the readnoise
+        # variance image of the JWST pipeline output
+        _, var_ronoise, _, _, _, _ = self.spectrograph.get_rawimage(
+            self.filename, self.det, keys='VAR_RNOISE'
+        )
         if self.nimg == 1:
             var_ronoise = np.expand_dims(var_ronoise, 0)
 
@@ -1793,8 +1815,10 @@ class NIRSpecRawImage(RawImage):
         if self.steps['trim']:
             raise PypeItError('Must estimate readnoise before trimming the image.')
         if self.rn2img is None:
-            raise PypeItError('Must build the readnoise variance image before estimating the '
-                              'readnoise.')
+            raise PypeItError(
+                'Must build the readnoise variance image before estimating the '
+                'readnoise.'
+            )
         for i in range(self.nimg):
             # The readnoise variance is in electrons^2; see build_rn2img
             e_per_rate = self.electrons_per_rate(i)
@@ -1813,9 +1837,11 @@ class NIRSpecRawImage(RawImage):
                 excess = (noise_excess * e_per_rate)**2
                 source = 'measured on the exposure differences'
             self.rn2img[i] = np.where(gpm, rn2img + excess, rn2img)
-            log.info(f'{self.detector[i].name}: adding an excess detector noise of '
-                     f'{np.sqrt(excess)/e_per_rate:.3g} DN/s ({source}) to VAR_RNOISE (median '
-                     f'noise {rn_median:.3g} DN/s).')
+            log.info(
+                f'{self.detector[i].name}: adding an excess detector noise of '
+                f'{np.sqrt(excess)/e_per_rate:.3g} DN/s ({source}) to VAR_RNOISE (median '
+                f'noise {rn_median:.3g} DN/s).'
+            )
 
     def _detector_file(self, i):
         """
@@ -1831,8 +1857,10 @@ class NIRSpecRawImage(RawImage):
         files = self.filenames
         match = [f for f in files if f'nrs{self.detector[i].det}' in Path(f).name]
         if len(match) == 0:
-            raise PypeItError(f'Could not find the file of detector nrs{self.detector[i].det} '
-                              f'in {files}.')
+            raise PypeItError(
+                f'Could not find the file of detector nrs{self.detector[i].det} '
+                f'in {files}.'
+            )
         return match[0]
 
     def _measure_excess_variance(self, i, min_pixels=10000):
@@ -1864,14 +1892,18 @@ class NIRSpecRawImage(RawImage):
         free = procimg.signal_free_pixels(rate, gpm, 0.003, box=15, edge=16)
         nfree = np.sum(free)
         if nfree < min_pixels:
-            log.warning(f'{self.detector[i].name}: only {nfree} pixels without signal; cannot '
-                        'measure the excess detector noise.')
+            log.warning(
+                f'{self.detector[i].name}: only {nfree} pixels without signal; cannot '
+                'measure the excess detector noise.'
+            )
             return None
-        log.warning(f'{self.detector[i].name}: no other exposure with the same configuration '
-                    'is listed in the PypeIt file, so the excess detector noise cannot be '
-                    'measured on the exposure differences.  Measuring it on this exposure only, '
-                    'which overestimates the noise if the pixels without signal contain faint '
-                    'fixed structure.')
+        log.warning(
+            f'{self.detector[i].name}: no other exposure with the same configuration '
+            'is listed in the PypeIt file, so the excess detector noise cannot be '
+            'measured on the exposure differences.  Measuring it on this exposure only, '
+            'which overestimates the noise if the pixels without signal contain faint '
+            'fixed structure.'
+        )
         # The readnoise variance is in electrons^2; see build_rn2img
         electrons = rate * self.electrons_per_rate(i)
         return procimg.excess_variance(electrons[free], rn2img[free])
@@ -1908,11 +1940,13 @@ class NIRSpecRawImage(RawImage):
             self.datasec_img[i] = np.zeros_like(self.datasec_img[i], dtype=int)
             self.datasec_img[i][spec_start:spec_end, spat_start:spat_end] = self.detector[i].det
 
-    def process(self, par, bpm=None, scattlight=None, flatimages=None, bias=None,
-                slits=None, dark=None, mosaic=False, slit_slices=None, slit_platescale=None,
-                slit_units=None, debug=False):
+    def process(
+        self, par, bpm=None, scattlight=None, flatimages=None, bias=None, slits=None, dark=None,
+        mosaic=False, slit_slices=None, slit_platescale=None, slit_units=None, debug=False
+    ):
         """
-        Process JWST NIRSpec data into a :class:`~pypeit.images.pypeitimage.PypeItImage`.
+        Process JWST NIRSpec data into a
+        :class:`~pypeit.images.pypeitimage.PypeItImage`.
 
         This is the NIRSpec-specific override of :func:`RawImage.process`.
         Many standard calibration steps (gain conversion, pattern subtraction,
@@ -2027,24 +2061,44 @@ class NIRSpecRawImage(RawImage):
 
         # Check the input
         if self.par['use_biasimage']:
-            log.warning('use_biasimage=True but NO bias subtraction is performed for NIRSpec data!')
+            log.warning(
+                'use_biasimage=True but NO bias subtraction is performed for NIRSpec '
+                'data!'
+            )
         if self.par['use_darkimage']:
-            log.warning('use_darkimage=True but NO dark subtraction is performed for NIRSpec data!')
+            log.warning(
+                'use_darkimage=True but NO dark subtraction is performed for NIRSpec '
+                'data!'
+            )
         if self.par['subtract_scattlight']:
-            log.warning('subtract_scattlight=True but NO scattered light subtraction is performed for NIRSpec data!')
+            log.warning(
+                'subtract_scattlight=True but NO scattered light subtraction is '
+                'performed for NIRSpec data!'
+            )
         if self.par['spat_flexure_correct']:
-            log.warning('spat_flexure_correct=True but NO spatial flexure correction is performed for NIRSpec data!')
+            log.warning(
+                'spat_flexure_correct=True but NO spatial flexure correction is '
+                'performed for NIRSpec data!'
+            )
         if self.par['use_illumflat'] or self.par['use_specillum']:
-            raise PypeItError('The slit-illumination and spectral-response corrections are not '
-                              'available for NIRSpec data; set use_illumflat and use_specillum '
-                              'to False.')
+            raise PypeItError(
+                'The slit-illumination and spectral-response corrections are not '
+                'available for NIRSpec data; set use_illumflat and use_specillum '
+                'to False.'
+            )
         if self.use_flat and flatimages is None:
-            raise PypeItError('Flat-field corrections requested but no flat-field images generated '
-                              'or provided.  Make sure you have flat-field images in your PypeIt file!')
+            raise PypeItError(
+                'Flat-field corrections requested but no flat-field images '
+                'generated or provided.  Make sure you have flat-field images in '
+                'your PypeIt file!'
+            )
 
         if self.nimg > 1 and not mosaic and (self.use_flat or self.use_slits):
-            raise PypeItError('Mosaicing must be performed if multiple detectors are processed and '
-                              'either flat-fielding or spatial flexure corrections are applied.')
+            raise PypeItError(
+                'Mosaicing must be performed if multiple detectors are processed '
+                'and either flat-fielding or spatial flexure corrections are '
+                'applied.'
+            )
         if self.nimg == 1 and mosaic:
             log.warning('Only processing a single detector; mosaicing is ignored.')
 
@@ -2083,8 +2137,10 @@ class NIRSpecRawImage(RawImage):
         # JWSTNIRSpecSpectrograph.set_slit_mosaic).
         if self.nimg > 1 and mosaic:
             if self.slit_slices is None or len(self.slit_slices) < self.nimg:
-                raise PypeItError('slit_slices must be set and have the same number of entries '
-                                  'as the number of images to mosaic.')
+                raise PypeItError(
+                    'slit_slices must be set and have the same number of entries '
+                    'as the number of images to mosaic.'
+                )
             self.spectrograph.set_slit_mosaic(
                 self.mosaic, [img.shape for img in self.image], self.slit_slices
             )
@@ -2130,17 +2186,14 @@ class NIRSpecRawImage(RawImage):
         _det, _image, _ivar, _datasec_img, _det_img, _rn2img, _base_var, _img_scale, _bpm, _dq \
             = self._squeeze()
         # NOTE: BPM MUST BE A BOOLEAN!
-        pypeitImage = pypeitimage.PypeItImage(_image, ivar=_ivar, amp_img=_datasec_img,
-                                              det_img=_det_img, rn2img=_rn2img, base_var=_base_var,
-                                              img_scale=_img_scale, detector=_det,
-                                              spat_flexure=self.spat_flexure_shift,
-                                              PYP_SPEC=self.spectrograph.name,
-                                              units=units,
-                                              exptime=self.exptime,
-                                              noise_floor=self.par['noise_floor'],
-                                              shot_noise=self.par['shot_noise'],
-                                              bpm=_bpm.astype(bool),
-                                              filename=','.join(self.filenames))
+        pypeitImage = pypeitimage.PypeItImage(
+            _image, ivar=_ivar, amp_img=_datasec_img, det_img=_det_img, rn2img=_rn2img,
+            base_var=_base_var, img_scale=_img_scale, detector=_det,
+            spat_flexure=self.spat_flexure_shift, PYP_SPEC=self.spectrograph.name, units=units,
+            exptime=self.exptime, noise_floor=self.par['noise_floor'],
+            shot_noise=self.par['shot_noise'], bpm=_bpm.astype(bool),
+            filename=','.join(self.filenames)
+        )
 
         pypeitImage.rawheadlist = self.headarr
         pypeitImage.process_steps = [key for key in self.steps.keys() if self.steps[key]]

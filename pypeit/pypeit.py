@@ -271,7 +271,7 @@ class PypeIt:
 
                     caliBrate = pypeit_steps.calib_one(
                         self.spectrograph, self.fitstbl, self.par, self.det, calib_ID,
-                        self.calibrations_path, slitname=slitname,
+                        calibrations_path=self.calibrations_path, slitname=slitname,
                         reuse_calibs=self.reuse_calibs, run_state=self.run_state,
                         status_only=status_only, reload_only=reload_only
                     )
@@ -367,13 +367,11 @@ class PypeIt:
         return '<{:s}: pypeit_file={}>'.format(self.__class__.__name__, self.pypeit_file)
 
 
-def reduce_calibID(spectrograph, par, fitstbl, calib_ID:str,
-                   calibrations_path:str,
-                   reduce_standard:bool=False, overwrite:bool=False,
-                   show:bool=False,
-                   run_state=None,
-                   reuse_calibs:bool=True,
-                   slitname:str=None, detnum=None):
+def reduce_calibID(
+    spectrograph, par, fitstbl, calib_ID:str, calibrations_path:str, reduce_standard:bool=False,
+    overwrite:bool=False, show:bool=False, run_state=None, reuse_calibs:bool=True,
+    slitname:str=None, detnum=None
+):
     """
     Reduce all the frames in a given calibration group.
 
@@ -445,8 +443,9 @@ def reduce_calibID(spectrograph, par, fitstbl, calib_ID:str,
     # Associate standards (previously reduced above) for this setup
     if not reduce_standard:
         is_standard = fitstbl.find_frames('standard')
-        std_outfile = outputfiles.get_std_outfile(fitstbl, par, frame_indx[is_standard],
-                                                  slitname=slitname)
+        std_outfile = outputfiles.get_std_outfile(
+            fitstbl, par, frame_indx[is_standard], slitname=slitname
+        )
     else:
         std_outfile = None
 

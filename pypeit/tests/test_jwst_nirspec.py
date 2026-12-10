@@ -31,14 +31,17 @@ def _write_rate(path, rng, structure, readnoise, excess, detector='NRS1', exposu
     var_rnoise = np.full(shape, readnoise**2, dtype=np.float32)
     sci = structure + rng.normal(scale=np.sqrt(readnoise**2 + excess**2), size=shape)
     hdr = fits.Header()
-    hdr.update(INSTRUME='NIRSPEC', PROGRAM='01967', OBSERVTN='012', VISIT='001', VISITGRP='03',
-               SEQ_ID='1', ACT_ID='02', DETECTOR=detector, EXP_TYPE='NRS_FIXEDSLIT',
-               GRATING='G395M', FILTER='F290LP', READPATT='NRSIRS2RAPID', NGROUPS=45, NINTS=1,
-               SUBARRAY='FULL', FXD_SLIT='S200A2', EXPOSURE=str(exposure))
-    fits.HDUList([fits.PrimaryHDU(header=hdr),
-                  fits.ImageHDU(sci.astype(np.float32), name='SCI'),
-                  fits.ImageHDU(np.zeros(shape, dtype=np.uint32), name='DQ'),
-                  fits.ImageHDU(var_rnoise, name='VAR_RNOISE')]).writeto(path)
+    hdr.update(
+        INSTRUME='NIRSPEC', PROGRAM='01967', OBSERVTN='012', VISIT='001', VISITGRP='03',
+        SEQ_ID='1', ACT_ID='02', DETECTOR=detector, EXP_TYPE='NRS_FIXEDSLIT', GRATING='G395M',
+        FILTER='F290LP', READPATT='NRSIRS2RAPID', NGROUPS=45, NINTS=1, SUBARRAY='FULL',
+        FXD_SLIT='S200A2', EXPOSURE=str(exposure)
+    )
+    fits.HDUList([
+        fits.PrimaryHDU(header=hdr), fits.ImageHDU(sci.astype(np.float32), name='SCI'),
+        fits.ImageHDU(np.zeros(shape, dtype=np.uint32), name='DQ'),
+        fits.ImageHDU(var_rnoise, name='VAR_RNOISE')
+    ]).writeto(path)
 
 
 class _MetaData:
@@ -108,8 +111,10 @@ def test_counts_per_electron():
     # * TGROUP * NINTS, and is 1 in the gap of a mosaic
     img = rawimage.NIRSpecRawImage.__new__(rawimage.NIRSpecRawImage)
     img.headarr = [fits.Header({'NGROUPS': 11, 'TGROUP': 100., 'NINTS': 2})]
-    img.detector = [types.SimpleNamespace(det=1, gain=np.array([1.0])),
-                    types.SimpleNamespace(det=2, gain=np.array([1.25]))]
+    img.detector = [
+        types.SimpleNamespace(det=1, gain=np.array([1.0])),
+        types.SimpleNamespace(det=2, gain=np.array([1.25]))
+    ]
     img.exptime = 11 * 100. * 2
     img.nimg = 1
     img.image = np.zeros((1, 10, 20))
@@ -266,10 +271,12 @@ def test_reduction_slits(tmp_path, caplog):
     # Slit 12 falls on both detectors, 13 only on NRS1, 14 only on NRS2; the
     # detector of the last file is unknown, so its slit is skipped
     cal_files = [
-        _write_cal_slits(tmp_path / 'jw01_nrs1_cal.fits', 'NRS1',
-                         {'13': (1002, 'gal_b'), '12': (1001, 'gal_a')}),
-        _write_cal_slits(tmp_path / 'jw01_nrs2_cal.fits', 'NRS2',
-                         {'12': (1001, 'gal_a'), '14': (1003, 'gal_c')}),
+        _write_cal_slits(
+            tmp_path / 'jw01_nrs1_cal.fits', 'NRS1', {'13': (1002, 'gal_b'), '12': (1001, 'gal_a')}
+        ),
+        _write_cal_slits(
+            tmp_path / 'jw01_nrs2_cal.fits', 'NRS2', {'12': (1001, 'gal_a'), '14': (1003, 'gal_c')}
+        ),
         _write_cal_slits(tmp_path / 'jw01_other_cal.fits', 'MIRIMAGE', {'15': (1004, 'gal_d')})
     ]
     fitstbl = types.SimpleNamespace(find_frame_files=lambda ftype, calib_ID=None: cal_files)
@@ -366,8 +373,9 @@ def test_set_slit_metadata(monkeypatch):
     # when slitname is None
     spec = load_spectrograph('jwst_nirspec')
     slit_dithoff = {0: 0.25, 1: None}
-    monkeypatch.setattr(spec, 'get_slit_dithoff',
-                        lambda fitstbl, frame, slit_name: slit_dithoff.get(frame))
+    monkeypatch.setattr(
+        spec, 'get_slit_dithoff', lambda fitstbl, frame, slit_name: slit_dithoff.get(frame)
+    )
     fitstbl = _MockMetaData([-0.9, 0.5, 1.5], [True, True, False])
 
     spec.set_slit_metadata(fitstbl, '1', 'science', 'S200A2')
@@ -403,8 +411,10 @@ def test_trim_orient_slit_cutouts():
     img.trim()
     img.orient()
 
-    expected = [spec.orient_image(img.detector[i], img.rawimage[i][sl[2]:sl[3], sl[0]:sl[1]])
-                for i, sl in enumerate(img.slit_slices)]
+    expected = [
+        spec.orient_image(img.detector[i], img.rawimage[i][sl[2]:sl[3], sl[0]:sl[1]])
+        for i, sl in enumerate(img.slit_slices)
+    ]
     assert img.image.dtype == object and len(img.image) == 2, \
         'Cutouts with different shapes should be kept in an object array.'
     for i in range(2):
@@ -422,8 +432,9 @@ def test_trim_orient_slit_cutouts():
     img.steps['build_mosaic'] = False
     spec.set_slit_mosaic(img.mosaic, [e.shape for e in expected], img.slit_slices)
     img.build_mosaic(mosaic_shape=img.mosaic.shape)
-    mosaic = build_image_mosaic(expected, img.mosaic.tform, mosaic_shape=img.mosaic.shape,
-                                order=img.mosaic.msc_ord)[0]
+    mosaic = build_image_mosaic(
+        expected, img.mosaic.tform, mosaic_shape=img.mosaic.shape, order=img.mosaic.msc_ord
+    )[0]
     assert img.nimg == 1 and img.image.shape == (1, *img.mosaic.shape), \
         'The mosaic should be a single image with the shape set by set_slit_mosaic.'
     assert np.array_equal(img.image[0], mosaic), \

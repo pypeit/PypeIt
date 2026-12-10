@@ -87,8 +87,9 @@ def _run(tmp_path, *options):
     raw_dir = tmp_path / 'raw'
     raw_dir.mkdir(exist_ok=True)
     (raw_dir / f'{ROOT}_uncal.fits').touch()
-    args = PreprocessJWST.parse_args([str(raw_dir), '-o', str(tmp_path / 'out'),
-                                      '--log_file', 'None', *options])
+    args = PreprocessJWST.parse_args(
+        [str(raw_dir), '-o', str(tmp_path / 'out'), '--log_file', 'None', *options]
+    )
     PreprocessJWST.main(args)
 
 
@@ -103,7 +104,8 @@ def test_skip_completed_stages(pipeline, tmp_path):
     # Both stages already completed: nothing is run
     _make_outputs(tmp_path, 'rate', 'assign_wcs', 'cal')
     _run(tmp_path)
-    assert pipeline.files == {'Detector1Pipeline': [], 'Spec2Pipeline': []}
+    assert pipeline.files == {'Detector1Pipeline': [], 'Spec2Pipeline': []}, \
+        'No stage should run when both stages have completed.'
 
 
 def test_rerun_incomplete_stage2(pipeline, tmp_path):
@@ -111,15 +113,18 @@ def test_rerun_incomplete_stage2(pipeline, tmp_path):
     # must be run again
     _make_outputs(tmp_path, 'rate', 'assign_wcs')
     _run(tmp_path)
-    assert pipeline.files == {'Detector1Pipeline': [], 'Spec2Pipeline': [f'{ROOT}_rate.fits']}
+    assert pipeline.files == {'Detector1Pipeline': [], 'Spec2Pipeline': [f'{ROOT}_rate.fits']}, \
+        'Stage 2 should run again if it did not produce the cal file.'
 
 
 def test_overwrite(pipeline, tmp_path):
     # The overwrite flags force both stages to run again
     _make_outputs(tmp_path, 'rate', 'assign_wcs', 'cal')
     _run(tmp_path, '--overwrite_stage1', '--overwrite_stage2')
-    assert pipeline.files == {'Detector1Pipeline': [f'{ROOT}_uncal.fits'],
-                              'Spec2Pipeline': [f'{ROOT}_rate.fits']}
+    assert pipeline.files == {
+        'Detector1Pipeline': [f'{ROOT}_uncal.fits'], 'Spec2Pipeline': [f'{ROOT}_rate.fits']
+    }, \
+        'The overwrite options should run both stages again.'
 
 
 def test_crds_environment(pipeline, tmp_path, monkeypatch):
@@ -129,45 +134,69 @@ def test_crds_environment(pipeline, tmp_path, monkeypatch):
 
     # Defaults: the CRDS server is set, the context is the CRDS default
     _run(tmp_path)
-    assert pipeline.env[-1] == dict(before, CRDS_SERVER_URL=JWST_CRDS_SERVER)
+    assert pipeline.env[-1] == dict(before, CRDS_SERVER_URL=JWST_CRDS_SERVER), \
+        'By default, the CRDS server should be set and the context left to CRDS.'
 
     # Options: all set for the run
     _run(tmp_path, '--crds_path', str(tmp_path / 'other'), '--crds_context', 'jwst_1413.pmap')
-    assert pipeline.env[-1] == dict(before, CRDS_PATH=str(tmp_path / 'other'),
-                                    CRDS_CONTEXT='jwst_1413.pmap',
-                                    CRDS_SERVER_URL=JWST_CRDS_SERVER)
+    assert pipeline.env[-1] == dict(
+        before, CRDS_PATH=str(tmp_path / 'other'), CRDS_CONTEXT='jwst_1413.pmap',
+        CRDS_SERVER_URL=JWST_CRDS_SERVER
+    ), \
+        'The CRDS path and context options should be set for the run.'
 
     # Offline: no server, read-only cache
     _run(tmp_path, '--crds_offline')
-    assert pipeline.env[-1] == dict(before, CRDS_SERVER_URL=CRDS_SERVERLESS,
-                                    CRDS_READONLY_CACHE='1')
+    assert pipeline.env[-1] == dict(
+        before, CRDS_SERVER_URL=CRDS_SERVERLESS, CRDS_READONLY_CACHE='1'
+    ), \
+        'Offline, CRDS should use no server and a read-only cache.'
 
     # The environment is restored after each run
-    assert {k: os.environ.get(k) for k in CRDS_VARIABLES} == before
+    assert {k: os.environ.get(k) for k in CRDS_VARIABLES} == before, \
+        'The CRDS environment should be restored after each run.'
 
     # Variables already set are used, and restored after a run that overrides them
     monkeypatch.setenv('CRDS_SERVER_URL', 'https://mirror.example')
     monkeypatch.setenv('CRDS_CONTEXT', 'jwst-latest')
     _run(tmp_path)
-    assert pipeline.env[-1]['CRDS_SERVER_URL'] == 'https://mirror.example'
-    assert pipeline.env[-1]['CRDS_CONTEXT'] == 'jwst-latest'
+    assert pipeline.env[-1]['CRDS_SERVER_URL'] == 'https://mirror.example', \
+        'A CRDS server set in the environment should be used.'
+    assert pipeline.env[-1]['CRDS_CONTEXT'] == 'jwst-latest', \
+        'A CRDS context set in the environment should be used.'
     _run(tmp_path, '--crds_context', 'jwst_1413.pmap', '--crds_offline')
-    assert pipeline.env[-1]['CRDS_CONTEXT'] == 'jwst_1413.pmap'
-    assert pipeline.env[-1]['CRDS_SERVER_URL'] == CRDS_SERVERLESS
-    assert os.environ['CRDS_SERVER_URL'] == 'https://mirror.example'
-    assert os.environ['CRDS_CONTEXT'] == 'jwst-latest'
-    assert 'CRDS_READONLY_CACHE' not in os.environ
+    assert pipeline.env[-1]['CRDS_CONTEXT'] == 'jwst_1413.pmap', \
+        'The --crds_context option should override the environment.'
+    assert pipeline.env[-1]['CRDS_SERVER_URL'] == CRDS_SERVERLESS, \
+        'The --crds_offline option should override the CRDS server of the environment.'
+    assert os.environ['CRDS_SERVER_URL'] == 'https://mirror.example', \
+        'The CRDS server of the environment should be restored after the run.'
+    assert os.environ['CRDS_CONTEXT'] == 'jwst-latest', \
+        'The CRDS context of the environment should be restored after the run.'
+    assert 'CRDS_READONLY_CACHE' not in os.environ, \
+        'CRDS_READONLY_CACHE should be unset after an offline run.'
 
 
 def test_crds_log(pipeline, tmp_path, monkeypatch, caplog):
     # The log reports the CRDS server and context used, and where they come from
     _make_outputs(tmp_path, 'rate')
-    for options, expected in [
-            ((), [f'CRDS server: {JWST_CRDS_SERVER} (default)',
-                  'CRDS context: jwst_9999.pmap (from the CRDS default']),
-            (('--crds_context', 'jwst_1413.pmap', '--crds_offline'),
-             ['CRDS server: none; only the local CRDS cache is used',
-              'CRDS context: jwst_1413.pmap (from --crds_context)'])]:
+    cases = [
+        (
+            (),
+            [
+                f'CRDS server: {JWST_CRDS_SERVER} (default)',
+                'CRDS context: jwst_9999.pmap (from the CRDS default'
+            ]
+        ),
+        (
+            ('--crds_context', 'jwst_1413.pmap', '--crds_offline'),
+            [
+                'CRDS server: none; only the local CRDS cache is used',
+                'CRDS context: jwst_1413.pmap (from --crds_context)'
+            ]
+        )
+    ]
+    for options, expected in cases:
         caplog.clear()
         with caplog.at_level('INFO'):
             _run(tmp_path, *options)
@@ -182,7 +211,8 @@ def test_crds_not_configured(pipeline, tmp_path, monkeypatch):
         _run(tmp_path)
     with pytest.raises(PypeItError, match='With --crds_offline, the local CRDS cache'):
         _run(tmp_path, '--crds_offline')
-    assert pipeline.files == {'Detector1Pipeline': [], 'Spec2Pipeline': []}
+    assert pipeline.files == {'Detector1Pipeline': [], 'Spec2Pipeline': []}, \
+        'Nothing should run if CRDS cannot be configured.'
 
 
 def test_crds_offline_empty_cache(tmp_path, monkeypatch):
@@ -199,10 +229,13 @@ def test_crds_environment_restored_on_error(pipeline, tmp_path):
     # The CRDS environment is restored even if the run fails
     before = {k: os.environ.get(k) for k in CRDS_VARIABLES}
     with pytest.raises(Exception):
-        PreprocessJWST.main(PreprocessJWST.parse_args(
-            [str(tmp_path / 'missing'), '-o', str(tmp_path / 'out'), '--log_file', 'None',
-             '--crds_context', 'jwst_1413.pmap', '--crds_offline']))
-    assert {k: os.environ.get(k) for k in CRDS_VARIABLES} == before
+        args = PreprocessJWST.parse_args([
+            str(tmp_path / 'missing'), '-o', str(tmp_path / 'out'), '--log_file', 'None',
+            '--crds_context', 'jwst_1413.pmap', '--crds_offline'
+        ])
+        PreprocessJWST.main(args)
+    assert {k: os.environ.get(k) for k in CRDS_VARIABLES} == before, \
+        'The CRDS environment should be restored even if the run fails.'
 
 
 def _write_config(tmp_path, params):
@@ -218,9 +251,12 @@ def test_pypeit_products_added(pipeline, tmp_path):
     config = _write_config(tmp_path, {'extract_1d': {'skip': False}})
     _run(tmp_path, '--spec2_config', str(config))
     steps = pipeline.steps['Spec2Pipeline'][-1]
-    assert steps['extract_1d'] == {'skip': False}
-    assert steps['assign_wcs']['save_results'] is True
-    assert steps['flat_field']['save_interpolated_flat'] is True
+    assert steps['extract_1d'] == {'skip': False}, \
+        'The user parameters should be passed to the Spec2Pipeline.'
+    assert steps['assign_wcs']['save_results'] is True, \
+        'The _assign_wcs.fits files needed by PypeIt should be saved.'
+    assert steps['flat_field']['save_interpolated_flat'] is True, \
+        'The _interpolatedflat.fits files needed by PypeIt should be saved.'
 
 
 def test_pypeit_products_forced(pipeline, tmp_path, caplog):
@@ -228,18 +264,26 @@ def test_pypeit_products_forced(pipeline, tmp_path, caplog):
     # are turned back on, with a warning, and the saved configuration reflects
     # what was run
     _make_outputs(tmp_path, 'rate')
-    config = _write_config(tmp_path, {'assign_wcs': {'save_results': False},
-                                      'flat_field': {'save_interpolated_flat': False}})
+    config = _write_config(
+        tmp_path,
+        {'assign_wcs': {'save_results': False}, 'flat_field': {'save_interpolated_flat': False}}
+    )
     with caplog.at_level('WARNING'):
         _run(tmp_path, '--spec2_config', str(config))
     steps = pipeline.steps['Spec2Pipeline'][-1]
-    assert steps['assign_wcs']['save_results'] is True
-    assert steps['flat_field']['save_interpolated_flat'] is True
-    assert 'setting assign_wcs.save_results = True' in caplog.text
-    assert 'setting flat_field.save_interpolated_flat = True' in caplog.text
+    assert steps['assign_wcs']['save_results'] is True, \
+        'The _assign_wcs.fits files should be saved even if the user turns them off.'
+    assert steps['flat_field']['save_interpolated_flat'] is True, \
+        'The _interpolatedflat.fits files should be saved even if the user turns them off.'
+    assert 'setting assign_wcs.save_results = True' in caplog.text, \
+        'A warning should be issued when assign_wcs.save_results is turned back on.'
+    assert 'setting flat_field.save_interpolated_flat = True' in caplog.text, \
+        'A warning should be issued when flat_field.save_interpolated_flat is turned on.'
     saved = json.loads((tmp_path / 'out' / 'spec2_config.json').read_text())
-    assert saved['assign_wcs']['save_results'] is True
-    assert saved['flat_field']['save_interpolated_flat'] is True
+    assert saved['assign_wcs']['save_results'] is True, \
+        'The saved configuration should save the _assign_wcs.fits files.'
+    assert saved['flat_field']['save_interpolated_flat'] is True, \
+        'The saved configuration should save the _interpolatedflat.fits files.'
 
 
 def test_pypeit_products_step_skipped(pipeline, tmp_path, caplog):
@@ -248,4 +292,5 @@ def test_pypeit_products_step_skipped(pipeline, tmp_path, caplog):
     config = _write_config(tmp_path, {'flat_field': {'skip': True}})
     with caplog.at_level('WARNING'):
         _run(tmp_path, '--spec2_config', str(config))
-    assert 'The flat_field step is skipped' in caplog.text
+    assert 'The flat_field step is skipped' in caplog.text, \
+        'A warning should be issued if the flat_field step is skipped.'

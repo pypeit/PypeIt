@@ -151,8 +151,8 @@ class JWSTNIRSpecSpectrograph(spectrograph.Spectrograph):
 
         Args:
             mosaic (:obj:`tuple`):
-                Tuple of detector numbers used to construct the mosaic.  Must be
-                one among the list of possible mosaics as hard-coded by the
+                Tuple of detector numbers used to construct the mosaic.  Must
+                be one among the list of possible mosaics as hard-coded by the
                 :func:`allowed_mosaics` function.
             hdu (`astropy.io.fits.HDUList`_, optional):
                 The open fits file with the raw image of interest.  If not
@@ -193,14 +193,20 @@ class JWSTNIRSpecSpectrograph(spectrograph.Spectrograph):
         for i, d in enumerate([det-1 for det in mosaic]):
             msc_sft[i] = shift[d]
             msc_rot[i] = rotation[d]
-            # binning is here in the PypeIt convention of (binspec, binspat), but the mosaic tranformations
-            # occur in the raw data frame, which has spatial in y and spectral in x
-            msc_tfm[i] = build_image_mosaic_transform(shape, msc_sft[i], msc_rot[i], tuple(reversed(binning)))
+            # binning is here in the PypeIt convention of (binspec, binspat), but
+            # the mosaic transformations occur in the raw data frame, which has
+            # spatial in y and spectral in x
+            msc_tfm[i] = build_image_mosaic_transform(
+                shape, msc_sft[i], rotation=msc_rot[i], binning=tuple(reversed(binning))
+            )
 
         # The shape and shifts are placeholders: the mosaic geometry depends on
         # the slit, and it is recomputed for each slit from the slit cutouts by
         # set_slit_mosaic.
-        return Mosaic(mosaic_id, detectors, shape, np.array(msc_sft), np.array(msc_rot), np.array(msc_tfm), msc_ord)
+        return Mosaic(
+            mosaic_id, detectors, shape, np.array(msc_sft), np.array(msc_rot), np.array(msc_tfm),
+            msc_ord
+        )
 
     def set_slit_mosaic(self, mosaic, shapes, slit_slices):
         """
@@ -230,8 +236,10 @@ class JWSTNIRSpecSpectrograph(spectrograph.Spectrograph):
         spat_offset = slit_slices[1][2] - slit_slices[0][2]
         detector_gap = int(mosaic.detectors[0]['xgap'])
         spec_shift = float(shapes[0][0] + detector_gap)
-        shape = (shapes[0][0] + shapes[1][0] + detector_gap,
-                 max(shapes[0][1], shapes[1][1]) + abs(spat_offset))
+        shape = (
+            shapes[0][0] + shapes[1][0] + detector_gap,
+            max(shapes[0][1], shapes[1][1]) + abs(spat_offset)
+        )
         # The detector that starts at the smaller spatial value is not shifted
         # along the spatial direction
         shift = [(float(spat_offset), 0.), (0., spec_shift)] if spat_offset >= 0 \
@@ -239,7 +247,7 @@ class JWSTNIRSpecSpectrograph(spectrograph.Spectrograph):
         mosaic.shape = shape
         mosaic.shift = np.array(shift)
         mosaic.tform = np.array(
-            [build_image_mosaic_transform(shape, s, 0., (1, 1)) for s in shift]
+            [build_image_mosaic_transform(shape, s, rotation=0., binning=(1, 1)) for s in shift]
         )
 
     @classmethod
@@ -253,9 +261,11 @@ class JWSTNIRSpecSpectrograph(spectrograph.Spectrograph):
         """
         par = super().default_pypeit_par()
 
-        turn_off = dict(use_illumflat=False, use_biasimage=False, use_overscan=False, use_darkimage=False,
-                        subtract_scattlight=False, spat_flexure_correct=False, use_pixelflat=True,
-                        use_specillum=False, apply_gain=False, trim=True)
+        turn_off = dict(
+            use_illumflat=False, use_biasimage=False, use_overscan=False, use_darkimage=False,
+            subtract_scattlight=False, spat_flexure_correct=False, use_pixelflat=True,
+            use_specillum=False, apply_gain=False, trim=True
+        )
         par.reset_all_processimages_par(**turn_off)
 
         # By default, use both detectors: the detector of each slit is
@@ -530,9 +540,11 @@ class JWSTNIRSpecSpectrograph(spectrograph.Spectrograph):
                 if calib_counter < max_calib:
                     calib_counter += 1
                 elif not capped:
-                    log.warning(f'Number of unique calib groups exceeded the maximum of 64. '
-                                f'Therefore the calib group counter was capped at {max_calib}. '
-                                f'Consider splitting your dataset into smaller subsets.')
+                    log.warning(
+                        f'Number of unique calib groups exceeded the maximum of 64. '
+                        f'Therefore the calib group counter was capped at {max_calib}. '
+                        f'Consider splitting your dataset into smaller subsets.'
+                    )
                     capped = True
                 fitstbl['calib'][same_basename] = str(calib_counter)
 
@@ -568,8 +580,10 @@ class JWSTNIRSpecSpectrograph(spectrograph.Spectrograph):
         pypeit_keys = super().pypeit_file_keys()
         pypeit_keys.remove('airmass')
         pypeit_keys.remove('binning')
-        return pypeit_keys + ['pid', 'obsnum', 'visitnum', 'groupnum', 'expnum',
-            'dateobs', 'dithpat', 'dithpos', 'dithoff']
+        return pypeit_keys + [
+            'pid', 'obsnum', 'visitnum', 'groupnum', 'expnum', 'dateobs', 'dithpat', 'dithpos',
+            'dithoff'
+        ]
 
 
     def check_frame_type(self, ftype, fitstbl, exprng=None):
@@ -671,8 +685,10 @@ class JWSTNIRSpecSpectrograph(spectrograph.Spectrograph):
 
         Returns
         -------
-        detector_par : :class:`~pypeit.images.detector_container.DetectorContainer`, :class:`~pypeit.images.mosaic.Mosaic`
-            Detector (or mosaic) metadata parameters.
+        detector_par : DetectorContainer or Mosaic
+            Detector (or mosaic) metadata parameters; see
+            :class:`~pypeit.images.detector_container.DetectorContainer` and
+            :class:`~pypeit.images.mosaic.Mosaic`.
         raw_img : `numpy.ndarray`_
             Raw image for this detector.
         hdu : `astropy.io.fits.HDUList`_
@@ -691,7 +707,9 @@ class JWSTNIRSpecSpectrograph(spectrograph.Spectrograph):
 
         raw_files = np.atleast_1d(raw_file)
 
-        file_list = [str(utils.find_single_file(f'{rfile}*', required=True)) for rfile in raw_files]
+        file_list = [
+            str(utils.find_single_file(f'{rfile}*', required=True)) for rfile in raw_files
+        ]
         for fil in file_list:
              # Check extension
             self._check_extensions(fil)
@@ -715,13 +733,19 @@ class JWSTNIRSpecSpectrograph(spectrograph.Spectrograph):
             keys = [keys]*nimg
         elif isinstance(keys, list):
             if len(keys) != nimg:
-                raise PypeItError(f'Number of keys provided ({len(keys)}) does not match the number of detectors ({nimg}).')
+                raise PypeItError(
+                    f'Number of keys provided ({len(keys)}) does not match the '
+                    f'number of detectors ({nimg}).'
+                )
         else:
             raise PypeItError(f'Invalid keys specification: {keys}')
 
         # check that the number of files found matches the number of detectors in the mosaic
         if nimg==2 and len(file_list) != nimg:
-            raise PypeItError(f'Expected {nimg} files for mosaic with detectors {det}, but found {len(file_list)} files: {file_list}')
+            raise PypeItError(
+                f'Expected {nimg} files for mosaic with detectors {det}, but found '
+                f'{len(file_list)} files: {file_list}'
+            )
 
         # Grab the detector or mosaic parameters
         mosaic = None if nimg == 1 else self.get_mosaic_par(det, hdu=None)
@@ -745,8 +769,14 @@ class JWSTNIRSpecSpectrograph(spectrograph.Spectrograph):
         for i in range(nimg):
             indx = np.where([f'nrs{detectors[i].det}' in n for n in file_list])[0]
             if len(indx) == 0:
-                raise PypeItError(f'Could not find file for detector nrs{detectors[i].det} in mosaic with detectors {det}.')
-            _hdu = io.fits_open(file_list[indx[0]], ignore_missing_end=True, output_verify='ignore', ignore_blank=True)
+                raise PypeItError(
+                    f'Could not find file for detector nrs{detectors[i].det} in '
+                    f'mosaic with detectors {det}.'
+                )
+            _hdu = io.fits_open(
+                file_list[indx[0]], ignore_missing_end=True, output_verify='ignore',
+                ignore_blank=True
+            )
             # Raw image
             _img = _hdu[keys[i]].data.astype(float)
             nofinite = np.logical_not(np.isfinite(_img))
@@ -790,9 +820,11 @@ class JWSTNIRSpecSpectrograph(spectrograph.Spectrograph):
                 Raised if ``stdatamodels`` is not installed.
         """
         if datamodels is None:
-            raise PypeItError('The stdatamodels package is required to reduce JWST data.  Install '
-                              'it with: pip install "pypeit[jwst_reduce]" (or "pypeit[jwst]", '
-                              'which also includes the JWST pipeline).')
+            raise PypeItError(
+                'The stdatamodels package is required to reduce JWST data.  Install '
+                'it with: pip install "pypeit[jwst_reduce]" (or "pypeit[jwst]", '
+                'which also includes the JWST pipeline).'
+            )
 
     def cache_metadata(self, fitstbl):
         """
@@ -811,8 +843,9 @@ class JWSTNIRSpecSpectrograph(spectrograph.Spectrograph):
             The class holding the metadata for all the frames.
         """
         files = fitstbl.frame_paths(np.ones(len(fitstbl['filename']), dtype=bool))
-        self._noise_excess_files = tuple(sorted(str(Path(f).resolve()) for f in files
-                                             if f.endswith('_assign_wcs.fits')))
+        self._noise_excess_files = tuple(
+            sorted(str(Path(f).resolve()) for f in files if f.endswith('_assign_wcs.fits'))
+        )
 
     def get_noise_excess(self, raw_file):
         """
@@ -858,10 +891,10 @@ class JWSTNIRSpecSpectrograph(spectrograph.Spectrograph):
                 The single detector or set of detectors in a mosaic to process.
         Returns:
             :obj:`list`: List or List of lists of raw files.
-                For a non-mosaic reduction, the list would simply be
-                a list of individual raw files that match the provided detector.
-                For a mosaic reduction, the list would be a list of sublists,
-                where the files in each sublist are grouped together for processing.
+                For a non-mosaic reduction, the list would simply be a list of
+                individual raw files that match the provided detector. For a
+                mosaic reduction, the list would be a list of sublists, where
+                the files in each sublist are grouped together for processing.
         """
 
         if det in [1,2]:
@@ -937,11 +970,15 @@ class JWSTNIRSpecSpectrograph(spectrograph.Spectrograph):
             try:
                 platescales.append(slit_platescale_from_gwcs(cal_file, slit_name))
             except PypeItError as e:
-                log.warning(f'Could not compute the platescale of slit {slit_name} from the GWCS '
-                            f'in {Path(cal_file).name}: {type(e).__name__}: {e}')
+                log.warning(
+                    f'Could not compute the platescale of slit {slit_name} from the GWCS '
+                    f'in {Path(cal_file).name}: {type(e).__name__}: {e}'
+                )
         if len(platescales) == 0:
-            log.warning(f'Using the nominal platescale ({nominal} arcsec/pixel) for slit '
-                        f'{slit_name}.')
+            log.warning(
+                f'Using the nominal platescale ({nominal} arcsec/pixel) for slit '
+                f'{slit_name}.'
+            )
             return None
 
         return float(np.mean(platescales))
@@ -1026,8 +1063,8 @@ class JWSTNIRSpecSpectrograph(spectrograph.Spectrograph):
         :obj:`dict`
             The slits, sorted by name.  Each value is a dictionary with the
             sorted list of the detectors on which the slit falls (``'dets'``; 1
-            for NRS1 and 2 for NRS2) and the ``(name, id, alias)`` of its source
-            (``'source'``).
+            for NRS1 and 2 for NRS2) and the ``(name, id, alias)`` of its
+            source (``'source'``).
         """
         slits = {}
         for cal_file in cal_files:
@@ -1175,8 +1212,10 @@ class JWSTNIRSpecSpectrograph(spectrograph.Spectrograph):
             not be computed.
 
         """
-        fallback = ('Using the dither offset from the YOFFSET header keyword, which is only '
-                    'reliable for frames taken in the same visit.')
+        fallback = (
+            'Using the dither offset from the YOFFSET header keyword, which is only '
+            'reliable for frames taken in the same visit.'
+        )
 
         # The calibrated files of the same exposure
         expid = exposure_id(fitstbl.frame_paths(frame))
@@ -1185,8 +1224,11 @@ class JWSTNIRSpecSpectrograph(spectrograph.Spectrograph):
         offsets = []
         for cal_file in cal_files:
             with fits.open(cal_file) as hdul:
-                slit_hdr = [h.header for h in hdul if h.name == 'SCI'
-                            and h.header.get('SLTNAME', '').strip() == str(slit_name).strip()]
+                slit_hdr = [
+                    h.header for h in hdul
+                    if h.name == 'SCI'
+                    and h.header.get('SLTNAME', '').strip() == str(slit_name).strip()
+                ]
                 if len(slit_hdr) == 0:
                     # Slit not on this detector
                     continue
@@ -1196,15 +1238,19 @@ class JWSTNIRSpecSpectrograph(spectrograph.Spectrograph):
             try:
                 offset = slit_source_offset_from_gwcs(cal_file, slit_name)
             except PypeItError as e:
-                log.warning(f'Could not compute the position of the source in slit {slit_name} '
-                            f'from the GWCS in {Path(cal_file).name}: {type(e).__name__}: {e}')
+                log.warning(
+                    f'Could not compute the position of the source in slit {slit_name} '
+                    f'from the GWCS in {Path(cal_file).name}: {type(e).__name__}: {e}'
+                )
                 continue
             if offset is not None:
                 offsets.append(offset)
 
         if len(offsets) == 0:
-            log.warning(f'Could not determine the position of the source in slit {slit_name} '
-                        f'for {Path(fitstbl.frame_paths(frame)).name}.  {fallback}')
+            log.warning(
+                f'Could not determine the position of the source in slit {slit_name} '
+                f'for {Path(fitstbl.frame_paths(frame)).name}.  {fallback}'
+            )
             return None
 
         dithoff = -round(float(np.mean(offsets)), 4) + 0.0
@@ -1348,19 +1394,23 @@ def _slit_rows(wcs, slit_y, xpix):
             transform.
 
     Returns:
-        `numpy.ndarray`_: Detector rows, NaN for the values outside the slit.
+        :obj:`tuple`: The detector rows and a boolean array that is True for
+        the values inside the slit (the rows of the other values are not
+        defined and set to 0).
     """
+    _slit_y = np.atleast_1d(slit_y)
     (_, _), (y0, y1) = wcs.bounding_box.bounding_box(order='F')
-    y = np.arange(y0, y1, 0.01)
+    y = np.arange(y0, y1, step=0.01)
     sy = wcs.get_transform('detector', 'slit_frame')(np.full_like(y, xpix), y)[1]
+    # The transform is not defined (NaN) outside the slit
     indx = np.isfinite(sy)
     y, sy = y[indx], sy[indx]
     if y.size < 2:
-        return np.full(np.size(slit_y), np.nan)
+        return np.zeros(_slit_y.size), np.zeros(_slit_y.size, dtype=bool)
     srt = np.argsort(sy)
-    rows = np.interp(slit_y, sy[srt], y[srt])
-    outside = (np.asarray(slit_y) < sy.min()) | (np.asarray(slit_y) > sy.max())
-    return np.where(outside, np.nan, rows)
+    inside = (_slit_y >= sy.min()) & (_slit_y <= sy.max())
+    rows = np.where(inside, np.interp(_slit_y, sy[srt], y[srt]), 0.)
+    return rows, inside
 
 
 def _measure_slit_gwcs(wcs, slit, nsamp):
@@ -1388,7 +1438,7 @@ def _measure_slit_gwcs(wcs, slit, nsamp):
     # Platescale: sample the center of the slit, avoiding the edges of the
     # bounding box
     (x0, x1), (y0, y1) = wcs.bounding_box.bounding_box(order='F')
-    x = np.linspace(x0, x1, nsamp + 2)[1:-1]
+    x = np.linspace(x0, x1, num=nsamp + 2)[1:-1]
     y = np.full_like(x, 0.5 * (y0 + y1))
     ra0, dec0 = wcs(x, y)[:2]
     ra1, dec1 = wcs(x, y + 1)[:2]
@@ -1401,11 +1451,11 @@ def _measure_slit_gwcs(wcs, slit, nsamp):
     offset_pix = None
     if slit.source_ypos is not None and slit.slit_ymin is not None \
             and slit.slit_ymax is not None:
-        src_row, cen_row = _slit_rows(
+        rows, inside = _slit_rows(
             wcs, [slit.source_ypos, 0.5 * (slit.slit_ymin + slit.slit_ymax)], 0.5 * (x0 + x1)
         )
-        if np.isfinite(src_row) and np.isfinite(cen_row):
-            offset_pix = float(src_row - cen_row)
+        if np.all(inside):
+            offset_pix = float(rows[0] - rows[1])
     return platescale, offset_pix
 
 
@@ -1446,8 +1496,10 @@ def _cal_gwcs_measurements(cal_file, nsamp):
             name = str(slit.name).strip()
             measurements[name] = _measure_slit_gwcs(slit.meta.wcs, slit, nsamp)
             if measurements[name][0] is not None:
-                log.info(f'Platescale of slit {name} from the GWCS in {Path(cal_file).name}: '
-                         f'{measurements[name][0]:.5f} arcsec/pixel')
+                log.info(
+                    f'Platescale of slit {name} from the GWCS in {Path(cal_file).name}: '
+                    f'{measurements[name][0]:.5f} arcsec/pixel'
+                )
     return measurements
 
 
@@ -1507,9 +1559,11 @@ def group_exposures(files):
         :obj:`list`: List of groups, each a list of files in the order of
         ``files``.
     """
-    keys = ['PROGRAM', 'OBSERVTN', 'VISIT', 'VISITGRP', 'SEQ_ID', 'ACT_ID', 'DETECTOR',
-            'EXP_TYPE', 'GRATING', 'FILTER', 'READPATT', 'NGROUPS', 'NINTS', 'SUBARRAY',
-            'MSAMETFL', 'MSAMETID', 'FXD_SLIT']
+    keys = [
+        'PROGRAM', 'OBSERVTN', 'VISIT', 'VISITGRP', 'SEQ_ID', 'ACT_ID', 'DETECTOR', 'EXP_TYPE',
+        'GRATING', 'FILTER', 'READPATT', 'NGROUPS', 'NINTS', 'SUBARRAY', 'MSAMETFL', 'MSAMETID',
+        'FXD_SLIT'
+    ]
     groups = {}
     for f in files:
         hdr = fits.getheader(f, ext=0)
@@ -1576,9 +1630,11 @@ def measure_noise_excess(files, min_pixels=10000):
             prev_rate, prev_var_rnoise, prev_free = prev
             both = free & prev_free
             if np.sum(both) >= min_pixels:
-                excess.append(procimg.excess_variance(
-                    (rate - prev_rate)[both], (var_rnoise + prev_var_rnoise)[both]
-                ) / 2)
+                excess.append(
+                    procimg.excess_variance(
+                        (rate - prev_rate)[both], (var_rnoise + prev_var_rnoise)[both]
+                    ) / 2
+                )
         prev = (rate, var_rnoise, free)
     if len(excess) == 0:
         return None, 0

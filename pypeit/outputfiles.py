@@ -145,8 +145,8 @@ def get_std_outfile(fitstbl, par, standard_frames:list, slitname:str=None):
             List of frame indices in ``fitstbl`` corresponding to
             standard star frames.
         slitname (:obj:`str`, optional):
-            Name of the slit, if applicable.  Default is None, which means
-            the slit name is not included in the standard star output file name.
+            Name of the slit, if applicable.  Default is None, which means the
+            slit name is not included in the standard star output file name.
     Returns:
         :obj:`str`: Full path to the standard spec1d output file to use.
     """
@@ -236,8 +236,9 @@ def spec_output_file(
         ext (:obj:`str`, optional):
             Extension for the output file.  Default is '.fits'.
         sci_path (:obj:`Path`, optional):
-                Path to the science directory.  If not provided, it is constructed
-                using :func:`science_path` and the provided parameters.
+                Path to the science directory.  If not provided, it is
+                constructed using :func:`science_path` and the provided
+                parameters.
     
     Returns:
         `Path`_: The path for the output file
@@ -277,14 +278,14 @@ def find_reduced_spec2d(science_dir, row, spectrograph, slitname=None):
     """
     Find the existing spec2d product for a science-frame row.
 
-    Tries an exact match first, reconstructing the spec2d basename from the row's own
-    metadata via :func:`construct_basename`; a hit is
-    target-correct by construction, since the row's own target was used to build the
-    name, so no header read is needed. Falls back to matching by raw-file stem and
-    verifying the target recorded in each candidate's header, for cases where the
-    exact name can't be reconstructed (e.g. no ``mjd`` column, or a corrupt/missing
-    ``mjd`` value) or doesn't match an existing file (e.g. an older ``.pypeit`` file,
-    or different metadata precision).
+    Tries an exact match first, reconstructing the spec2d basename from the
+    row's own metadata via :func:`construct_basename`; a hit is target-correct
+    by construction, since the row's own target was used to build the name, so
+    no header read is needed. Falls back to matching by raw-file stem and
+    verifying the target recorded in each candidate's header, for cases where
+    the exact name can't be reconstructed (e.g. no ``mjd`` column, or a
+    corrupt/missing ``mjd`` value) or doesn't match an existing file (e.g. an
+    older ``.pypeit`` file, or different metadata precision).
 
     Parameters
     ----------

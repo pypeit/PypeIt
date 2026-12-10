@@ -25,14 +25,18 @@ def _setup(tmp_path, slit_dets, *options):
     sci_dir.mkdir()
     for slit, dets in slit_dets.items():
         for exp, detname in enumerate(dets):
-            _write_spec2d(sci_dir / f'spec2d_jw0000{exp}-J2255_NIRSPEC_20221028T062125.115'
-                          f'_slit{slit}.fits', detname)
-    SetupCoAdd2D.main(SetupCoAdd2D.parse_args(
-        ['-d', str(sci_dir), '--slitname', *slit_dets.keys(), *options]
-    ))
-    return {slit: inputfiles.Coadd2DFile.from_file(
-                str(tmp_path / f'jwst_nirspec_J2255_slit{slit}.coadd2d')
-            ).config['rdx'].get('detnum') for slit in slit_dets}
+            fname = f'spec2d_jw0000{exp}-J2255_NIRSPEC_20221028T062125.115_slit{slit}.fits'
+            _write_spec2d(sci_dir / fname, detname)
+    SetupCoAdd2D.main(
+        SetupCoAdd2D.parse_args(['-d', str(sci_dir), '--slitname', *slit_dets.keys(), *options])
+    )
+    detnum = {}
+    for slit in slit_dets:
+        coadd2d_file = inputfiles.Coadd2DFile.from_file(
+            str(tmp_path / f'jwst_nirspec_J2255_slit{slit}.coadd2d')
+        )
+        detnum[slit] = coadd2d_file.config['rdx'].get('detnum')
+    return detnum
 
 
 def test_slit_detector(tmp_path, monkeypatch):

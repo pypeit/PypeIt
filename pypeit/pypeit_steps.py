@@ -173,11 +173,11 @@ def set_bkg_negative(fitstbl, par, bg_frames:list):
     # Return
     return has_bg, bkg_redux, find_negative
 
-def calib_one(spectrograph, fitstbl, par, det, calib_ID, calibrations_path:str=None,
-              slitname:str=None, reuse_calibs:bool=True,
-              qa_path:str=None, show:bool=False, run_state:dict=None,
-              stop_at_step:str=None, status_only:bool=False,
-              reload_only:bool=False):
+def calib_one(
+    spectrograph, fitstbl, par, det, calib_ID, calibrations_path:str=None, slitname:str=None,
+    reuse_calibs:bool=True, qa_path:str=None, show:bool=False, run_state:dict=None,
+    stop_at_step:str=None, status_only:bool=False, reload_only:bool=False
+):
     """
     Run Calibration for a single detector, calib_ID pair.
 
@@ -609,8 +609,9 @@ def findobj_on_det(sciImg, spectrograph, fitstbl, par, frames:list, calib_ID:str
 
     # Grab some meta-data needed for the reduction from the fitstbl
     objtype, setup, obstime, basename, binning \
-            = get_sci_metadata(spectrograph, fitstbl, frames[0], det,
-                               slit_name=slit_name)
+            = get_sci_metadata(
+                spectrograph, fitstbl, frames[0], det, slit_name=slit_name
+            )
 
     # Is this a standard star?
     std_redux = objtype == 'standard'
@@ -622,7 +623,9 @@ def findobj_on_det(sciImg, spectrograph, fitstbl, par, frames:list, calib_ID:str
 
     # Grab the calibrations
     caliBrate = load_calibrations_for_frame(
-            spectrograph, fitstbl, par, frames[0], det, calib_ID, calibrations_path, slitname=slit_name)
+        spectrograph, fitstbl, par, frames[0], det, calib_ID, calibrations_path,
+        slitname=slit_name
+    )
 
     log.info("Object finding begins for {} on det={}".format(basename, det))
 
@@ -986,12 +989,15 @@ def extract_det(spectrograph, fitstbl, par,
     """
     # Grab some meta-data needed for the reduction from the fitstbl
     objtype, setup, obstime, basename, binning \
-            = get_sci_metadata(spectrograph, fitstbl, frames[0], det,
-                               slit_name=slit_name)
+            = get_sci_metadata(
+                spectrograph, fitstbl, frames[0], det, slit_name=slit_name
+            )
 
     # Grab the calibrations
     caliBrate = load_calibrations_for_frame(
-            spectrograph, fitstbl, par, frames[0], det, calib_ID, calibrations_path, slitname=slit_name)
+        spectrograph, fitstbl, par, frames[0], det, calib_ID, calibrations_path,
+        slitname=slit_name
+    )
     # update slits
     caliBrate.slits = calib_slits
 
@@ -1044,11 +1050,20 @@ def extract_det(spectrograph, fitstbl, par,
         # Generate tilts and waveimg from calibrations
         if caliBrate.wavetilts.tiltsimg is None or caliBrate.wv_calib.waveimg is None:
             # Standard calibrations: generate from WaveTilts and WaveCalib
-            slitmask = slits.slit_img(flexure=sciImg.spat_flexure, exclude_flag=slits.bitmask.exclude_for_reducing)
+            slitmask = slits.slit_img(
+                flexure=sciImg.spat_flexure, exclude_flag=slits.bitmask.exclude_for_reducing
+            )
             _spat_flexure = 0. if sciImg.spat_flexure is None else sciImg.spat_flexure
-            _tilts_spat_flexure = 0. if caliBrate.wavetilts.spat_flexure is None else caliBrate.wavetilts.spat_flexure
-            tilts = caliBrate.wavetilts.fit2tiltimg(slitmask, flexure=_tilts_spat_flexure) if caliBrate.wavetilts.tiltsimg is None else caliBrate.wavetilts.tiltsimg
-            waveImg = caliBrate.wv_calib.build_waveimg(tilts, slits, spat_flexure=sciImg.spat_flexure, spec_flexure=slitshift) if caliBrate.wv_calib.waveimg is None else caliBrate.wv_calib.waveimg
+            _tilts_spat_flexure = 0. if caliBrate.wavetilts.spat_flexure is None \
+                                    else caliBrate.wavetilts.spat_flexure
+            tilts = caliBrate.wavetilts.tiltsimg
+            if tilts is None:
+                tilts = caliBrate.wavetilts.fit2tiltimg(slitmask, flexure=_tilts_spat_flexure)
+            waveImg = caliBrate.wv_calib.waveimg
+            if waveImg is None:
+                waveImg = caliBrate.wv_calib.build_waveimg(
+                    tilts, slits, spat_flexure=sciImg.spat_flexure, spec_flexure=slitshift
+                )
         else:
             # NIRSpec calibrations: use pre-computed tilts and waveimg
             tilts = caliBrate.wavetilts.tiltsimg
@@ -1073,8 +1088,8 @@ def extract_det(spectrograph, fitstbl, par,
     spec_flex_table['sci_spec_flexure'] = slitshift
 
     # Construct the Spec2DObj
-    wavesol = caliBrate.wv_calib.wave_diagnostics(print_diag=False) \
-              if caliBrate.wv_calib is not None and caliBrate.wv_calib.wv_fits is not None else None
+    wavesol = None if caliBrate.wv_calib is None or caliBrate.wv_calib.wv_fits is None \
+                else caliBrate.wv_calib.wave_diagnostics(print_diag=False)
     spec2DObj = spec2dobj.Spec2DObj(sciimg=sciImg.image,
                                     ivarraw=sciImg.ivar,
                                     skymodel=skymodel,
@@ -1225,8 +1240,9 @@ def instantiate_objfind(sciImg, spectrograph, fitstbl, par, frames, det,
         - The FindObjects instance is initialized with the relevant parameters for object finding.
     """
     objtype, setup, obstime, basename, binning \
-            = get_sci_metadata(spectrograph, fitstbl, frames[0], det,
-                               slit_name=slit_name)
+            = get_sci_metadata(
+                spectrograph, fitstbl, frames[0], det, slit_name=slit_name
+            )
     std_redux = objtype == 'standard'
 
     # Deal with manual extraction
