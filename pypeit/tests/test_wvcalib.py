@@ -318,27 +318,65 @@ def test_iterative_fitting_dof():
     assert fit.pypeitfit.order[0] == 2, 'Order should be reduced to nlines-1'
 
 
-def test_fit_slit_min_dof():
-    # Three identified lines of a cubic wavelength solution
+def _synthetic_patt_dict(use):
+    """
+    The arc lines of a cubic wavelength solution, of which only the lines with
+    indices ``use`` are identified, in the form used by
+    :func:`~pypeit.core.wavecal.wv_fitting.fit_slit`.
+    """
     nspec = 1000
     llist = _synthetic_line_list()
     pix = np.arange(nspec, dtype=float)
     wave = 5000. + 1.0*pix + 1e-4*pix**2 - 5e-8*pix**3
     tcent = np.interp(llist['wave'], wave, pix)
     ids = np.zeros(tcent.size)
-    use = np.array([2, 9, 16])
     ids[use] = llist['wave'][use]
     mask = np.zeros(tcent.size, dtype=bool)
     mask[use] = True
     patt_dict = dict(mask=mask, IDs=list(ids), bdisp=1.0)
-    spec = np.zeros(nspec)
+    return np.zeros(nspec), patt_dict, tcent, llist
+
+
+def test_fit_slit_min_dof():
+    # Three identified lines of a cubic wavelength solution
+    spec, patt_dict, tcent, llist = _synthetic_patt_dict(np.array([2, 9, 16]))
     # The default requires 2 degrees of freedom, so the fit fails.  NOTE: The
     # small match_toler prevents more lines from being added to the fit.
     fit = wv_fitting.fit_slit(spec, patt_dict, tcent, llist, n_final=4, match_toler=0.01)
     assert fit is None, 'Fit should fail with too few lines'
     # Without the requirement, the fit succeeds with a reduced order
     fit = wv_fitting.fit_slit(spec, patt_dict, tcent, llist, n_final=4, match_toler=0.01, min_dof=0)
-    assert fit is not None and fit.pypeitfit.order[0] == 2
+    assert fit is not None and fit.pypeitfit.order[0] == 2, \
+        'Without the requirement, the order should be reduced to nlines-1'
+
+
+def test_fit_slit_dof_fallback():
+    # NOTE: Only the identified lines are in the line list, so that no lines
+    # are added to the fit.
+    # Five lines: enough for a fit with 2 degrees of freedom, which is kept,
+    # instead of a fit of order 4 that passes exactly through the lines.
+    use = np.array([2, 6, 9, 12, 16])
+    spec, patt_dict, tcent, llist = _synthetic_patt_dict(use)
+    fit = wv_fitting.fit_slit_dof_fallback(spec, patt_dict, tcent, llist[use], n_final=4)
+    assert fit is not None and fit.pypeitfit.order[0] == 2, \
+        'With five lines, the fit should keep 2 degrees of freedom (order 2)'
+    assert fit.rms > 1e-3, \
+        'A fit with degrees of freedom should not pass exactly through the lines'
+
+    # Three lines: too few for 2 degrees of freedom, so the fit passes exactly
+    # through them instead of failing
+    use = np.array([2, 9, 16])
+    spec, patt_dict, tcent, llist = _synthetic_patt_dict(use)
+    fit = wv_fitting.fit_slit_dof_fallback(spec, patt_dict, tcent, llist[use], n_final=4)
+    assert fit is not None and fit.pypeitfit.order[0] == 2, \
+        'With three lines, the fit should fall back to order 2 through the lines'
+    assert fit.rms < 1e-6, 'The fallback fit should pass exactly through the lines'
+
+    # A single line cannot be fit, even without degrees of freedom
+    use = np.array([9])
+    spec, patt_dict, tcent, llist = _synthetic_patt_dict(use)
+    fit = wv_fitting.fit_slit_dof_fallback(spec, patt_dict, tcent, llist[use], n_final=4)
+    assert fit is None, 'A single line should not be fit'
 
 
 def _synthetic_arcs(rng, nspec=1000, shifts=(0., 25., -30., 40.), noise=(0.5, 2., 2., 2.),
