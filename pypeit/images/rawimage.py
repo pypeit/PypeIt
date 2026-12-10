@@ -24,6 +24,7 @@ from pypeit.core import flexure
 from pypeit.core import scattlight
 from pypeit.core.mosaic import build_image_mosaic
 from pypeit.images import pypeitimage
+from pypeit.images.imagebitmask import JWSTDQBitMask
 from pypeit import utils
 from pypeit.display import display
 from pypeit import outputfiles
@@ -1852,9 +1853,14 @@ class NIRSpecRawImage(RawImage):
         """
         rate = self.image[i] / self.exptime
         rn2img = self.rn2img[i]
-        do_not_use = self.spectrograph.bitmask()['DO_NOT_USE']
-        gpm = ((self.dq[i] & do_not_use) == 0) & (rn2img > 0)
-        # The selection threshold is in DN/s, so the count rate is used
+        bitmask = JWSTDQBitMask()
+        gpm = np.logical_not(bitmask.flagged(self.dq[i], flag='DO_NOT_USE')) & (rn2img > 0)
+        # The selection threshold is in DN/s, so the count rate is used.
+        # Threshold and box chosen by inspecting the data: 0.003 DN/s is ~10x the
+        # noise of the 15x15-smoothed count rate, so the selection does not
+        # follow the noise of the pixels, while excluding the faint light between
+        # the slits; the result changes by a few percent for a factor of 2 in
+        # either value.
         free = procimg.signal_free_pixels(rate, gpm, 0.003, box=15, edge=16)
         nfree = np.sum(free)
         if nfree < min_pixels:
@@ -2141,10 +2147,10 @@ class NIRSpecRawImage(RawImage):
 
 
         # update mask with the bits from jwst
-        bit = self.spectrograph.bitmask()
-        pypeitImage.update_mask('BPM', indx=(_dq&bit['DO_NOT_USE']).astype(bool))
-        pypeitImage.update_mask('BPM', indx=(_dq & bit['HOT']).astype(bool))
-        pypeitImage.update_mask('BPM', indx=(_dq & bit['DEAD']).astype(bool))
+        bitmask = JWSTDQBitMask()
+        pypeitImage.update_mask(
+            'BPM', indx=bitmask.flagged(_dq, flag=['DO_NOT_USE', 'HOT', 'DEAD'])
+        )
 
         if flat_bpm is not None:
             pypeitImage.update_mask('BADSCALE', indx=flat_bpm)

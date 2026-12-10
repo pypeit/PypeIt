@@ -161,14 +161,12 @@ Two additional packages are needed to reduce NIRSpec data:
       ``pypeit_preprocess_jwst``.  It is **not** used by any of the other
       PypeIt scripts.
 
-    - The `stdatamodels`_ package is **strongly recommended** for the PypeIt
-      reduction.  PypeIt uses it to read the GWCS of each slit stored in the
-      JWST ``_cal.fits`` files, from which the along-slit platescale of the slit
-      is computed (see :ref:`jwst_nirspec_platescale`).  PypeIt does not import
-      it directly, but it needs the ``asdf`` converters that ``stdatamodels``
-      provides for the JWST-specific transforms.  If ``stdatamodels`` is not
-      installed, PypeIt issues a warning and uses the nominal NIRSpec
-      platescale for all slits.
+    - The `stdatamodels`_ package is **required** for the PypeIt reduction.
+      PypeIt uses its JWST datamodels to read the GWCS of each slit stored in
+      the JWST ``_cal.fits`` files, from which the along-slit platescale of
+      the slit and the position of the source in the slit are computed (see
+      :ref:`jwst_nirspec_platescale`).  If ``stdatamodels`` is not installed,
+      the reduction stops with an error.
 
 Both are installed with:
 
@@ -181,7 +179,7 @@ separate environment), you only need ``stdatamodels``:
 
 .. code-block:: console
 
-    pip install stdatamodels
+    pip install "pypeit[jwst_reduce]"
 
 See :ref:`optional-dependencies`.
 
@@ -242,6 +240,13 @@ Compared to the default JWST pipeline, ``pypeit_preprocess_jwst``:
     - saves the ``_assign_wcs.fits``, ``_extract_2d.fits``, and
       ``_interpolatedflat.fits`` intermediate products.
 
+The JWST pipeline step parameters set by ``pypeit_preprocess_jwst`` (see
+:func:`~pypeit.jwst_preprocess.default_det1_params` and
+:func:`~pypeit.jwst_preprocess.default_spec2_params`) are, in the format of the
+JSON files written by ``--save_config``:
+
+.. include:: ../include/jwst_preprocess_defaults.rst
+
 The source type used by the ``srctype`` step (which selects, e.g., the
 path-loss correction) is ``EXTENDED`` by default, and can be changed with
 ``--source_type POINT``.  All other parameters of the JWST pipelines can be
@@ -301,8 +306,13 @@ The frame types are assigned based on the suffix of the file names (see the
 table above).  The other files in the directory (e.g., ``*_rate.fits`` or
 ``*_extract_2d.fits``) are not classified and are commented out in the
 :ref:`pypeit_file`.  The instrument configurations are defined by the grating
-(``dispname``), the filter (``filter1``), the aperture (``decker``), and the
-target.
+(``dispname``), the filter (``filter1``), the aperture (``decker``, i.e.,
+``APERNAME``), and the target (``TARGNAME``, or ``TARGPROP`` if empty).  The
+aperture distinguishes the fixed slits (e.g., ``NRS_S200A2_SLIT``) from the MSA
+(``NRS_FULL_MSA``), and the target gives the name of the object observed in a
+fixed slit, or of the field (or pointing) observed with the MSA.  The target
+name does not always identify a single MSA configuration; this is not needed,
+because the slits are read from the ``_cal.fits`` files of each exposure.
 
 The NRS1 and NRS2 files of the same exposure are grouped together: they are
 assigned to the same calibration group (``calib``), and the science files get
@@ -439,9 +449,9 @@ flux calibrated, no sensitivity function is needed: the ``_FLAM`` columns
 (and their errors) are filled with the same spectra converted to
 :math:`f_\lambda`, in the PypeIt flux units of :math:`10^{-17}\ {\rm erg\
 s^{-1}\ cm^{-2}}\ \mathrm{\mathring{A}}^{-1}` (see
-:func:`~pypeit.specobj.SpecObj.apply_fnu_calib`).  This conversion is
-controlled by the ``fnu_to_flam`` parameter of the extraction (see
-:ref:`extractionpar`), which is true by default for JWST/NIRSpec.  The 2D coadds (see
+:func:`~pypeit.specobj.SpecObj.apply_fnu_calib`).  This conversion is done
+automatically by the NIRSpec extraction (see
+:func:`~pypeit.extraction.NIRSpecSlitExtract.run`).  The 2D coadds (see
 :ref:`jwst_nirspec_coadd`) are also in MJy per pixel, and the ``_FLAM``
 columns of the spectra extracted from them are filled in the same way.  The
 units of the 2D spectra are recorded in the ``BUNIT`` keyword of the primary
@@ -468,6 +478,14 @@ counts and the electrons, ``EFFEXPTM`` :math:`/ (g\ t_{\rm ramp})`, where
 :math:`g` is the detector gain, is therefore included in the count scaling
 used by the noise model, together with the flat-field correction.  The image
 itself is not changed, so that it remains flux calibrated (see above).
+
+The 1/f (flicker) noise is removed before the PypeIt reduction by the
+``clean_flicker_noise`` step of the JWST pipeline, which
+``pypeit_preprocess_jwst`` applies in stage 1 (it is skipped by default by the
+JWST pipeline).  Any residual 1/f noise in the pixels without signal is
+included in the excess detector noise (see below).  The noise model treats each
+pixel independently, so the correlation of the residual 1/f noise along the
+detector columns is not modeled.
 
 The ``VAR_RNOISE`` extension underestimates the noise of the pixels without
 signal, mostly because of the detector noise that accumulates along the ramp
@@ -498,7 +516,10 @@ signal in the pixel (see
 The excess detector noise used is reported in the log.
 
 Pixels flagged as ``DO_NOT_USE``, ``HOT``, or ``DEAD`` in the ``DQ`` extension
-are masked.
+are masked.  The ``DQ`` flags are defined by the JWST pipeline, and are read by
+PypeIt with :class:`~pypeit.images.imagebitmask.JWSTDQBitMask`:
+
+.. include:: ../include/jwstdqbitmask_table.rst
 
 The name of the slit is added to all the output files.  For example, for slit
 ``S200A2`` the calibration files are named ``Slits_A_1_DET01_slitS200A2.fits.gz``,
@@ -518,12 +539,14 @@ Coadding
 --------
 
 Use :ref:`pypeit_setup_coadd2d` to create a :ref:`coadd2d_file` for each slit,
-selecting the spec2d files with ``--slitname`` and the detector (or mosaic)
-on which the slit was reduced with ``--det``:
+selecting the spec2d files with ``--slitname``:
 
 .. code-block:: console
 
-    pypeit_setup_coadd2d -f jwst_nirspec_A.pypeit --slitname S200A2 --det 1
+    pypeit_setup_coadd2d -f jwst_nirspec_A.pypeit --slitname S200A2
+
+The detector (or mosaic) on which the slit was reduced is read from its spec2d
+files and written in the coadd2d file; it can also be set with ``--det``.
 
 and then run :ref:`pypeit_coadd_2dspec <coadd2d>` on it.  The offsets between
 the exposures can be measured from the brightest object (``offsets = auto``,
@@ -581,8 +604,8 @@ PypeIt agree with the actual ones to within a few hundredths of a pixel.
 The JWST pipeline records the position of the source only for the slits that
 include a planned source.  For the other slits (i.e., the fixed slits other
 than the one targeted by the observation, ``FXD_SLIT``, and the MSA background
-slitlets), and if the position of the source cannot be computed (e.g., because
-``stdatamodels`` is not installed), PypeIt writes the ``dithoff`` value of the
+slitlets), and if the position of the source cannot be computed from the slit
+GWCS, PypeIt writes the ``dithoff`` value of the
 :ref:`pypeit_file` (i.e., the negative of ``YOFFSET``), which should only be
 used to coadd exposures of the same visit.
 
@@ -634,10 +657,9 @@ finding and by ``pypeit_coadd_2dspec`` (see :ref:`jwst_nirspec_coadd`).
 
 .. warning::
 
-    Reading the slit GWCS requires the `stdatamodels`_ package.  If it is not
-    installed, PypeIt issues a warning and uses the nominal platescale (0.105
-    arcsec/pixel) for all slits, which can be off by up to :math:`\sim`\ 3%
-    for some MSA slitlets.
+    If the slit GWCS cannot be evaluated, PypeIt issues a warning and uses the
+    nominal platescale (0.105 arcsec/pixel) for that slit, which can be off by
+    up to :math:`\sim`\ 3% for some MSA slitlets.
 
 Detector gap
 ------------

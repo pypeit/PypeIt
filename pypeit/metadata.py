@@ -19,6 +19,7 @@ from astropy import table, time
 from pypeit import log
 from pypeit import PypeItError
 from pypeit import inputfiles
+from pypeit import outputfiles
 from pypeit.core import framematch
 from pypeit.core import parse
 from pypeit.core import meta
@@ -154,8 +155,8 @@ class PypeItMetaData:
             types (:obj:`list`):
                 List of types. Each element can be a single type or a tuple/list
                 of types. When a tuple/list is provided, the column is cast to
-                the first type that succeeds; if all attempts fail the last type
-                in the sequence is used as the final fallback.
+                the first type that succeeds; if none succeeds, the column is
+                left unchanged.
         """
         for c, t in zip(columns, types):
             if c not in self.keys():
@@ -164,9 +165,10 @@ class PypeItMetaData:
                 for _t in t:
                     try:
                         self.table[c] = self.table[c].astype(_t)
-                        break
                     except (ValueError, TypeError):
                         continue
+                    else:
+                        break
             else:
                 self.table[c] = self.table[c].astype(t)
 
@@ -561,9 +563,9 @@ class PypeItMetaData:
             str: The root name for file output.
         """
         _obstime = self.construct_obstime(row) if obstime is None else obstime
-        return self.spectrograph.rawfile_basename(
-            self['filename'][row], targname=self['target'][row], slitname=slitname,
-            mjd=_obstime.mjd
+        return outputfiles.construct_basename(
+            self['filename'][row], self.spectrograph.camera, self.spectrograph.allowed_extensions,
+            target=self['target'][row], mjd=_obstime.mjd, slit=slitname
         )
 
     def get_configuration_names(self, ignore=None, return_index=False, configs=None):

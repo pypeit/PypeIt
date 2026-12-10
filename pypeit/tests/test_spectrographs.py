@@ -365,7 +365,7 @@ def test_ifu_get_datacube_bins_wavelength_axis_first():
             f"not the {xbins.size - 1} wavelength bins"
 
 
-def test_jwst_nirspec_slit_platescale_fallback(tmp_path, monkeypatch):
+def test_jwst_nirspec_slit_platescale_fallback(tmp_path):
     from pypeit.spectrographs import jwst_nirspec
     spec = load_spectrograph('jwst_nirspec')
 
@@ -375,13 +375,9 @@ def test_jwst_nirspec_slit_platescale_fallback(tmp_path, monkeypatch):
     cal_file = tmp_path / 'jw00000000000_00000_00001_nrs1_cal.fits'
     astropy.io.fits.HDUList([astropy.io.fits.PrimaryHDU(), sci]).writeto(cal_file)
 
-    # stdatamodels not installed: fall back to the nominal platescale
-    monkeypatch.setattr(jwst_nirspec, 'stdatamodels_installed', lambda: False)
-    assert spec.get_slit_platescale(cal_file, 'S200A1') is None
-
     # GWCS cannot be read: fall back to the nominal platescale
-    monkeypatch.setattr(jwst_nirspec, 'stdatamodels_installed', lambda: True)
-    assert spec.get_slit_platescale([cal_file], 'S200A1') is None
+    assert spec.get_slit_platescale([cal_file], 'S200A1') is None, \
+        'The platescale should be None (nominal) if the GWCS cannot be read.'
     with pytest.raises(PypeItError, match='not found'):
         jwst_nirspec.slit_platescale_from_gwcs(cal_file, 'S200A2')
 
@@ -404,12 +400,17 @@ def test_jwst_nirspec_dithoff_meta():
     assert spec.compound_meta([hdr], 'dithoff') == 0
 
 
-def test_jwst_nirspec_slit_dithoff_fallback(monkeypatch):
+def test_jwst_nirspec_check_import_requirements(monkeypatch):
     from pypeit.spectrographs import jwst_nirspec
     spec = load_spectrograph('jwst_nirspec')
-    # stdatamodels not installed: fall back to the metadata value
-    monkeypatch.setattr(jwst_nirspec, 'stdatamodels_installed', lambda: False)
-    assert spec.get_slit_dithoff(None, 0, 'S200A1') is None
+    spec.check_import_requirements()
+    # stdatamodels missing: error
+    with monkeypatch.context() as m:
+        m.setattr(jwst_nirspec, 'datamodels', None)
+        with pytest.raises(PypeItError, match=r'pypeit\[jwst_reduce\]'):
+            spec.check_import_requirements()
+    # The other spectrographs require nothing
+    load_spectrograph('keck_deimos').check_import_requirements()
 
 
 def test_jwst_nirspec_slit_has_source():

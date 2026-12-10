@@ -27,26 +27,27 @@ Documentation Updates
 Dependency Changes
 ------------------
 
-- New ``jwst`` optional dependencies (``pip install "pypeit[jwst]"``), also
-  included in the ``dev`` dependencies: ``jwst>=3.0.0,<3.1.0`` and
-  ``crds>=12.0.4,!=13.1.15``, needed to run ``pypeit_preprocess_jwst``, and
-  ``stdatamodels>=6.0.0,<6.1.0``, needed to
-  compute the platescale of each JWST/NIRSpec slit and the position of the
-  source in the slit from the GWCS in the JWST ``_cal.fits`` files.  Without
-  ``stdatamodels``, PypeIt falls back to the nominal NIRSpec platescale and to
-  the dither offsets from the ``YOFFSET`` header keyword.
+- New ``jwst_reduce`` optional dependencies (``pip install
+  "pypeit[jwst_reduce]"``): ``stdatamodels>=6.0.0,<6.1.0``, required to
+  reduce JWST/NIRSpec data; it is used to compute the platescale of each slit
+  and the position of the source in the slit from the GWCS in the JWST
+  ``_cal.fits`` files.
+- New ``jwst`` optional dependencies (``pip install "pypeit[jwst]"``): the
+  ``jwst_reduce`` dependencies, plus ``jwst>=3.0.0,<3.1.0`` and
+  ``crds>=12.0.4,!=13.1.15``, needed to run ``pypeit_preprocess_jwst``.  Both
+  groups are included in the ``dev`` dependencies.
 
 
 Functionality/Performance Improvements and Additions
 ----------------------------------------------------
 
-- New ``fnu_to_flam`` parameter of the extraction (see :ref:`extractionpar`;
-  true by default for JWST/NIRSpec): when the processed science image is
-  already flux calibrated as a flux density per unit frequency, the
-  ``_FLAM`` columns of the extracted spectra are filled by converting the
-  extracted spectra to :math:`f_\lambda` in the PypeIt flux units, without a
-  sensitivity function (see :func:`~pypeit.specobj.SpecObj.apply_fnu_calib`
-  and :func:`~pypeit.core.flux_calib.fnu_to_flam`).  This also applies to the
+- JWST/NIRSpec: the processed science images are flux calibrated (MJy per
+  pixel), so the ``_FLAM`` columns of the extracted spectra are filled by
+  converting the extracted spectra to :math:`f_\lambda` in the PypeIt flux
+  units, without a sensitivity function (see
+  :func:`~pypeit.extraction.NIRSpecSlitExtract.run`,
+  :func:`~pypeit.specobj.SpecObj.apply_fnu_calib`, and
+  :func:`~pypeit.core.flux_calib.fnu_to_flam`).  This also applies to the
   spectra extracted by ``pypeit_coadd_2dspec``.
 - The units of the processed science image are recorded in the ``BUNIT``
   keyword of the primary header of the spec2d and spec1d files (previously,
@@ -72,6 +73,7 @@ Functionality/Performance Improvements and Additions
 Instrument-specific Updates
 ---------------------------
 
+- JWST/NIRSpec is now a supported spectrograph.
 - JWST/NIRSpec: new ``NIRSpecSlit`` pypeline to reduce fixed-slit and MSA
   spectroscopy, starting from the products of the first two stages of the JWST
   pipeline (see ``pypeit_preprocess_jwst`` in *Script Changes* below).  Each slit
@@ -84,8 +86,7 @@ Instrument-specific Updates
   the slit GWCS stored in the JWST ``_cal.fits`` files and used for that slit,
   both in the calibration and in the science products (e.g., by object finding
   and by ``pypeit_coadd_2dspec`` when using the header dither offsets).  This
-  requires the ``stdatamodels`` package; if it is not installed, PypeIt issues
-  a warning and uses the nominal platescale.  See :ref:`jwst_nirspec`.
+  requires the ``stdatamodels`` package.  See :ref:`jwst_nirspec`.
 - JWST/NIRSpec: the nominal platescale is updated from 0.1 to 0.105
   arcsec/pixel (along the slit; Jakobsen et al. 2022) and the gap between the
   NRS1 and NRS2 detectors from 180 to 146 pixels (CRDS FPA reference file).
@@ -126,11 +127,14 @@ Script Changes
 - New ``pypeit_preprocess_jwst`` script, which runs the JWST
   ``Detector1Pipeline`` (Stage 1) and ``Spec2Pipeline`` (Stage 2) on the raw
   JWST/NIRSpec files (``*_uncal.fits``) to produce the files ingested by
-  PypeIt.  It requires the ``jwst`` optional dependencies.  See
-  :ref:`jwst_nirspec`.
+  PypeIt.  It requires the ``jwst`` optional dependencies.  The
+  preprocessing is implemented in the new :mod:`pypeit.jwst_preprocess`
+  module.  See :ref:`jwst_nirspec`.
 - New ``--slitname`` option of ``pypeit_setup_coadd2d`` to select the spec2d
   files of one or more slits (e.g., for JWST/NIRSpec, which writes one spec2d
-  file per slit).
+  file per slit).  If ``--det`` is not provided, the coadd2d file of each slit
+  uses the detector (or mosaic) on which the slit was reduced, read from its
+  spec2d files.
 
 
 Testing
@@ -153,6 +157,10 @@ Testing
 Under-the-hood Improvements
 ---------------------------
 
+- New :func:`~pypeit.spectrographs.spectrograph.Spectrograph.check_import_requirements`
+  hook, called at the start of a reduction to check that the optional packages
+  needed by the spectrograph are installed (used by JWST/NIRSpec, which needs
+  ``stdatamodels``).
 - The ``units`` of a :class:`~pypeit.images.pypeitimage.PypeItImage` are now
   the units of the processed image (also recorded in the ``BUNIT`` header
   keyword); e.g., the flux-calibrated JWST/NIRSpec images are in ``MJy``
@@ -165,9 +173,7 @@ Under-the-hood Improvements
 - :func:`~pypeit.outputfiles.construct_basename` takes a new ``slit``
   argument, which appends the slit name to the root name of the output files
   of spectrographs reduced one slit at a time, and the target name and MJD are
-  now optional.  The new
-  :func:`~pypeit.spectrographs.spectrograph.Spectrograph.rawfile_basename`
-  method allows spectrographs to customize the root name.
+  now optional.
 - New :func:`~pypeit.spectrographs.spectrograph.Spectrograph.reduction_slits`
   and :func:`~pypeit.spectrographs.spectrograph.Spectrograph.set_slit_metadata`
   hooks, used by :class:`~pypeit.pypeit.PypeIt` to reduce the slits of

@@ -54,7 +54,10 @@
                             spaces). For example, to separately coadd detectors 1
                             and 5 for Keck/DEIMOS, you would use --det 1 5; to coadd
                             mosaics made up of detectors 1,5 and 3,7, you would use
-                            --det 1,5 3,7 (default: None)
+                            --det 1,5 3,7. If not provided and --slitname is
+                            provided, the coadd2d file of each slit uses the
+                            detector (or mosaic) on which the slit was reduced, read
+                            from its spec2d files. (default: None)
       --only_slits ONLY_SLITS [ONLY_SLITS ...]
                             A space-separated set of slits to coadd. Example syntax
                             for argument is DET01:175,DET02:205 or MSC02:2234. If

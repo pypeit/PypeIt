@@ -5,11 +5,10 @@ Module for JWST NIRSpec specific methods.
 """
 import copy
 import functools
-import importlib.util
-from io import BytesIO
 from pathlib import Path
 
 import numpy as np
+from astropy.coordinates import SkyCoord
 from astropy.io import fits
 from astropy.time import Time
 
@@ -22,10 +21,18 @@ from pypeit.core import framematch
 from pypeit.core import procimg
 from pypeit.spectrographs import spectrograph
 from pypeit.images import detector_container
+from pypeit.images.imagebitmask import JWSTDQBitMask
 from pypeit.images.mosaic import Mosaic
 from pypeit.core.mosaic import build_image_mosaic_transform
 from IPython import embed
 
+# stdatamodels is a JWST dependency, not a dependency of the core package:
+# JWSTNIRSpecSpectrograph.check_import_requirements raises an error if a
+# reduction starts without it
+try:
+    from stdatamodels.jwst import datamodels
+except ImportError:
+    datamodels = None
 
 class JWSTNIRSpecSpectrograph(spectrograph.Spectrograph):
     """
@@ -38,9 +45,17 @@ class JWSTNIRSpecSpectrograph(spectrograph.Spectrograph):
     camera = 'NIRSPEC'
     url = 'https://jwst-docs.stsci.edu/jwst-near-infrared-spectrograph'
     pypeline = 'NIRSpecSlit'
-    #supported = True
+    supported = True
+    # The JWST data products used by PypeIt are listed with and without the
+    # detector tag.  The longest matching extension is stripped from the file
+    # names (see outputfiles.strip_raw_extension), so the NRS1 and NRS2 files
+    # of the same exposure give the same output file names.
     allowed_extensions = [
-        '_assign_wcs.fits', '_interpolatedflat.fits', '_interpolatedflat_fs.fits', '_cal.fits',
+        f'{det}_{product}.fits'
+        for product in ['assign_wcs', 'cal', 'interpolatedflat', 'interpolatedflat_fs']
+        for det in ['_nrs1', '_nrs2', '']
+    ] + [
+        # Other JWST files
         'msa.fits', 'rate.fits', 'rate.fits.gz', 'uncal.fits', 'uncal.fits.gz', '.fits', '.fits.gz'
     ]
 
@@ -52,41 +67,6 @@ class JWSTNIRSpecSpectrograph(spectrograph.Spectrograph):
         # Dither offsets of the metadata table before they are replaced by
         # the slit-specific values; set by set_slit_metadata
         self._header_dithoff = None
-
-    def rawfile_basename(self, filename, targname=None, slitname=None, mjd=None):
-        """
-        Return the basename of a raw file, which is used for naming output
-        files by the function :func:`~pypeit.metadata.construct_basename`.
-
-        The ``_nrs1`` and ``_nrs2`` detector tags are removed so that NRS1 and
-        NRS2 files from the same exposure map to the same basename.  The
-        result is then passed to :func:`~pypeit.outputfiles.construct_basename`,
-        which strips the JWST data-product suffix (e.g., ``_cal.fits``,
-        ``_assign_wcs.fits``; see :attr:`allowed_extensions`) and appends the
-        target, camera, observation time, and slit name.
-
-        Args:
-            filename (:obj:`str`, `Path`_):
-                Input raw fits filename.
-            targname (:obj:`str`, optional):
-                Target name to be added in the basename.
-                If None, no target name will be added.
-            slitname (:obj:`str`, optional):
-                Slit name to be added in the basename for per-slit outputs.
-                If None, no slit name will be added.
-            mjd (:obj:`float`, optional):
-                The MJD of the observation.  If None, no observation time will
-                be added.
-
-        Returns:
-            :obj:`str`:
-            The basename of the input file.
-
-        """
-        _filename = Path(filename).name.replace('_nrs1', '').replace('_nrs2', '')
-        return super().rawfile_basename(
-            _filename, targname=targname, slitname=slitname, mjd=mjd
-        )
 
     def get_detector_par(self, det, hdu=None):
         """
@@ -306,9 +286,6 @@ class JWSTNIRSpecSpectrograph(spectrograph.Spectrograph):
         par['reduce']['extraction']['sn_gauss'] = 5.0
         par['reduce']['extraction']['boxcar_radius'] = 0.2 # extent in calwebb is 0.55" source and on NIRSpec website
         par['reduce']['extraction']['use_2dmodel_mask'] = False # Don't use 2d mask in local skysub
-        # The processed images are flux calibrated (MJy per pixel): convert the
-        # extracted spectra to f_lambda
-        par['reduce']['extraction']['fnu_to_flam'] = True
 
         # Add the detector noise missing from VAR_RNOISE, measured on the
         # pixels without signal of the full-frame science images; see
@@ -395,16 +372,18 @@ class JWSTNIRSpecSpectrograph(spectrograph.Spectrograph):
         if meta_key == 'airmass':
             return 0.
 
+        # The dither information is stored in all frame types, but we want it
+        # only for science frames
+        if (
+            meta_key in ['dithpos', 'dithoff', 'dithpat']
+            and self.get_meta_value(headarr, 'idname') not in [None, 'science']
+        ):
+            return 0 if meta_key == 'dithoff' else None
+
         if meta_key == 'dithpos':
-            # the dither information is stored in all frame types, but we want it only for science frames
-            if self.get_meta_value(headarr, 'idname') not in [None, 'science']:
-                return None
             return headarr[0].get('PATT_NUM')
 
-        elif meta_key == 'dithoff':
-            # the dither information is stored in all frame types, but we want it only for science frames
-            if self.get_meta_value(headarr, 'idname') not in [None, 'science']:
-                return 0
+        if meta_key == 'dithoff':
             # The PypeIt output files (e.g., spec2d) record the dither offset
             # of the reduced slit, measured from the center of the slit (see
             # get_slit_dithoff); use it if available.
@@ -419,46 +398,49 @@ class JWSTNIRSpecSpectrograph(spectrograph.Spectrograph):
             yoffset = headarr[0].get('YOFFSET')
             return 0.0 if yoffset is None else -round(yoffset, 3) + 0.0
 
-        elif meta_key == 'dithpat':
-            # the dither information is stored in all frame types, but we want it only for science frames
-            if self.get_meta_value(headarr, 'idname') not in [None, 'science']:
-                return None
+        if meta_key == 'dithpat':
             exp_type = headarr[0].get('EXP_TYPE')
             if exp_type == 'NRS_MSASPEC':
                 return headarr[0].get('NOD_TYPE')
-            elif exp_type == 'NRS_FIXEDSLIT':
+            if exp_type == 'NRS_FIXEDSLIT':
                 return headarr[0].get('PATTTYPE')
-            else:
-                log.warning(f'Cannot determine dithering pattern for EXP_TYPE={exp_type}.')
-                return None
-        elif meta_key == 'target':
-            # The target name is stored in the TARGPROP header card
-            # for all NIRSpec modes.
-            return headarr[0].get('TARGNAME') if headarr[0].get('TARGNAME') is not None and \
-                                                 len(headarr[0].get('TARGNAME').strip()) > 0 \
-                                             else headarr[0].get('TARGPROP')
-        elif meta_key == 'idname':
+            log.warning(f'Cannot determine dithering pattern for EXP_TYPE={exp_type}.')
+            return None
+
+        if meta_key == 'target':
+            # The target name is in TARGNAME; if it is missing or empty, use
+            # the name given in the proposal, TARGPROP
+            targname = headarr[0].get('TARGNAME')
+            return headarr[0].get('TARGPROP') if targname is None or len(targname.strip()) == 0 \
+                else targname
+
+        if meta_key == 'idname':
             fname = headarr[0].get('FILENAME')
-            if fname is not None:
-                if '_assign_wcs' in fname:
-                    return 'science'
-                elif '_interpolatedflat' in fname:
-                    return 'interpolatedflat'
-                elif '_cal' in fname:
-                    return 'calib'
-                else:
-                    return None
-            else:
-                log.warning("Cannot determine idname from header. Setting to None.")
+            if fname is None:
+                log.warning('Cannot determine idname from header. Setting to None.')
                 return None
-        elif meta_key == 'dateobs':
-            return Time(headarr[0].get('EXPMID'), format='mjd').isot if headarr[0].get('EXPMID') is not None else None
-        elif meta_key == 'groupnum':
-            return f"{headarr[0].get('VISITGRP')}{headarr[0].get('SEQ_ID')}{headarr[0].get('ACT_ID')}" if headarr[0].get('VISITGRP') is not None else None
-        elif meta_key == 'expnum':
-           return f"{int(headarr[0].get('EXPOSURE')):05d}" if headarr[0].get('EXPOSURE') is not None else None
-        else:
-            raise PypeItError("Not ready for this compound meta")
+            if '_assign_wcs' in fname:
+                return 'science'
+            if '_interpolatedflat' in fname:
+                return 'interpolatedflat'
+            if '_cal' in fname:
+                return 'calib'
+            return None
+
+        if meta_key == 'dateobs':
+            expmid = headarr[0].get('EXPMID')
+            return None if expmid is None else Time(expmid, format='mjd').isot
+
+        if meta_key == 'groupnum':
+            visitgrp = headarr[0].get('VISITGRP')
+            return None if visitgrp is None \
+                else f"{visitgrp}{headarr[0].get('SEQ_ID')}{headarr[0].get('ACT_ID')}"
+
+        if meta_key == 'expnum':
+            exposure = headarr[0].get('EXPOSURE')
+            return None if exposure is None else f'{int(exposure):05d}'
+
+        raise PypeItError(f'Not ready for this compound meta: {meta_key}.')
 
     def configuration_keys(self):
         """
@@ -478,8 +460,8 @@ class JWSTNIRSpecSpectrograph(spectrograph.Spectrograph):
 
     def get_comb_group(self, fitstbl):
         """
-        Automatically assign combination groups by grouping files that share the
-        same ``rawfile_basename``.
+        Automatically assign combination groups by grouping the files of the
+        same exposure (see :func:`exposure_id`).
 
         This method is used in
         :func:`~pypeit.metadata.PypeItMetaData.set_combination_groups`, and
@@ -487,25 +469,29 @@ class JWSTNIRSpecSpectrograph(spectrograph.Spectrograph):
         table.
 
         Specifically, for JWST NIRSpec each physical exposure produces two raw
-        files — one per detector (``_nrs1`` / ``_nrs2``).  The
-        :func:`rawfile_basename` method strips those suffixes so that both files
-        share the same basename.  This method exploits that property to:
+        files — one per detector (``_nrs1`` / ``_nrs2``), with the same
+        exposure ID (see :func:`exposure_id`).  This method:
 
-        1. Assign the same ``calib`` value to every file that shares a
-           ``rawfile_basename`` (i.e., NRS1 and NRS2 of the same exposure are
-           placed in the same calibration group).  A sequential integer counter
-           (1-based, maximum 64) is used so that
-           different exposures get different ``calib`` values.  Frames whose
-           ``frametype`` is ``'None'`` are excluded from this assignment and
-           their ``calib`` value is left at the default ``'0'``.  If the number
-           of distinct basenames with a valid frametype exceeds 64, a warning is
-           issued and the counter is capped at 64, meaning that different exposures
-           may end up in the same calib group.
+        1. Assigns the same ``calib`` value to every file of the same exposure
+           (i.e., NRS1 and NRS2 of the same exposure are placed in the same
+           calibration group).  The calibration groups are
+           therefore per exposure, not per slit: all the slits of an exposure
+           are reduced within its calibration group.  A sequential integer
+           counter (1-based) is used so that different exposures get different
+           ``calib`` values.  Frames whose ``frametype`` is ``'None'`` are
+           excluded from this assignment and their ``calib`` value is left
+           unchanged (usually ``'0'``).  The calibration groups are the bits of
+           a 64-bit integer (see
+           :func:`~pypeit.metadata.PypeItMetaData.set_calibration_groups`), so
+           the counter is capped at 64 minus the number of groups used by the
+           untyped frames; if there are more exposures, a warning is
+           issued and the exposures beyond the cap share the last calib
+           group.
 
-        2. Assign the same ``comb_id`` to science frames that share a
-           ``rawfile_basename``, and — independently — to standard frames that
-           share a ``rawfile_basename``.  This ensures both detector files of
-           the same science (or standard) exposure are combined together.
+        2. Assigns the same ``comb_id`` to the science frames of the same
+           exposure, and — independently — to the standard frames of the same
+           exposure.  This ensures both detector files of the same science (or
+           standard) exposure are combined together.
 
         Args:
             fitstbl (`astropy.table.Table`_):
@@ -514,9 +500,8 @@ class JWSTNIRSpecSpectrograph(spectrograph.Spectrograph):
         Returns:
             `astropy.table.Table`_: modified fitstbl.
         """
-        # Compute rawfile_basename for every row (no targname/slitname/mjd so that
-        # _nrs1 and _nrs2 files from the same exposure map to the same value).
-        basenames = np.array([self.rawfile_basename(f) for f in fitstbl['filename']])
+        # The _nrs1 and _nrs2 files of the same exposure have the same ID
+        basenames = np.array([exposure_id(f) for f in fitstbl['filename']])
         unique_basenames = np.unique(basenames)
 
         # Flag rows whose frametype is 'None' (i.e. unclassified frames).
@@ -524,26 +509,35 @@ class JWSTNIRSpecSpectrograph(spectrograph.Spectrograph):
         # counter-based grouping below.
         has_frametype = np.array([ft != 'None' for ft in fitstbl['frametype']])
 
-        # 1. Files with the same rawfile_basename get the same calib value.
+        # 1. Files of the same exposure get the same calib value.
         #    Frames with frametype 'None' are skipped (their calib stays '0').
-        #    The calib counter is 1-based and is capped at 64.
+        #    The calib counter is 1-based and is capped so that there are at
+        #    most 64 calibration groups.
         if 'calib' in fitstbl.keys():
-            calib_counter = 1
+            # The groups of the untyped frames (usually '0') count against the
+            # maximum of 64
+            untyped = {
+                c for calib in fitstbl['calib'][np.logical_not(has_frametype)]
+                for c in str(calib).split(',')
+            } - {'all', 'None'}
+            max_calib = 64 - len(untyped)
+            calib_counter = 0
+            capped = False
             for basename in unique_basenames:
                 same_basename = (basenames == basename) & has_frametype
                 if not np.any(same_basename):
                     continue
-                fitstbl['calib'][same_basename] = str(calib_counter)
-                if calib_counter > 64:
-                    log.warning(f'Number of unique calib groups exceeded the maximum of 64. '
-                                f'Therefore the calib group counter was capped at 64. '
-                                f'Consider splitting your dataset into smaller subsets.')
-                    calib_counter = 64
-                else:
+                if calib_counter < max_calib:
                     calib_counter += 1
+                elif not capped:
+                    log.warning(f'Number of unique calib groups exceeded the maximum of 64. '
+                                f'Therefore the calib group counter was capped at {max_calib}. '
+                                f'Consider splitting your dataset into smaller subsets.')
+                    capped = True
+                fitstbl['calib'][same_basename] = str(calib_counter)
 
         # 2. Science frames and standard frames are handled separately.
-        #    Within each frame type, files with the same rawfile_basename are
+        #    Within each frame type, files of the same exposure are
         #    assigned the same comb_id (the minimum value already set for that
         #    group, which keeps the IDs globally unique across groups).
         for frame_type in ['science', 'standard']:
@@ -782,50 +776,23 @@ class JWSTNIRSpecSpectrograph(spectrograph.Spectrograph):
             oscansec_arr[i] = oscansec_img[i]
         return mosaic, raw_img_arr, hdul, exptime, rawdatasec_arr, oscansec_arr
 
-    @staticmethod
-    def bitmask():
+    def check_import_requirements(self):
         """
-        Return the bit values of the flags in the ``DQ`` extension of the JWST
-        data products.
+        Check that the packages needed to reduce NIRSpec data are installed.
 
-        Returns
-        -------
-        :obj:`dict`
-            The value of each flag, keyed by its name.
+        The ``stdatamodels`` package is used to read the slit GWCS stored in
+        the JWST ``_cal.fits`` files (see :func:`get_slit_platescale` and
+        :func:`get_slit_dithoff`).  It is not a dependency of the core PypeIt
+        package.
+
+        Raises:
+            PypeItError:
+                Raised if ``stdatamodels`` is not installed.
         """
-        return {'GOOD': 0,
-                'DO_NOT_USE': 1,
-                'SATURATED': 2,
-                'JUMP_DET': 4,
-                'DROPOUT': 8,
-                'OUTLIER': 16,
-                'PERSISTENCE': 32,
-                'AD_FLOOR': 64,
-                'CHARGELOSS': 128,
-                'UNRELIABLE_ERROR': 256,
-                'NON_SCIENCE': 512,
-                'DEAD': 1024,
-                'HOT': 2048,
-                'WARM': 4096,
-                'LOW_QE': 8192,
-                'RC': 16384,
-                'TELEGRAPH': 32768,
-                'NONLINEAR': 65536,
-                'BAD_REF_PIXEL': 131072,
-                'NO_FLAT_FIELD': 262144,
-                'NO_GAIN_VALUE': 524288,
-                'NO_LIN_CORR': 1048576,
-                'NO_SAT_CHECK': 2097152,
-                'UNRELIABLE_BIAS': 4194304,
-                'UNRELIABLE_DARK': 8388608,
-                'UNRELIABLE_SLOPE': 16777216,
-                'UNRELIABLE_FLAT': 33554432,
-                'OPEN': 67108864,
-                'ADJ_OPEN': 134217728,
-                'FLUX_ESTIMATED': 268435456,
-                'MSA_FAILED_OPEN': 536870912,
-                'OTHER_BAD_PIXEL': 1073741824,
-                'REFERENCE_PIXEL': 2147483648}
+        if datamodels is None:
+            raise PypeItError('The stdatamodels package is required to reduce JWST data.  Install '
+                              'it with: pip install "pypeit[jwst_reduce]" (or "pypeit[jwst]", '
+                              'which also includes the JWST pipeline).')
 
     def cache_metadata(self, fitstbl):
         """
@@ -903,10 +870,9 @@ class JWSTNIRSpecSpectrograph(spectrograph.Spectrograph):
             return [f for f in raw_files if detname in Path(f).name.lower()]
         if det in self.allowed_mosaics:
             grouped_files = {}
-            # group the files of the same exposure (same file name up to the
-            # detector name) and different detectors
+            # group the files of the same exposure and different detectors
             for _file in raw_files:
-                key = Path(_file).name.lower().split('nrs')[0]
+                key = exposure_id(_file)
                 if key not in grouped_files:
                     grouped_files[key] = []
                 grouped_files[key].append(_file)
@@ -945,14 +911,11 @@ class JWSTNIRSpecSpectrograph(spectrograph.Spectrograph):
         :func:`~pypeit.calibrations.NIRSpecSlitCalibrations.get_slit_slices`
         and :func:`~pypeit.images.rawimage.NIRSpecRawImage.process`).
 
-        .. warning::
-
-            Reading the GWCS requires the ``stdatamodels`` package, which
-            provides the ``asdf`` converters for the JWST-specific transforms.
-            If ``stdatamodels`` is not installed (or the GWCS cannot be
-            evaluated), this method returns None and the nominal
-            platescale from :func:`get_detector_par` is used instead, which
-            can be off by up to ~3% for MSA slits.
+        Reading the GWCS requires the ``stdatamodels`` package (see
+        :func:`check_import_requirements`).  If the GWCS cannot be evaluated,
+        this method returns None and the nominal platescale from
+        :func:`get_detector_par` is used instead, which can be off by up to ~3%
+        for MSA slits.
 
         Args:
             cal_files (:obj:`str`, `Path`_, :obj:`list`):
@@ -964,31 +927,16 @@ class JWSTNIRSpecSpectrograph(spectrograph.Spectrograph):
         Returns:
             :obj:`float`: The along-slit platescale in arcsec/pixel, or None
             if it could not be computed.
+
         """
         nominal = self.get_detector_par(1).platescale
-        if not stdatamodels_installed():
-            if str(slit_name) in _STDATAMODELS_WARNED:
-                return None
-            if len(_STDATAMODELS_WARNED) == 0:
-                log.warning('The stdatamodels package is NOT installed!  PypeIt requires it to '
-                            'read the slit GWCS from the JWST _cal.fits files and compute the '
-                            'along-slit platescale of each NIRSpec slit.  Falling back to the '
-                            f'nominal platescale ({nominal} arcsec/pixel), which can be off by '
-                            'up to ~3% for MSA slits and propagates to, e.g., the offsets '
-                            'computed by pypeit_coadd_2dspec from the header dither offsets.  '
-                            'We strongly recommend installing it with: pip install stdatamodels')
-            else:
-                log.warning(f'stdatamodels is not installed; using the nominal platescale '
-                            f'({nominal} arcsec/pixel) for slit {slit_name}.')
-            _STDATAMODELS_WARNED.add(str(slit_name))
-            return None
 
         _cal_files = [cal_files] if isinstance(cal_files, (str, Path)) else list(cal_files)
         platescales = []
         for cal_file in _cal_files:
             try:
                 platescales.append(slit_platescale_from_gwcs(cal_file, slit_name))
-            except Exception as e:
+            except PypeItError as e:
                 log.warning(f'Could not compute the platescale of slit {slit_name} from the GWCS '
                             f'in {Path(cal_file).name}: {type(e).__name__}: {e}')
         if len(platescales) == 0:
@@ -1204,16 +1152,15 @@ class JWSTNIRSpecSpectrograph(spectrograph.Spectrograph):
         follow the ``PypeIt`` sign convention for ``dithoff``.
 
         The position is measured using the JWST ``_cal.fits`` file(s) of the
-        same exposure as the frame (i.e., with the same
-        :func:`rawfile_basename`).  When the slit falls on both detectors,
+        same exposure as the frame (i.e., with the same :func:`exposure_id`).
+        When the slit falls on both detectors,
         the mean of the values measured on each detector is used.
 
-        .. warning::
-
-            This requires the ``stdatamodels`` package to be installed.  If
-            the offset cannot be computed, None is returned and the
-            ``dithoff`` value in the metadata table (i.e., ``-YOFFSET``) is
-            used, which is only reliable for frames taken in the same visit.
+        This requires the ``stdatamodels`` package (see
+        :func:`check_import_requirements`).  If the offset cannot be computed,
+        None is returned and the ``dithoff`` value in the metadata table (i.e.,
+        ``-YOFFSET``) is used, which is only reliable for frames taken in the
+        same visit.
 
         Args:
             fitstbl (:class:`~pypeit.metadata.PypeItMetaData`):
@@ -1226,18 +1173,14 @@ class JWSTNIRSpecSpectrograph(spectrograph.Spectrograph):
         Returns:
             :obj:`float`: The dither offset in arcsec, or None if it could
             not be computed.
+
         """
         fallback = ('Using the dither offset from the YOFFSET header keyword, which is only '
                     'reliable for frames taken in the same visit.')
-        if not stdatamodels_installed():
-            log.warning(f'stdatamodels is not installed; cannot compute the position of the '
-                        f'source in slit {slit_name}.  {fallback}')
-            return None
 
         # The calibrated files of the same exposure
-        basename = self.rawfile_basename(fitstbl.frame_paths(frame))
-        cal_files = [f for f in fitstbl.find_frame_files('arc')
-                     if self.rawfile_basename(f) == basename]
+        expid = exposure_id(fitstbl.frame_paths(frame))
+        cal_files = [f for f in fitstbl.find_frame_files('arc') if exposure_id(f) == expid]
 
         offsets = []
         for cal_file in cal_files:
@@ -1252,7 +1195,7 @@ class JWSTNIRSpecSpectrograph(spectrograph.Spectrograph):
                     return None
             try:
                 offset = slit_source_offset_from_gwcs(cal_file, slit_name)
-            except Exception as e:
+            except PypeItError as e:
                 log.warning(f'Could not compute the position of the source in slit {slit_name} '
                             f'from the GWCS in {Path(cal_file).name}: {type(e).__name__}: {e}')
                 continue
@@ -1269,12 +1212,24 @@ class JWSTNIRSpecSpectrograph(spectrograph.Spectrograph):
         return dithoff
 
 
-_STDATAMODELS_WARNED = set()
-"""
-Slits for which the warning about the missing ``stdatamodels`` package has
-been issued.  The full warning is issued only once per process, and a short
-one once per slit.
-"""
+def exposure_id(filename):
+    """
+    Return the ID of the JWST exposure of a NIRSpec file.
+
+    The JWST file names start with the exposure ID, followed by the detector
+    (e.g., ``jw01287001001_11101_00001_nrs1_cal.fits``), so the NRS1 and NRS2
+    files of the same exposure, and its different data products (e.g.,
+    ``_assign_wcs.fits`` and ``_cal.fits``), have the same ID.
+
+    Args:
+        filename (:obj:`str`, `Path`_):
+            NIRSpec file name.
+
+    Returns:
+        :obj:`str`: The exposure ID, in lower case (e.g.,
+        ``jw01287001001_11101_00001``).
+    """
+    return Path(filename).name.lower().split('_nrs')[0]
 
 
 def slit_has_source(primary_hdr, slit_hdr):
@@ -1305,40 +1260,20 @@ def slit_has_source(primary_hdr, slit_hdr):
     return not alias.startswith('BKG') and ra not in (None, 0) and dec not in (None, 0)
 
 
-def stdatamodels_installed():
-    """
-    Check if the ``stdatamodels`` package is installed.
-
-    ``stdatamodels`` is needed to read the GWCS of NIRSpec slits (see
-    :func:`slit_platescale_from_gwcs`).  It is not imported here: once
-    installed, it registers its ``asdf`` converters for the JWST-specific
-    transforms via ``asdf`` entry points.
-
-    Returns:
-        :obj:`bool`: True if ``stdatamodels`` is installed.
-    """
-    return importlib.util.find_spec('stdatamodels') is not None
-
-
 def slit_platescale_from_gwcs(cal_file, slit_name, nsamp=15):
     """
     Measure the along-slit (spatial) platescale of a NIRSpec slit from the
     GWCS stored in a JWST calibrated (``_cal.fits``) file.
 
-    The GWCS of each slit is read directly from the ``ASDF`` extension of the
-    file using ``asdf``, without opening the file as a JWST datamodel.  The
+    The file is opened as a JWST datamodel with ``stdatamodels``, and all its
+    slits are measured at once (see :func:`_cal_gwcs_measurements`).  The
     WCS is evaluated at ``nsamp`` positions along the spectral direction at
     the center of the slit and one pixel above it (along the slit, i.e.,
     detector +y in the JWST frame), and the median sky separation between
     the two sets of positions is returned.
 
-    .. warning::
-
-        This requires the ``stdatamodels`` package to be installed.  It
-        provides the ``asdf`` converters for the JWST-specific transforms used
-        by the NIRSpec GWCS (``tag:stsci.edu:jwst_pipeline/*`` tags) and
-        registers them automatically with ``asdf``, but it does not need to
-        be imported.
+    This requires the ``stdatamodels`` package (see
+    :func:`JWSTNIRSpecSpectrograph.check_import_requirements`).
 
     Args:
         cal_file (:obj:`str`, `Path`_):
@@ -1351,8 +1286,7 @@ def slit_platescale_from_gwcs(cal_file, slit_name, nsamp=15):
     Returns:
         :obj:`float`: The along-slit platescale in arcsec/pixel.
     """
-    return _slit_gwcs_measurements(str(Path(cal_file).resolve()), str(slit_name).strip(),
-                                   int(nsamp))[0]
+    return _slit_gwcs_measurements(cal_file, slit_name, nsamp)[0]
 
 
 def slit_source_offset_from_gwcs(cal_file, slit_name):
@@ -1380,10 +1314,8 @@ def slit_source_offset_from_gwcs(cal_file, slit_name):
     different exposures can then be compared even if they were taken in
     different visits, with different pointings or MSA configurations.
 
-    .. warning::
-
-        This requires the ``stdatamodels`` package to be installed; see
-        :func:`slit_platescale_from_gwcs`.
+    This requires the ``stdatamodels`` package; see
+    :func:`slit_platescale_from_gwcs`.
 
     Args:
         cal_file (:obj:`str`, `Path`_):
@@ -1397,8 +1329,7 @@ def slit_source_offset_from_gwcs(cal_file, slit_name):
         larger spatial pixels in the ``PypeIt`` frame.  None if the source
         position is not defined.
     """
-    platescale, offset_pix = _slit_gwcs_measurements(str(Path(cal_file).resolve()),
-                                                     str(slit_name).strip(), 15)
+    platescale, offset_pix = _slit_gwcs_measurements(cal_file, slit_name, 15)
     return None if offset_pix is None else offset_pix * platescale
 
 
@@ -1432,21 +1363,104 @@ def _slit_rows(wcs, slit_y, xpix):
     return np.where(outside, np.nan, rows)
 
 
-@functools.lru_cache(maxsize=1024)
-def _slit_gwcs_measurements(cal_file, _slit_name, nsamp):
+def _measure_slit_gwcs(wcs, slit, nsamp):
     """
-    Cached worker for :func:`slit_platescale_from_gwcs` and
+    Measure the along-slit platescale of a NIRSpec slit and the position of
+    its source from the slit GWCS; see :func:`slit_platescale_from_gwcs` and
     :func:`slit_source_offset_from_gwcs`.
 
-    The GWCS of the slit is read only once to measure both quantities.  The
-    result is cached because the same slit is processed for multiple
-    calibration steps and frames during a reduction.
+    Args:
+        wcs (`gwcs.wcs.WCS`):
+            Slit GWCS.
+        slit (:class:`stdatamodels.jwst.datamodels.SlitModel`):
+            The slit, which provides the position of the source and the
+            limits of the slit in the ``slit_frame``.
+        nsamp (:obj:`int`):
+            Number of positions sampled along the spectral direction to
+            measure the platescale.
+
+    Returns:
+        :obj:`tuple`: The along-slit platescale in arcsec/pixel (None if the
+        GWCS cannot be evaluated) and the offset of the source from the
+        center of the slit in pixels (None if the source position is not
+        defined).
+    """
+    # Platescale: sample the center of the slit, avoiding the edges of the
+    # bounding box
+    (x0, x1), (y0, y1) = wcs.bounding_box.bounding_box(order='F')
+    x = np.linspace(x0, x1, nsamp + 2)[1:-1]
+    y = np.full_like(x, 0.5 * (y0 + y1))
+    ra0, dec0 = wcs(x, y)[:2]
+    ra1, dec1 = wcs(x, y + 1)[:2]
+    # Separation (arcsec) of the positions one pixel apart along the slit; it
+    # is NaN where the GWCS is not defined
+    sep = SkyCoord(ra0, dec0, unit='deg').separation(SkyCoord(ra1, dec1, unit='deg')).arcsec
+    platescale = float(np.nanmedian(sep)) if np.any(np.isfinite(sep)) else None
+
+    # Rows of the source and of the center of the slit
+    offset_pix = None
+    if slit.source_ypos is not None and slit.slit_ymin is not None \
+            and slit.slit_ymax is not None:
+        src_row, cen_row = _slit_rows(
+            wcs, [slit.source_ypos, 0.5 * (slit.slit_ymin + slit.slit_ymax)], 0.5 * (x0 + x1)
+        )
+        if np.isfinite(src_row) and np.isfinite(cen_row):
+            offset_pix = float(src_row - cen_row)
+    return platescale, offset_pix
+
+
+@functools.lru_cache(maxsize=64)
+def _cal_gwcs_measurements(cal_file, nsamp):
+    """
+    Cached worker for :func:`slit_platescale_from_gwcs` and
+    :func:`slit_source_offset_from_gwcs`, which measures all the slits of a
+    file at once.
+
+    The file is opened as a JWST datamodel (with ``stdatamodels``), which
+    takes a few seconds for a file with many slits, so all its slits are
+    measured, and the result is cached, because the slits are processed one
+    at a time, for multiple calibration steps and frames, during a reduction.
 
     Args:
         cal_file (:obj:`str`):
             Full path to the JWST ``_cal.fits`` file.
-        _slit_name (:obj:`str`):
-            Name of the slit, with no leading or trailing spaces.
+        nsamp (:obj:`int`):
+            Number of positions sampled along the spectral direction to
+            measure the platescale.
+
+    Returns:
+        :obj:`dict`: The along-slit platescale in arcsec/pixel (None if the
+        GWCS cannot be evaluated) and the offset of the source from the center
+        of the slit in pixels (None if the source position is not defined) of
+        each slit, keyed by the slit name.  If the file has no ``ASDF``
+        extension (i.e., no GWCS), the value of each slit is the error message
+        instead.
+    """
+    with fits.open(cal_file) as hdul:
+        if 'ASDF' not in hdul:
+            names = [h.header.get('SLTNAME', '').strip() for h in hdul if h.name == 'SCI']
+            return {name: f'No ASDF extension found in {cal_file}.' for name in names}
+    measurements = {}
+    with datamodels.open(cal_file) as model:
+        for slit in model.slits:
+            name = str(slit.name).strip()
+            measurements[name] = _measure_slit_gwcs(slit.meta.wcs, slit, nsamp)
+            if measurements[name][0] is not None:
+                log.info(f'Platescale of slit {name} from the GWCS in {Path(cal_file).name}: '
+                         f'{measurements[name][0]:.5f} arcsec/pixel')
+    return measurements
+
+
+def _slit_gwcs_measurements(cal_file, slit_name, nsamp):
+    """
+    Return the measurements of a slit of a file; see
+    :func:`_cal_gwcs_measurements`.
+
+    Args:
+        cal_file (:obj:`str`, `Path`_):
+            JWST ``_cal.fits`` file.
+        slit_name (:obj:`str`):
+            Name of the slit (the ``SLTNAME`` header keyword).
         nsamp (:obj:`int`):
             Number of positions sampled along the spectral direction to
             measure the platescale.
@@ -1455,58 +1469,22 @@ def _slit_gwcs_measurements(cal_file, _slit_name, nsamp):
         :obj:`tuple`: The along-slit platescale in arcsec/pixel and the
         offset of the source from the center of the slit in pixels (None if
         the source position is not defined).
+
+    Raises:
+        PypeItError:
+            Raised if the slit is not in the file or its GWCS cannot be
+            evaluated.
     """
-    with fits.open(cal_file) as hdul:
-        # The slits in the ASDF tree are in the same order as the SCI extensions
-        names = [h.header.get('SLTNAME', '').strip() for h in hdul if h.name == 'SCI']
-        if _slit_name not in names:
-            raise PypeItError(f'Slit {_slit_name} not found in {cal_file}.')
-        try:
-            buf = BytesIO(hdul['ASDF'].data.tobytes())
-        except KeyError:
-            raise PypeItError(f'No ASDF extension found in {cal_file}.')
-    islit = names.index(_slit_name)
-
-    # asdf is a dependency of stdatamodels.  It is imported only here, after
-    # the checks of the file above, which do not need it.
-    import asdf
-
-    # NOTE: Lazy loading is required because the data arrays referenced by the
-    # ASDF tree are stored in the other FITS extensions, not in the ASDF one.
-    with asdf.open(buf, lazy_load=True, lazy_tree=True) as af:
-        slits = af.tree['slits']
-        if str(slits[islit]['name']).strip() != _slit_name:
-            # Unexpected order; fall back to (slower) searching by name
-            islit = [str(s['name']).strip() for s in slits].index(_slit_name)
-        slit = slits[islit]
-        wcs = slit['meta']['wcs']
-
-        # Platescale: sample the center of the slit, avoiding the edges of the
-        # bounding box
-        (x0, x1), (y0, y1) = wcs.bounding_box.bounding_box(order='F')
-        x = np.linspace(x0, x1, nsamp + 2)[1:-1]
-        y = np.full_like(x, 0.5 * (y0 + y1))
-        ra0, dec0 = np.radians(wcs(x, y)[:2])
-        ra1, dec1 = np.radians(wcs(x, y + 1)[:2])
-
-        # Rows of the source and of the center of the slit
-        src_ypos = slit.get('source_ypos')
-        slit_ymin, slit_ymax = slit.get('slit_ymin'), slit.get('slit_ymax')
-        offset_pix = None
-        if src_ypos is not None and slit_ymin is not None and slit_ymax is not None:
-            src_row, cen_row = _slit_rows(wcs, [src_ypos, 0.5 * (slit_ymin + slit_ymax)],
-                                          0.5 * (x0 + x1))
-            if np.isfinite(src_row) and np.isfinite(cen_row):
-                offset_pix = float(src_row - cen_row)
-
-    # Haversine angular separation
-    hav = np.sin((dec1 - dec0) / 2)**2 + np.cos(dec0) * np.cos(dec1) * np.sin((ra1 - ra0) / 2)**2
-    sep = np.degrees(2 * np.arcsin(np.sqrt(hav))) * 3600
-    if not np.any(np.isfinite(sep)):
-        raise PypeItError(f'GWCS of slit {_slit_name} in {cal_file} could not be evaluated.')
-    platescale = float(np.nanmedian(sep))
-    log.info(f'Platescale of slit {_slit_name} from the GWCS in {Path(cal_file).name}: '
-             f'{platescale:.5f} arcsec/pixel')
+    _cal_file = str(Path(cal_file).resolve())
+    _slit_name = str(slit_name).strip()
+    measurements = _cal_gwcs_measurements(_cal_file, int(nsamp))
+    if _slit_name not in measurements:
+        raise PypeItError(f'Slit {_slit_name} not found in {_cal_file}.')
+    if isinstance(measurements[_slit_name], str):
+        raise PypeItError(measurements[_slit_name])
+    platescale, offset_pix = measurements[_slit_name]
+    if platescale is None:
+        raise PypeItError(f'GWCS of slit {_slit_name} in {_cal_file} could not be evaluated.')
     return platescale, offset_pix
 
 
@@ -1575,7 +1553,7 @@ def measure_noise_excess(files, min_pixels=10000):
         :obj:`tuple`: The excess detector noise in DN/s (None if it cannot be
         measured) and the number of exposure pairs used.
     """
-    do_not_use = JWSTNIRSpecSpectrograph.bitmask()['DO_NOT_USE']
+    bitmask = JWSTDQBitMask()
     excess = []
     prev = None
     for f in files:
@@ -1587,7 +1565,12 @@ def measure_noise_excess(files, min_pixels=10000):
             var_rnoise = hdu['VAR_RNOISE'].data.astype(float)
         rate = np.where(np.isfinite(rate), rate, 0.)
         var_rnoise = np.where(np.isfinite(var_rnoise), var_rnoise, 0.)
-        gpm = ((dq & do_not_use) == 0) & (var_rnoise > 0)
+        gpm = np.logical_not(bitmask.flagged(dq, flag='DO_NOT_USE')) & (var_rnoise > 0)
+        # Threshold and box chosen by inspecting the data: 0.003 DN/s is ~10x the
+        # noise of the 15x15-smoothed count rate, so the selection does not
+        # follow the noise of the pixels, while excluding the faint light between
+        # the slits; the result changes by a few percent for a factor of 2 in
+        # either value.
         free = procimg.signal_free_pixels(rate, gpm, 0.003, box=15, edge=16)
         if prev is not None:
             prev_rate, prev_var_rnoise, prev_free = prev

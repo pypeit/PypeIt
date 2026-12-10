@@ -78,10 +78,14 @@ def test_construct_basename_unrecognized_extension():
 def test_parse_basename_slit():
     basename = outputfiles.construct_basename('b27.fits', _CAMERA, ['.fits'], target=_TARGET,
                                                mjd=_MJD, slit='S200 A2')
-    assert outputfiles.parse_basename_slit(f'spec2d_{basename}.fits') == 'S200A2'
-    assert outputfiles.parse_basename_slit(f'spec1d_{basename}.txt') == 'S200A2'
-    assert outputfiles.parse_basename_slit(f'spec2d_b27-{_ROOT}.fits') is None
-    assert outputfiles.parse_basename_slit('spec2d_b27-my_slitless_KAST.fits') is None
+    assert outputfiles.parse_basename_slit(f'spec2d_{basename}.fits', ['.fits']) == 'S200A2', \
+        'The slit name (spaces removed) should be read from a spec2d file name.'
+    assert outputfiles.parse_basename_slit(f'spec1d_{basename}.txt', ['.txt']) == 'S200A2', \
+        'The slit name should be read with any allowed extension.'
+    assert outputfiles.parse_basename_slit(f'spec2d_b27-{_ROOT}.fits', ['.fits']) is None, \
+        'A file name without a slit should return None.'
+    assert outputfiles.parse_basename_slit('spec2d_b27-my_slitless_KAST.fits', ['.fits']) is None, \
+        '"_slit" in another part of the name (e.g., the target) is not a slit name.'
 
 
 def test_spec2d_target_prefers_target_over_targname_and_object(tmp_path):
@@ -170,8 +174,10 @@ def test_find_reduced_spec2d_slitname(tmp_path):
                  'target': ['J2255+0251'], 'mjd': [59880.26487402199]})[0]
     spec2d_paths = {}
     for slit in ['S200A1', 'S200A2']:
-        basename = spec.rawfile_basename(row['filename'], targname=row['target'],
-                                         slitname=slit, mjd=row['mjd'])
+        basename = outputfiles.construct_basename(
+            row['filename'], spec.camera, spec.allowed_extensions, target=row['target'],
+            mjd=row['mjd'], slit=slit
+        )
         spec2d_paths[slit] = tmp_path / f'spec2d_{basename}.fits'
         _write_spec2d(spec2d_paths[slit], target='J2255+0251')
 
@@ -180,6 +186,14 @@ def test_find_reduced_spec2d_slitname(tmp_path):
 
     assert outputfiles.find_reduced_spec2d(tmp_path, row, spec, slitname='S1600A1') is None, \
             'should return None when no spec2d file exists for the requested slit'
+
+    # Without the MJD, the fallback (raw-file stem and target) also selects the
+    # file of the requested slit
+    no_mjd_row = Table({'filename': [row['filename']], 'target': [row['target']]})[0]
+    assert outputfiles.find_reduced_spec2d(tmp_path, no_mjd_row, spec, slitname='S200A2') \
+            == spec2d_paths['S200A2'], 'the fallback should select the file for the requested slit'
+    assert outputfiles.find_reduced_spec2d(tmp_path, no_mjd_row, spec, slitname='S1600A1') \
+            is None, 'the fallback should return None when the requested slit has no file'
 
 
 def test_existing_spec2d_files_found_and_missing(tmp_path):

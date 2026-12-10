@@ -88,6 +88,8 @@ class PypeIt:
         # Build the spectrograph and the parameters
         self.spectrograph, self.par, config_specific_file = self.pypeItFile.get_pypeitpar()
         log.info(f'Loaded spectrograph {self.spectrograph.name}')
+        # Stop now if a package needed to reduce the data for this spectrograph is missing
+        self.spectrograph.check_import_requirements()
         log.info('Setting configuration-specific parameters using '
                   f'{os.path.split(config_specific_file)[1]}.')
 

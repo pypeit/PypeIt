@@ -83,6 +83,15 @@ where
     - :math:`\epsilon` is an added error term that imposes a maximum
       signal-to-noise on the scaled counts.
 
+For JWST/NIRSpec, the processed images are flux calibrated (MJy per pixel) and
+their noise is modeled in electrons: :math:`s\prime` also includes the
+conversion between the image units and electrons (see
+:ref:`jwst_nirspec_noise`), :math:`V_{\rm rn}` is the readnoise variance
+provided by the JWST pipeline plus the excess detector noise (see the
+``empirical_rn`` parameter below), and there is no dark-current term, because
+the dark current is subtracted by the JWST pipeline (its shot noise is part of
+the excess detector noise).
+
 We emphasize that this is a *model* for the per-pixel image variance,
 particularly because we are using the as-observed pixel value to estimate the
 Poisson error in the observed counts.  This estimate systematically

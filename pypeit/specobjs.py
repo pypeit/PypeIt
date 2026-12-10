@@ -1001,12 +1001,7 @@ class SpecObjs:
                 continue
             # Append
             spat_pixpos.append(specobj.SPAT_PIXPOS)
-            if pypeline in ['MultiSlit', 'SlicerIFU', 'Fiber']:
-                spat_fracpos.append(specobj.SPAT_FRACPOS)
-                slits.append(specobj.SLITID)
-                names.append(specobj.NAME)
-                obj_ids.append(specobj.SPAT_PIXPOS_ID)
-            elif pypeline == 'NIRSpecSlit':
+            if pypeline in ['MultiSlit', 'SlicerIFU', 'Fiber', 'NIRSpecSlit']:
                 spat_fracpos.append(specobj.SPAT_FRACPOS)
                 slits.append(specobj.SLITID)
                 names.append(specobj.NAME)
@@ -1039,10 +1034,7 @@ class SpecObjs:
         # Generate the table, if we have at least one source
         if len(names) > 0:
             obj_tbl = Table()
-            if pypeline in ['MultiSlit', 'SlicerIFU', 'Fiber']:
-                obj_tbl['slit'] = slits
-                obj_tbl['slit'].format = 'd'
-            elif pypeline == 'NIRSpecSlit':
+            if pypeline in ['MultiSlit', 'SlicerIFU', 'Fiber', 'NIRSpecSlit']:
                 obj_tbl['slit'] = slits
                 obj_tbl['slit'].format = 'd'
             elif pypeline == 'Echelle':
@@ -1195,9 +1187,7 @@ def get_std_trace(detname, std_outfile, chk_version=True):
         # create table that contains the trace of the standard
         std_tab = Table()
         # flatten the array if this multislit
-        if 'MultiSlit' in pypeline:
-            std_tab['TRACE_SPAT'] = sobjs_std.TRACE_SPAT
-        elif 'NIRSpecSlit' in pypeline:
+        if 'MultiSlit' in pypeline or 'NIRSpecSlit' in pypeline:
             std_tab['TRACE_SPAT'] = sobjs_std.TRACE_SPAT
         elif 'Echelle' in pypeline:
             std_tab['ECH_ORDER'] = sobjs_std.ECH_ORDER

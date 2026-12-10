@@ -432,36 +432,6 @@ class Spectrograph:
         # Return
         return spec_dict
 
-    def rawfile_basename(self, filename, targname=None, slitname=None, mjd=None):
-        """
-        Return the basename of a raw file, which is used for naming output
-        files by the function :func:`~pypeit.metadata.construct_basename`.
-        This can be spectrograph-dependent if specific changes need to be made.
-
-        Args:
-            filename (:obj:`str`):
-                Input raw fits filename.
-            targname (:obj:`str`, optional):
-                Target name to be added in the basename.
-                If None, no target name will be added.
-            slitname (:obj:`str`, optional):
-                Slit name to be added in the basename for per-slit outputs.
-                If None, no slit name will be added.
-            mjd : float
-                The MJD of the observation.
-
-        Returns:
-            :obj:`str`:
-            The basename of the input file.
-
-        """
-        # Imported here to avoid a circular import:
-        # outputfiles -> inputfiles -> spectrographs.util -> spectrograph
-        from pypeit import outputfiles
-        return outputfiles.construct_basename(
-            filename, self.camera, self.allowed_extensions, target=targname, mjd=mjd, slit=slitname
-        )
-
     def subheader_for_spec(self, row_fitstbl, raw_header, extra_header_cards=None,
                            allow_missing=False):
         """
@@ -2318,6 +2288,21 @@ class Spectrograph:
                 type_bits[indx] = fitstbl.type_bitmask.turn_off(type_bits[indx], flag='standard')
 
         return type_bits
+
+    def check_import_requirements(self):
+        """
+        Check that the optional packages needed to reduce the data of this
+        spectrograph are installed.
+
+        This is called at the start of a reduction (see
+        :class:`~pypeit.pypeit.PypeIt`), so that a missing package stops the
+        reduction before any processing.  The base class requires nothing.
+
+        Raises:
+            PypeItError:
+                Raised if a required package is not installed.
+        """
+        pass
 
     def cache_metadata(self, fitstbl):
         """

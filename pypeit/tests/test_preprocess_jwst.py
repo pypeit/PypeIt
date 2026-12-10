@@ -12,7 +12,9 @@ from pathlib import Path
 import pytest
 
 from pypeit import PypeItError
-from pypeit.scripts.preprocess_jwst import PreprocessJWST, JWST_CRDS_SERVER, CRDS_SERVERLESS
+from pypeit import jwst_preprocess
+from pypeit.jwst_preprocess import JWST_CRDS_SERVER, CRDS_SERVERLESS
+from pypeit.scripts.preprocess_jwst import PreprocessJWST
 
 ROOT = 'jw01967012001_03102_00001_nrs1'
 CRDS_VARIABLES = ['CRDS_PATH', 'CRDS_CONTEXT', 'CRDS_SERVER_URL', 'CRDS_READONLY_CACHE']
@@ -51,13 +53,13 @@ class FakeSpec2Pipeline(FakePipeline):
 
 
 def resolve_crds_context(offline):
-    # Stand-in for PreprocessJWST._resolve_crds_context, which needs CRDS (and,
+    # Stand-in for jwst_preprocess.resolve_crds_context, which needs CRDS (and,
     # if not offline, the CRDS server)
     return os.environ.get('CRDS_CONTEXT', 'jwst_9999.pmap')
 
 
 def crds_not_configured(offline):
-    # Stand-in for PreprocessJWST._resolve_crds_context when CRDS cannot be
+    # Stand-in for jwst_preprocess.resolve_crds_context when CRDS cannot be
     # configured
     raise RuntimeError('CRDS could not be configured')
 
@@ -72,8 +74,7 @@ def pipeline(monkeypatch, tmp_path):
     module.Spec2Pipeline = FakeSpec2Pipeline
     monkeypatch.setitem(sys.modules, 'jwst', types.ModuleType('jwst'))
     monkeypatch.setitem(sys.modules, 'jwst.pipeline', module)
-    monkeypatch.setattr(PreprocessJWST, '_resolve_crds_context',
-                        staticmethod(resolve_crds_context))
+    monkeypatch.setattr(jwst_preprocess, 'resolve_crds_context', resolve_crds_context)
     # Start from a known CRDS environment, restored after the test
     monkeypatch.setenv('CRDS_PATH', str(tmp_path / 'crds'))
     for key in CRDS_VARIABLES[1:]:
@@ -176,8 +177,7 @@ def test_crds_log(pipeline, tmp_path, monkeypatch, caplog):
 
 def test_crds_not_configured(pipeline, tmp_path, monkeypatch):
     # Errors explain what to check, and nothing is run
-    monkeypatch.setattr(PreprocessJWST, '_resolve_crds_context',
-                        staticmethod(crds_not_configured))
+    monkeypatch.setattr(jwst_preprocess, 'resolve_crds_context', crds_not_configured)
     with pytest.raises(PypeItError, match='Check that the CRDS server'):
         _run(tmp_path)
     with pytest.raises(PypeItError, match='With --crds_offline, the local CRDS cache'):
@@ -192,7 +192,7 @@ def test_crds_offline_empty_cache(tmp_path, monkeypatch):
     monkeypatch.setenv('CRDS_SERVER_URL', CRDS_SERVERLESS)
     monkeypatch.setenv('CRDS_READONLY_CACHE', '1')
     with pytest.raises(RuntimeError, match='CRDS could not load its configuration'):
-        PreprocessJWST._resolve_crds_context(True)
+        jwst_preprocess.resolve_crds_context(True)
 
 
 def test_crds_environment_restored_on_error(pipeline, tmp_path):

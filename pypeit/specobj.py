@@ -347,9 +347,7 @@ class SpecObj(datamodel.DataContainer):
     def slit_order(self):
         if self.PYPELINE == 'Echelle':
             return self.ECH_ORDER
-        elif self.PYPELINE in ['MultiSlit', 'SlicerIFU', 'Fiber']:
-            return self.SLITID
-        elif self.PYPELINE == 'NIRSpecSlit':
+        elif self.PYPELINE in ['MultiSlit', 'SlicerIFU', 'Fiber', 'NIRSpecSlit']:
             return self.SLITID
         else:
             raise PypeItError("Bad PYPELINE")
@@ -359,9 +357,7 @@ class SpecObj(datamodel.DataContainer):
     def slit_orderindx(self):
         if self.PYPELINE == 'Echelle':
             return self.ECH_ORDERINDX
-        elif self.PYPELINE in ['MultiSlit', 'SlicerIFU', 'Fiber']:
-            return self.SLITID
-        elif self.PYPELINE == 'NIRSpecSlit':
+        elif self.PYPELINE in ['MultiSlit', 'SlicerIFU', 'Fiber', 'NIRSpecSlit']:
             return self.SLITID
         else:
             raise PypeItError("Bad PYPELINE")

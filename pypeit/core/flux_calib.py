@@ -786,7 +786,8 @@ def fnu_to_flam(wave, fnu_unit):
     The factor that converts a spectral flux density per unit frequency,
     :math:`f_\nu`, into a flux density per unit wavelength, :math:`f_\lambda
     = f_\nu\ c / \lambda^2`, in the PypeIt flux units (:math:`10^{-17}\ {\rm
-    erg\ s^{-1}\ cm^{-2}\ \AA^{-1}}`; see :data:`PYPEIT_FLUX_SCALE`).
+    erg\ s^{-1}\ cm^{-2}}\ \mathrm{\mathring{A}}^{-1}`; see
+    :data:`PYPEIT_FLUX_SCALE`).
 
     Parameters
     ----------

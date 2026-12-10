@@ -1274,6 +1274,31 @@ class NIRSpecSlitExtract(MultiSlitExtract):
     Child of :class:`MultiSlitExtract` for JWST/NIRSpec slit-by-slit
     reductions (the ``NIRSpecSlit`` pypeline).
 
-    The processing is the same as for ``MultiSlit``.
+    The processing is the same as for ``MultiSlit``, except that the extracted
+    spectra are also converted to the PypeIt flux units (see :func:`run`).
     """
-    pass
+    def run(self, model_noise=None, spat_pix=None):
+        """
+        Run the extraction (see :func:`Extract.run`), and convert the extracted
+        spectra to the PypeIt flux units.
+
+        The processed NIRSpec images are flux calibrated, in MJy per pixel, so
+        the ``_FLAM`` columns of the extracted spectra are filled without a
+        sensitivity function (see
+        :func:`~pypeit.specobjs.SpecObjs.apply_fnu_calib`).  This applies to
+        both the reduction and the 2D coadds.
+
+        Args:
+            model_noise (:obj:`bool`, optional):
+                See :func:`Extract.run`.
+            spat_pix (`numpy.ndarray`_, optional):
+                See :func:`Extract.run`.
+
+        Returns:
+            :obj:`tuple`: See :func:`Extract.run`.
+        """
+        skymodel, bkg_redux_skymodel, objmodel, ivarmodel, outmask, sobjs, waveimg, tilts, \
+            slits = super().run(model_noise=model_noise, spat_pix=spat_pix)
+        sobjs.apply_fnu_calib(self.sciImg.units)
+        return skymodel, bkg_redux_skymodel, objmodel, ivarmodel, outmask, sobjs, waveimg, \
+            tilts, slits

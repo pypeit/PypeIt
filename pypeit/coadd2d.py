@@ -29,9 +29,45 @@ from pypeit.core import parse
 from pypeit.core.wavecal import wvutils
 from pypeit.core.moment import moment1d
 from pypeit.manual_extract import ManualExtractionObj
-from pypeit.spec2dobj import Spec2DObj
+from pypeit.spec2dobj import AllSpec2DObj, Spec2DObj
 from pypeit import outputfiles
 from pypeit.spectrographs.util import load_spectrograph
+
+
+def slit_detector(spec2d_files, spectrograph):
+    """
+    Return the detector (or mosaic) on which a slit was reduced, read from its
+    spec2d files, in the format of the ``--det`` option of
+    ``pypeit_setup_coadd2d``.
+
+    Args:
+        spec2d_files (:obj:`list`):
+            The spec2d files of the slit.
+        spectrograph (:class:`~pypeit.spectrographs.spectrograph.Spectrograph`):
+            The spectrograph, used to interpret the detector names.
+
+    Returns:
+        :obj:`str`: The detector (e.g., ``'1'``) or mosaic (e.g., ``'1,2'``).
+
+    Raises:
+        PypeItError:
+            Raised if the spec2d files were reduced on different detectors, or
+            include more than one detector.
+    """
+    # The detectors (or mosaics) included in each spec2d file are listed in
+    # its primary header
+    detnames = set()
+    for f in spec2d_files:
+        detnames |= set(fits.getheader(f, ext=0)[f'{AllSpec2DObj.hdr_prefix}DETS'].split(','))
+    if len(detnames) != 1:
+        raise PypeItError(f'The spec2d files of the slit include more than one detector or '
+                          f'mosaic ({", ".join(sorted(detnames))}); select one with --det.')
+    detname = detnames.pop()
+    candidates = list(range(1, spectrograph.ndet+1)) + list(spectrograph.allowed_mosaics)
+    match = [d for d in candidates if spectrograph.get_det_name(d) == detname]
+    if len(match) == 0:
+        raise PypeItError(f'{detname} is not a detector or mosaic of {spectrograph.name}.')
+    return str(match[0]) if isinstance(match[0], int) else ','.join(str(d) for d in match[0])
 
 
 @dataclasses.dataclass
@@ -497,7 +533,7 @@ class CoAdd2D:
         first = outputfiles.strip_raw_extension(frsthdr['FILENAME'], spec.allowed_extensions)
         last = outputfiles.strip_raw_extension(lasthdr['FILENAME'], spec.allowed_extensions)
         basename = f"{first}-{last}-{frsthdr['TARGET'].replace(' ', '')}"
-        slits = {outputfiles.parse_basename_slit(f) for f in spec2d_files}
+        slits = {outputfiles.parse_basename_slit(f, ['.fits']) for f in spec2d_files}
         if len(slits) == 1 and None not in slits:
             basename += f'_slit{slits.pop()}'
         return basename
@@ -1042,12 +1078,6 @@ class CoAdd2D:
 
         skymodel_pseudo, _, objmodel_pseudo, ivarmodel_pseudo, outmask_pseudo, sobjs, _, _, _ = exTract.run(
             model_noise=False, spat_pix=pseudo_dict['spat_img'])
-
-        # If requested, convert the extracted spectra, when the coadded image
-        # is already flux calibrated as a flux density per unit frequency
-        # (e.g., JWST/NIRSpec images in MJy), to the PypeIt flux units
-        if parcopy['reduce']['extraction']['fnu_to_flam'] and sobjs is not None:
-            sobjs.apply_fnu_calib(sciImage.units)
 
         # Add the rest to the pseudo_dict
         pseudo_dict['skymodel'] = skymodel_pseudo

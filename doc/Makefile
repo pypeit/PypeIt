@@ -38,6 +38,7 @@ apirst:
 	python ./scripts/build_dependency_rst.py
 	python ./scripts/build_detector_table.py
 	python ./scripts/build_imgproc_defaults.py
+	python ./scripts/build_jwst_preprocess_defaults.py
 	python ./scripts/build_par_rst.py
 	python ./scripts/build_specobj_rst.py
 	python ./scripts/build_spectbl_rst.py

@@ -8,12 +8,15 @@ import types
 import numpy as np
 import pytest
 from astropy.io import fits
+from astropy.table import Table
 
 from pypeit import PypeItError
 from pypeit import edgetrace
 from pypeit.calibrations import NIRSpecSlitCalibrations
+from pypeit.core.bitmask import BitMask
 from pypeit.core.mosaic import build_image_mosaic
 from pypeit.images import buildimage
+from pypeit.images import imagebitmask
 from pypeit.images import pypeitimage
 from pypeit.images import rawimage
 from pypeit.par import pypeitpar
@@ -313,6 +316,34 @@ def test_reduction_slits(tmp_path, caplog):
     assert list(selected.keys()) == ['13'], 'Only the slit named 13 should be selected'
 
 
+def test_get_comb_group_cap():
+    # One file per detector for 66 exposures, plus an unclassified frame,
+    # whose calib group ('0') counts against the maximum of 64 groups
+    spec = load_spectrograph('jwst_nirspec')
+    nexp = 66
+    files = [
+        f'jw01287001001_11101_{i:05d}_nrs{d}_assign_wcs.fits'
+        for i in range(1, nexp+1) for d in (1, 2)
+    ] + ['jw01287001001_11101_99999_nrs1_other.fits']
+    nfiles = len(files)
+    tbl = Table({
+        'filename': files, 'frametype': ['science']*(nfiles-1) + ['None'],
+        'calib': np.array(['0']*nfiles, dtype=object), 'comb_id': np.arange(nfiles)+1,
+        'bkg_id': np.full(nfiles, -1)
+    })
+    tbl = spec.get_comb_group(tbl)
+    names = sorted(set(tbl['calib']), key=int)
+    assert len(names) == 64, 'There should be at most 64 calibration groups.'
+    assert tbl['calib'][-1] == '0', 'The unclassified frame should keep its calibration group.'
+    assert max(int(n) for n in names) == 63, \
+        'The counter should be capped at 63, leaving one group for the unclassified frame.'
+    assert np.all(tbl['calib'][:-1:2] == tbl['calib'][1::2]), \
+        'The NRS1 and NRS2 files of an exposure should be in the same calibration group.'
+    # The groups must fit in the calibration bitmask
+    assert BitMask(np.array(names).astype(int)).nbits == 64, \
+        'The calibration groups should fit in the 64-bit calibration bitmask.'
+
+
 def test_group_rawfiles():
     spec = load_spectrograph('jwst_nirspec')
     # The directory name contains "nrs", which must not affect the grouping
@@ -402,3 +433,17 @@ def test_trim_orient_slit_cutouts():
             f'{attr} should be mosaiced with the image.'
     assert set(np.unique(img.det_img)) == {0, 1, 2}, \
         'det_img should identify the two detectors and the gap.'
+
+
+def test_dq_bitmask():
+    # The bits must be those of the JWST pipeline
+    stdatamodels_dqflags = pytest.importorskip('stdatamodels.jwst.datamodels.dqflags')
+    bitmask = imagebitmask.JWSTDQBitMask()
+    expected = {k: v for k, v in stdatamodels_dqflags.pixel.items() if k != 'GOOD'}
+    assert {k: 1 << i for k, i in bitmask.bits.items()} == expected, \
+        'The JWST DQ bitmask should have the flags and values of the JWST pipeline.'
+    dq = np.array([0, 1, 2**10, 2**11, 2**12, 2**31 + 1])
+    assert np.array_equal(
+        bitmask.flagged(dq, flag=['DO_NOT_USE', 'HOT', 'DEAD']),
+        [False, True, True, True, False, True]
+    ), 'Only the pixels with one of the selected flags should be flagged.'

@@ -42,7 +42,10 @@ class SetupCoAdd2D(scriptbase.ScriptBase):
                                  'comma-separated integers (with no spaces).  For example, to '
                                  'separately coadd detectors 1 and 5 for Keck/DEIMOS, you would '
                                  'use --det 1 5; to coadd mosaics made up of detectors 1,5 and '
-                                 '3,7, you would use --det 1,5 3,7')
+                                 '3,7, you would use --det 1,5 3,7.  If not provided and '
+                                 '--slitname is provided, the coadd2d file of each slit uses '
+                                 'the detector (or mosaic) on which the slit was reduced, read '
+                                 'from its spec2d files.')
         parser.add_argument('--only_slits', type=str, nargs='+',
                             help='A space-separated set of slits to coadd. Example syntax for '
                                  'argument is DET01:175,DET02:205 or MSC02:2234.  If not '
@@ -93,6 +96,7 @@ class SetupCoAdd2D(scriptbase.ScriptBase):
     @classmethod
     def main(cls, args):
 
+        import copy
         from pathlib import Path
 
         from IPython import embed
@@ -107,7 +111,7 @@ class SetupCoAdd2D(scriptbase.ScriptBase):
         from pypeit import utils
         from pypeit import inputfiles
         from pypeit.spectrographs.util import load_spectrograph
-        from pypeit.coadd2d import CoAdd2D
+        from pypeit.coadd2d import CoAdd2D, slit_detector
 
         # Initialize the log
         cls.init_log(args)
@@ -192,6 +196,14 @@ class SetupCoAdd2D(scriptbase.ScriptBase):
                     slit_spec2d_files[f'{obj}_slit{slit}'] = _files
             object_spec2d_files = slit_spec2d_files
 
+        # If not provided, the detector (or mosaic) of each slit is the one on
+        # which it was reduced
+        slit_det = {}
+        if args.slitname is not None and args.det is None and args.only_slits is None:
+            spectrograph = load_spectrograph(spec_name)
+            slit_det = {obj: slit_detector(files, spectrograph)
+                        for obj, files in object_spec2d_files.items()}
+
         # Check spec2d files exist for the selected objects
         if len(object_spec2d_files.keys()) == 0:
             raise PypeItError('Unable to match any spec2d files to objects'
@@ -234,7 +246,12 @@ class SetupCoAdd2D(scriptbase.ScriptBase):
             ofile_name = f'{spec_name}_{obj}.coadd2d' if args.pypeit_file is None \
                 else Path(args.pypeit_file).name.replace('.pypeit', f'_{obj}.coadd2d')
             ofile = str(Path(cfg['rdx']['redux_path']) / ofile_name)
+            _cfg = cfg
+            if obj in slit_det:
+                _cfg = copy.deepcopy(cfg)
+                _cfg['rdx']['detnum'] = [slit_det[obj]]
+                log.info(f'{obj}: using detector {slit_det[obj]}, read from the spec2d files.')
 
-            inputfiles.Coadd2DFile(config=cfg, file_paths=[str(sc) for sc in sci_dirs],
+            inputfiles.Coadd2DFile(config=_cfg, file_paths=[str(sc) for sc in sci_dirs],
                                    data_table=tbl).write(ofile)
 

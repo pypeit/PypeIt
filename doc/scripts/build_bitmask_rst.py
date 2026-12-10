@@ -40,3 +40,6 @@ if __name__ == '__main__':
 
     from pypeit.images.imagebitmask import ImageBitMask
     write_bitmask_table(ImageBitMask, path)
+
+    from pypeit.images.imagebitmask import JWSTDQBitMask
+    write_bitmask_table(JWSTDQBitMask, path)

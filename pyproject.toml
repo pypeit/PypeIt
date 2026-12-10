@@ -63,10 +63,13 @@ specutils = [
     "specutils>=2.0",
 ]
 
+jwst_reduce = [
+    "stdatamodels>=6.0.0,<6.1.0",
+]
 jwst = [
+    "pypeit[jwst_reduce]",
     "crds>=12.0.4,!=13.1.15",
     "jwst>=3.0.0,<3.1.0",
-    "stdatamodels>=6.0.0,<6.1.0",
 ]
 test = [
     "pygit2",
