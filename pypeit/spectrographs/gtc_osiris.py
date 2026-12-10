@@ -214,15 +214,14 @@ class GTCOSIRISPlusSpectrograph(spectrograph.Spectrograph):
             try:
                 return headarr[0]['PARANG']  # Must be expressed in radians
             except KeyError:
-                log.debug("Parallactic angle is not available for MAAT - DAR correction may be incorrect")
+                # TODO :: Calculate the parallactic angle at the midpoint of the observation in radians using the RA, Dec, and time of observation for this self.telescope
                 return 0.0
         elif meta_key == 'obstime':
-            return Time(headarr[0]['DATE-END'])
+            return Time(headarr[0]['DATE-OBS'])
         elif meta_key == 'gain':
             return headarr[0]['GAIN']
         elif meta_key == 'slitwid':
             if self.name == "gtc_maat":
-                log.debug("HACK FOR MAAT SIMS --- NEED TO GET SLICER SCALE FROM HEADER, IDEALLY")
                 return 0.305 / 3600.0
             elif self.name == "gtc_osiris_plus":
                 return headarr[0]['SLITW']/3600.0   # Convert slit width from arcseconds to degrees
@@ -659,43 +658,44 @@ class GTCMAATSpectrograph(GTCOSIRISPlusSpectrograph):
 
         return par
 
-    def check_frame_type(self, ftype, fitstbl, exprng=None):
-        """
-        Check for frames of the provided type.
-
-        Args:
-            ftype (:obj:`str`):
-                Type of frame to check. Must be a valid frame type; see
-                frame-type :ref:`frame_type_defs`.
-            fitstbl (`astropy.table.Table`_):
-                The table with the metadata for one or more frames to check.
-            exprng (:obj:`list`, optional):
-                Range in the allowed exposure time for a frame of type
-                ``ftype``. See
-                :func:`pypeit.core.framematch.check_frame_exptime`.
-
-        Returns:
-            `numpy.ndarray`_: Boolean array with the flags selecting the
-            exposures in ``fitstbl`` that are ``ftype`` type frames.
-        """
-        # if ftype in ['pixelflat', 'trace', 'illumflat', 'arc', 'tilt']:
-        #     embed()
-        #     assert False
-
-        good_exp = framematch.check_frame_exptime(fitstbl['exptime'], exprng)
-        if ftype in ['science', 'standard']:
-            return good_exp & (np.logical_not(np.char.startswith(np.char.lower(fitstbl['target']), 'maat_arc'))) & \
-                   (np.char.lower(fitstbl['target']) != 'maat_flat') & \
-                   (np.char.lower(fitstbl['target']) != 'bias')
-        if ftype in ['arc', 'tilt']:
-            return good_exp & (np.char.startswith(np.char.lower(fitstbl['target']), 'maat_arc'))
-        if ftype in ['pixelflat', 'trace', 'illumflat']:
-            return good_exp & (np.char.lower(fitstbl['target']) == 'maat_flat')
-        if ftype == 'bias':
-            return good_exp & (np.char.lower(fitstbl['target']) == 'bias')
-
-        log.debug('Cannot determine if frames are of type {0}.'.format(ftype))
-        return np.zeros(len(fitstbl), dtype=bool)
+    # TODO :: I think this should be removed, because the base class should be fine.
+    # def check_frame_type(self, ftype, fitstbl, exprng=None):
+    #     """
+    #     Check for frames of the provided type.
+    #
+    #     Args:
+    #         ftype (:obj:`str`):
+    #             Type of frame to check. Must be a valid frame type; see
+    #             frame-type :ref:`frame_type_defs`.
+    #         fitstbl (`astropy.table.Table`_):
+    #             The table with the metadata for one or more frames to check.
+    #         exprng (:obj:`list`, optional):
+    #             Range in the allowed exposure time for a frame of type
+    #             ``ftype``. See
+    #             :func:`pypeit.core.framematch.check_frame_exptime`.
+    #
+    #     Returns:
+    #         `numpy.ndarray`_: Boolean array with the flags selecting the
+    #         exposures in ``fitstbl`` that are ``ftype`` type frames.
+    #     """
+    #     # if ftype in ['pixelflat', 'trace', 'illumflat', 'arc', 'tilt']:
+    #     #     embed()
+    #     #     assert False
+    #
+    #     good_exp = framematch.check_frame_exptime(fitstbl['exptime'], exprng)
+    #     if ftype in ['science', 'standard']:
+    #         return good_exp & (np.logical_not(np.char.startswith(np.char.lower(fitstbl['target']), 'maat_arc'))) & \
+    #                (np.char.lower(fitstbl['target']) != 'maat_flat') & \
+    #                (np.char.lower(fitstbl['target']) != 'bias')
+    #     if ftype in ['arc', 'tilt']:
+    #         return good_exp & (np.char.startswith(np.char.lower(fitstbl['target']), 'maat_arc'))
+    #     if ftype in ['pixelflat', 'trace', 'illumflat']:
+    #         return good_exp & (np.char.lower(fitstbl['target']) == 'maat_flat')
+    #     if ftype == 'bias':
+    #         return good_exp & (np.char.lower(fitstbl['target']) == 'bias')
+    #
+    #     log.debug('Cannot determine if frames are of type {0}.'.format(ftype))
+    #     return np.zeros(len(fitstbl), dtype=bool)
 
     def get_wcs(self, hdr, slits, platescale, wave0, dwv, spatial_scale=None):
         """
