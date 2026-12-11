@@ -561,7 +561,7 @@ class LBTLUCI1Spectrograph(LBTLUCISpectrograph):
             f'lbt_luci/L1_BPM_trim_T.fits')
         static_bpm = fits.getdata(bpm_file)
        
-        print(f'*** static_bpm has shape {static_bpm.shape}')
+        #print(f'*** static_bpm has shape {static_bpm.shape}')
 
         bpm_img |= static_bpm
 
@@ -838,7 +838,7 @@ class LBTLUCI2Spectrograph(LBTLUCISpectrograph):
         bpm_file = dataPaths.static_calibs.get_file_path(
             f'lbt_luci/L2_BPM_trim_T.fits')
         static_bpm = fits.getdata(bpm_file)
-        print(f'*** static_bpm has shape {static_bpm.shape}')
+        #print(f'*** static_bpm has shape {static_bpm.shape}')
 
         bpm_img |= static_bpm
 
