@@ -78,13 +78,20 @@ class BinospecIFUExtract(scriptbase.ScriptBase):
                                       prefix=prefix)
         log.info(f"  Loaded {len(fibers)} science fibers")
 
-        # Project each fiber's instrument-frame x,y to sky.
-        x = np.array([f['x'] for f in fibers])
-        y = np.array([f['y'] for f in fibers])
-        ra, dec = datacube.project_to_sky(x, y, raw_hdr, spectrograph)
-        for f, r, d in zip(fibers, ra, dec):
-            f['ra'] = float(r)
-            f['dec'] = float(d)
+        # Use the fiber coordinates in the spec1d file.  For any fibers without
+        # them, project their instrument-frame offsets to the sky.
+        missing = [f for f in fibers if f['ra'] is None or f['dec'] is None]
+        if len(missing) > 0:
+            log.warning(
+                f'{len(missing)} fibers have no RA/DEC in the spec1d file; computing them from '
+                'the fiber layout and the pointing.  Re-reduce the data to include them.'
+            )
+            x = np.array([f['x'] for f in missing])
+            y = np.array([f['y'] for f in missing])
+            ra, dec = datacube.project_to_sky(x, y, raw_hdr, spectrograph)
+            for f, r, d in zip(missing, ra, dec):
+                f['ra'] = float(r)
+                f['dec'] = float(d)
 
         # Output filename
         if args.output is not None:

@@ -49,6 +49,9 @@ Functionality/Performance Improvements and Additions
 Instrument-specific Updates
 ---------------------------
 
+- MMT/Binospec IFU: The ``RA`` and ``DEC`` of each science fiber in the
+  ``spec1d`` files are now set to the position of the fiber on the sky.
+  ``pypeit_binospec_ifu_extract`` uses them to place the fibers.
 - APF/Levy now sets ``[calibrations][[slitedges]] order_match = 0.003`` and
   ``[calibrations][[slitedges]] add_missed_orders = True`` by default, so
   orders that are not detected (e.g., the faint bluest orders) are inserted at
@@ -81,6 +84,18 @@ Under-the-hood Improvements
 Bug Fixes
 ---------
 
+- MMT/Binospec IFU: Fixed the spatial scale of the fiber positions, which was 3
+  times too large.  This changes the dimensions and WCS of all Binospec IFU
+  datacubes, the fiber coordinates used by ``pypeit_binospec_ifu_extract``, and
+  the fibers excluded by the ``sci_exclude_radius`` parameter.  Any value of
+  this parameter that was adjusted to the previous scale should be divided by 3.
+- MMT/Binospec: The position angle (``POSANG``) is now written to the headers of
+  the ``spec1d`` and ``spec2d`` files for all modes.  It was missing because the
+  card is not in the primary header of the raw frames.  For the IFU, this meant
+  that datacubes were not rotated to the position angle; existing IFU data must
+  be re-reduced to correct this.  Longslit and multislit results are unaffected.
+- MMT/Binospec IFU: The reference pixel of the datacube WCS is now at the center
+  of the fiber layout, instead of half the number of pixels along each axis.
 - 1D position matching (used, e.g., to identify echelle orders) now applies
   the matching tolerance before the assignment.  Previously, when the detected
   positions were shifted relative to the expected positions (orders missing at
