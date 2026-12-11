@@ -5942,7 +5942,7 @@ class PypeItPar(ParSet):
                 for key,value in kwargs.items():
                     self[_key]['process'][key] = value
 
-    def edge_flexure_frames(self):
+    def edge_spat_flexure_frames(self):
         """
         Return the frame types whose spatial flexure is measured with an
         edge-based method (``edge``, ``leftedge`` or ``rightedge``).

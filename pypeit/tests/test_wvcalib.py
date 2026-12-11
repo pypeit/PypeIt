@@ -12,13 +12,13 @@ from astropy.table import Table
 
 from pypeit.core.wavecal import wv_fitting
 from pypeit.core.wavecal import autoid
-from pypeit.core.wavecal import wvutils
 from pypeit.core import arc
 from pypeit.core import fitting
 from pypeit import wavecalib
 from pypeit import slittrace
 from pypeit.tests.tstutils import data_output_path
-from pypeit.core.wavecal import waveio
+from pypeit.core.wavecal import waveio, wvutils
+from pypeit.gui.identify import Identify
 from pypeit.par import pypeitpar
 from pypeit.spectrographs.util import load_spectrograph
 
@@ -33,6 +33,88 @@ def test_load_template():
     wave, flux = waveio.load_template('gemini_gmos_r831_ham.fits', 1)[:2]
     assert wave[0] > 6200, 'Bad wavelength read'
     assert np.amax(flux) > 1e5, 'Bad flux read'
+
+
+def test_write_template_with_empty_line_ids(tmp_path):
+    """Templates can keep skipped orders aligned with empty line-ID arrays"""
+    wave = np.vstack((5000. + np.arange(10), np.full(10, np.nan)))
+    flux = np.ones_like(wave)
+    lines_pix = [np.array([2., 7.]), np.array([], dtype=float)]
+    lines_wav = [wave[0, [2, 7]], np.array([], dtype=float)]
+    outfile = tmp_path / 'test_empty_lines.fits'
+
+    wvutils.write_template(wave, flux, 1, str(tmp_path), outfile.name,
+                           order=np.array([10, 11]), lines_pix_arr=lines_pix,
+                           lines_wav_arr=lines_wav, lines_fit_ord=[1, 1])
+    _wave, _flux, _binspec, order, _lines_pix, _lines_wav, _lines_fit_ord = \
+        waveio.load_template(str(outfile), 1)
+
+    assert np.array_equal(order, np.array([10, 11]))
+    assert np.array_equal(_lines_pix[0], lines_pix[0])
+    assert len(_lines_pix[1]) == 0
+    assert len(_lines_wav[1]) == 0
+
+
+def test_identify_saveable_multi_solution_with_skipped_last_order():
+    """A skipped final order should not hide earlier multi-order fits."""
+    pypeitFit = fitting.PypeItFit(fitc=np.arange(5).astype(float))
+    good_fit = wv_fitting.WaveFit(232, pypeitfit=pypeitFit,
+                                  pixel_fit=np.arange(10).astype(float),
+                                  wave_fit=np.linspace(1., 10., 10))
+    skipped_fit = wv_fitting.WaveFit(949)
+    waveCalib = wavecalib.WaveCalib(wv_fits=np.asarray([good_fit, skipped_fit]),
+                                    nslits=2, spat_ids=np.asarray([232, 949]))
+
+    assert Identify.has_saveable_multi_solution(wvcalib=waveCalib)
+
+
+def test_identify_saveable_multi_solution_empty_orders():
+    """Empty orders are saveable only when an estimated wavelength row exists."""
+    skipped_fit = wv_fitting.WaveFit(949)
+    waveCalib = wavecalib.WaveCalib(wv_fits=np.asarray([skipped_fit]),
+                                    nslits=1, spat_ids=np.asarray([949]))
+
+    assert not Identify.has_saveable_multi_solution(wvcalib=waveCalib)
+    assert Identify.has_saveable_multi_solution(
+        wvcalib=waveCalib, custom_wav=np.linspace(1., 10., 10)[None, :])
+
+
+def test_identify_store_solution_multi_with_skipped_last_order(monkeypatch):
+    """The multi-order save path should not depend on the last order's fit."""
+    class LinearFit:
+        def eval(self, x):
+            return 5000. + x
+
+    ident = Identify.__new__(Identify)
+    ident.specname = 'test'
+    ident._spatid = '232'
+
+    pypeitFit = fitting.PypeItFit(fitc=np.arange(5).astype(float))
+    good_fit = wv_fitting.WaveFit(232, pypeitfit=pypeitFit,
+                                  pixel_fit=np.arange(10).astype(float),
+                                  wave_fit=np.linspace(1., 10., 10))
+    skipped_fit = wv_fitting.WaveFit(949)
+    waveCalib = wavecalib.WaveCalib(wv_fits=np.asarray([good_fit, skipped_fit]),
+                                    nslits=2, spat_ids=np.asarray([232, 949]),
+                                    strpar='{}')
+    written = {}
+
+    def fake_write_template(wavelengths, *args, **kwargs):
+        written['wavelengths'] = wavelengths.copy()
+
+    monkeypatch.setattr(wvutils, 'write_template', fake_write_template)
+    monkeypatch.setattr(wavecalib.WaveCalib, 'to_file', lambda *args, **kwargs: None)
+
+    wvarxiv_name = ident.store_solution(
+        {}, 1, force_save=True, wvcalib=waveCalib, multi=True,
+        fits_dicts=[{'full_fit': LinearFit()}, {'full_fit': None}],
+        specdata_multi=np.ones((2, 10)), lines_pix_arr=[np.arange(2), np.array([])],
+        lines_wav_arr=[np.arange(2), np.array([])], lines_fit_ord=[[1], [1]],
+        custom_wav=np.array([]), custom_wav_ind=np.array([], dtype=int))
+
+    assert wvarxiv_name.startswith('wvarxiv_test_')
+    assert np.all(np.isfinite(written['wavelengths'][0]))
+    assert np.all(np.isnan(written['wavelengths'][1]))
 
 
 def test_wavefit_hduprefix():
@@ -209,8 +291,10 @@ def test_iterative_fitting_dof():
 
     # If n_first is larger than n_final, the final fit has order n_first (as
     # used for some Keck/LRIS gratings)
-    fit = wv_fitting.iterative_fitting(spec, tcent, np.arange(tcent.size), llist['wave'].data, llist,
-                                       disp, n_first=3, n_final=2, input_only=True)
+    fit = wv_fitting.iterative_fitting(
+        spec, tcent, np.arange(tcent.size), llist['wave'].data, llist, disp, n_first=3,
+        n_final=2, input_only=True
+    )
     assert fit.pypeitfit.order[0] == 3, 'Final fit should have order n_first'
 
     # Only 5 lines: the order is reduced to keep 2 degrees of freedom, so the
@@ -234,27 +318,65 @@ def test_iterative_fitting_dof():
     assert fit.pypeitfit.order[0] == 2, 'Order should be reduced to nlines-1'
 
 
-def test_fit_slit_min_dof():
-    # Three identified lines of a cubic wavelength solution
+def _synthetic_patt_dict(use):
+    """
+    The arc lines of a cubic wavelength solution, of which only the lines with
+    indices ``use`` are identified, in the form used by
+    :func:`~pypeit.core.wavecal.wv_fitting.fit_slit`.
+    """
     nspec = 1000
     llist = _synthetic_line_list()
     pix = np.arange(nspec, dtype=float)
     wave = 5000. + 1.0*pix + 1e-4*pix**2 - 5e-8*pix**3
     tcent = np.interp(llist['wave'], wave, pix)
     ids = np.zeros(tcent.size)
-    use = np.array([2, 9, 16])
     ids[use] = llist['wave'][use]
     mask = np.zeros(tcent.size, dtype=bool)
     mask[use] = True
     patt_dict = dict(mask=mask, IDs=list(ids), bdisp=1.0)
-    spec = np.zeros(nspec)
+    return np.zeros(nspec), patt_dict, tcent, llist
+
+
+def test_fit_slit_min_dof():
+    # Three identified lines of a cubic wavelength solution
+    spec, patt_dict, tcent, llist = _synthetic_patt_dict(np.array([2, 9, 16]))
     # The default requires 2 degrees of freedom, so the fit fails.  NOTE: The
     # small match_toler prevents more lines from being added to the fit.
     fit = wv_fitting.fit_slit(spec, patt_dict, tcent, llist, n_final=4, match_toler=0.01)
     assert fit is None, 'Fit should fail with too few lines'
     # Without the requirement, the fit succeeds with a reduced order
     fit = wv_fitting.fit_slit(spec, patt_dict, tcent, llist, n_final=4, match_toler=0.01, min_dof=0)
-    assert fit is not None and fit.pypeitfit.order[0] == 2
+    assert fit is not None and fit.pypeitfit.order[0] == 2, \
+        'Without the requirement, the order should be reduced to nlines-1'
+
+
+def test_fit_slit_dof_fallback():
+    # NOTE: Only the identified lines are in the line list, so that no lines
+    # are added to the fit.
+    # Five lines: enough for a fit with 2 degrees of freedom, which is kept,
+    # instead of a fit of order 4 that passes exactly through the lines.
+    use = np.array([2, 6, 9, 12, 16])
+    spec, patt_dict, tcent, llist = _synthetic_patt_dict(use)
+    fit = wv_fitting.fit_slit_dof_fallback(spec, patt_dict, tcent, llist[use], n_final=4)
+    assert fit is not None and fit.pypeitfit.order[0] == 2, \
+        'With five lines, the fit should keep 2 degrees of freedom (order 2)'
+    assert fit.rms > 1e-3, \
+        'A fit with degrees of freedom should not pass exactly through the lines'
+
+    # Three lines: too few for 2 degrees of freedom, so the fit passes exactly
+    # through them instead of failing
+    use = np.array([2, 9, 16])
+    spec, patt_dict, tcent, llist = _synthetic_patt_dict(use)
+    fit = wv_fitting.fit_slit_dof_fallback(spec, patt_dict, tcent, llist[use], n_final=4)
+    assert fit is not None and fit.pypeitfit.order[0] == 2, \
+        'With three lines, the fit should fall back to order 2 through the lines'
+    assert fit.rms < 1e-6, 'The fallback fit should pass exactly through the lines'
+
+    # A single line cannot be fit, even without degrees of freedom
+    use = np.array([9])
+    spec, patt_dict, tcent, llist = _synthetic_patt_dict(use)
+    fit = wv_fitting.fit_slit_dof_fallback(spec, patt_dict, tcent, llist[use], n_final=4)
+    assert fit is None, 'A single line should not be fit'
 
 
 def _synthetic_arcs(rng, nspec=1000, shifts=(0., 25., -30., 40.), noise=(0.5, 2., 2., 2.),

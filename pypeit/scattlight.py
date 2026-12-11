@@ -117,7 +117,7 @@ class ScatteredLight(calibframe.CalibFrame):
             the master Scattered Light frame wil be displayed by default
         slits : :class:`~pypeit.slittrace.SlitTraceSet`, optional
             The current slit traces
-        spat_flexure (:obj:`numpy.ndarray`, optional):
+        spat_flexure : `numpy.ndarray`_, optional
             If provided, this is the shift, in spatial pixels, to
             the slit edges. Shape is (nslits, 2), where nslits is
             the number of slits, spat_flexure[:,0] is for the left

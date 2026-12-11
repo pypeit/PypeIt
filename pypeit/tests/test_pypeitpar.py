@@ -374,7 +374,7 @@ def test_spat_flexure_minfrac():
     pypeitpar.ProcessImagesPar(use_overscan=False, spat_flexure_minfrac=0)
 
 
-def test_edge_flexure_frames():
+def test_edge_spat_flexure_frames():
     # The slit edges are refined by default for the SlicerIFU spectrographs
     # only, and the frames with an edge-based spatial flexure method are found
     from pypeit.spectrographs.util import load_spectrograph
@@ -384,16 +384,16 @@ def test_edge_flexure_frames():
         # The calibration frames use the edge method, and the science frames
         # (whose slit edges are faint) the detector method, which is only
         # applied if enough of the traced slit-edge pixels are matched
-        assert sorted(par.edge_flexure_frames()) \
+        assert sorted(par.edge_spat_flexure_frames()) \
                     == ['arcframe', 'illumflatframe', 'pixelflatframe', 'tiltframe']
         assert par['scienceframe']['process']['spat_flexure_method'] == 'detector'
         assert par['scienceframe']['process']['spat_flexure_polyord'] is None
         assert par['scienceframe']['process']['spat_flexure_minfrac'] == 0.25
     par = load_spectrograph('keck_deimos').default_pypeit_par()
     assert not par['calibrations']['slitedges']['refine_edges']
-    assert par.edge_flexure_frames() == []
+    assert par.edge_spat_flexure_frames() == []
     par['scienceframe']['process']['spat_flexure_method'] = 'slit'
-    assert par.edge_flexure_frames() == [], 'The slit method is not edge-based'
+    assert par.edge_spat_flexure_frames() == [], 'The slit method is not edge-based'
     par['scienceframe']['process']['spat_flexure_method'] = 'leftedge'
     par['calibrations']['arcframe']['process']['spat_flexure_method'] = 'edge'
-    assert sorted(par.edge_flexure_frames()) == ['arcframe', 'scienceframe']
+    assert sorted(par.edge_spat_flexure_frames()) == ['arcframe', 'scienceframe']

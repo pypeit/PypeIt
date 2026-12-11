@@ -74,11 +74,17 @@ The algorithm proceeds as follows:
        of the traced left (right) edge pixels that coincide with a detected
        left (right) edge at that peak (see the next step), are printed in the
        log.  If the peaks of the two cross-correlations differ by more than
-       2.5 pixels, at least one of them is spurious (e.g., because the edges
-       of one side are poorly detected), and the peak of the
-       cross-correlation of all edges (left and right edges together, where
-       a match of a left with a right edge counts negatively) is used
-       instead, with a warning.  If no peak is found in either
+       2.5 pixels, and fewer than 50% of the traced edge pixels of at least
+       one side coincide with a detected edge at its peak, at least one of
+       the peaks is spurious (e.g., because the edges of one side are poorly
+       detected), and the peak of the cross-correlation of all edges (left
+       and right edges together, where a match of a left with a right edge
+       counts negatively) is used instead, with a warning.  If at least 50%
+       of the edge pixels of both sides are matched, both peaks are genuine:
+       the slits in the frame are narrower or wider than the traced slits,
+       and the average of the two peaks (the shift of the slit centers) is
+       used, with a warning that gives the difference in width.  If no peak
+       is found in either
        cross-correlation, or if the peaks are beyond the maximum shift, the
        code assumes there is no spatial flexure and prints a warning.
 
@@ -320,7 +326,10 @@ works for any frame type that is processed using the slit traces, i.e.,
 science, standard, and background frames, as well as arc, tilt, and flat-field
 (pixel, illumination, and lamp-off) calibration frames.  Values set for frames
 that are processed without the slit traces (e.g., the trace frames used to
-define the slits) are ignored.
+define the slits) are ignored.  The spatial flexure QA plot (see
+:ref:`qa-spat-flex`) is also generated for each frame with a manual
+correction, so that you can check that the correction has been applied as
+intended.
 
 .. code-block:: console
 
@@ -354,7 +363,10 @@ the ``[flexure]`` parameter block).
 If ``spec_method = boxcar`` (recommended) the observed sky spectrum flux is boxcar extracted,
 while the spectrum wavelength is taken from the extracted 1D object. If no objects have been
 extracted, set ``spec_method = slitcen``, which uses a spectrum extracted from the center of
-each slit.
+each slit.  For both methods, a global shift is first measured for each slit, before the
+objects are extracted, from the sky spectrum extracted at the center of the slit with a
+boxcar of radius ``boxcar_radius`` (in arcsec; see :ref:`extractionpar`).  With
+``spec_method = boxcar``, this shift is then refined for each extracted object.
 
 For the archived sky spectrum, generally, the Paranal sky spectrum
 (``paranal_sky.fits``) is used by default. However, this is different for Kast
@@ -363,6 +375,15 @@ respectively used (see `Alternate sky models`_ for all sky models).
 
 Narrow sky emission lines dominate the analysis, but other features
 can affect the cross-correlation.
+
+Because the correction relies on sky emission lines, it is not reliable for
+frames whose sky has no such lines, e.g., frames taken in twilight, where the
+sky is dominated by scattered sunlight.  The code does not check whether the
+peak of the cross-correlation is real, so these frames can be assigned
+spurious shifts of up to ``spec_maxshift`` pixels without a warning.  For such
+frames, set ``spec_method = skip`` and rely on the wavelength solution of the
+arc frames, or check the result against known absorption features (e.g., the
+solar H\ :math:`\alpha` line and the Ca II triplet).
 
 The maximum allowable spectral shift (in pixels) is set using the ``spec_maxshift``
 :ref:`flexurepar`, where the default is 20 pixels.  If a spectrum

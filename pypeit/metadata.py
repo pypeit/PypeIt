@@ -1408,8 +1408,9 @@ class PypeItMetaData:
             _indx = np.where(_indx)[0]
         # Initialize with all shifts masked (i.e., not set)
         shifts = np.ma.array(np.zeros(_indx.size), mask=np.ones(_indx.size, dtype=bool))
-        # TODO : Maybe change the shifts to spatflex to be clear that this is a spatial flexure?
-        #        "shift" was previously used to indicate spectral flexure.
+        # TODO: Rename the "shift" column to make clear that it holds a spatial
+        #       flexure ("shift" previously referred to a spectral flexure); see
+        #       https://github.com/pypeit/PypeIt/issues/2267
         if 'shift' not in self.keys():
             return shifts
         # Parse the user-supplied values; assigning a value unmasks it

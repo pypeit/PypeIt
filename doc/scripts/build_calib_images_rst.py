@@ -232,7 +232,7 @@ def flatfield_datamodel(output_root):
 
     from pypeit.flatfield import FlatImages
 
-    data_table = numpy.empty((19, 4), dtype=object)
+    data_table = numpy.empty((23, 4), dtype=object)
     data_table[0,:] = ['HDU Name', 'HDU Type', 'Data Type', 'Description']
     data_table[1,:] = ['``PRIMARY``', '`astropy.io.fits.PrimaryHDU`_', '...',
                        'Empty data HDU.  Contains basic header information.']
@@ -257,20 +257,28 @@ def flatfield_datamodel(output_root):
                         FlatImages.datamodel['pixelflat_spec_illum']['descr']]
     data_table[11,:] = ['``PIXELFLAT_WAVEIMG``', '`astropy.io.fits.ImageHDU`_', 'float64',
                         FlatImages.datamodel['pixelflat_waveimg']['descr']]
-    data_table[12,:] = ['``ILLUMFLAT_RAW``', '`astropy.io.fits.ImageHDU`_', 'float64',
+    data_table[12,:] = ['``PIXELFLAT_SPAT_FLEXURE``', '`astropy.io.fits.ImageHDU`_', 'float64',
+                        FlatImages.datamodel['pixelflat_spat_flexure']['descr']]
+    data_table[13,:] = ['``PIXELFLAT_EDGE_TWEAK``', '`astropy.io.fits.ImageHDU`_', 'float64',
+                        FlatImages.datamodel['pixelflat_edge_tweak']['descr']]
+    data_table[14,:] = ['``ILLUMFLAT_RAW``', '`astropy.io.fits.ImageHDU`_', 'float64',
                         FlatImages.datamodel['illumflat_raw']['descr']]
-    data_table[13,:] = ['``ILLUMFLAT_SPAT_ID-?-BSPLINE``', '`astropy.io.fits.BinTableHDU`_', '...',
+    data_table[15,:] = ['``ILLUMFLAT_SPAT_ID-?-BSPLINE``', '`astropy.io.fits.BinTableHDU`_', '...',
                         'bspline model of the illumflat for ``spat_id=?``; see '
                         ':class:`~pypeit.containers.bspline.BSplineContainer`']
-    data_table[14,:] = ['...', '...', '...', '...']
-    data_table[15,:] = ['``ILLUMFLAT_SPAT_ID-?-FINECORR``', '`astropy.io.fits.BinTableHDU`_', '...',
-                        '2D polynomial fits to the fine correction of the spatial illumination '
+    data_table[16,:] = ['...', '...', '...', '...']
+    data_table[17,:] = ['``ILLUMFLAT_SPAT_ID-?-FINECORR``', '`astropy.io.fits.BinTableHDU`_',
+                        '...', '2D polynomial fits to the fine correction of the spatial illumination '
                         'profile of the illumflat for ``slit_id=?``; see '
                         ':class:`~pypeit.core.fitting.PypeItFit`']
-    data_table[16,:] = ['...', '...', '...', '...']
-    data_table[17,:] = ['``ILLUMFLAT_BPM``', '`astropy.io.fits.ImageHDU`_', 'int16',
+    data_table[18,:] = ['...', '...', '...', '...']
+    data_table[19,:] = ['``ILLUMFLAT_BPM``', '`astropy.io.fits.ImageHDU`_', 'int16',
                         FlatImages.datamodel['illumflat_bpm']['descr']]
-    data_table[18,:] = ['``SPAT_ID``', '`astropy.io.fits.ImageHDU`_', 'int64',
+    data_table[20,:] = ['``ILLUMFLAT_SPAT_FLEXURE``', '`astropy.io.fits.ImageHDU`_', 'float64',
+                        FlatImages.datamodel['illumflat_spat_flexure']['descr']]
+    data_table[21,:] = ['``ILLUMFLAT_EDGE_TWEAK``', '`astropy.io.fits.ImageHDU`_', 'float64',
+                        FlatImages.datamodel['illumflat_edge_tweak']['descr']]
+    data_table[22,:] = ['``SPAT_ID``', '`astropy.io.fits.ImageHDU`_', 'int64',
                         FlatImages.datamodel['spat_id']['descr']]
 
     lines = [''] + [f'Version {FlatImages.version}'] + [''] \

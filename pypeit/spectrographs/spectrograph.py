@@ -2124,28 +2124,29 @@ class Spectrograph:
 
         Parameters
         ----------
-        spat_flexure (`numpy.ndarray`_):
+        spat_flexure : `numpy.ndarray`_
             The spatial flexure in pixels.  This is a 2D array with the
             shape (number of slits, 2). spat_flexure[:,0] have the raw
             spatial flexure values of the left edges, and spat_flexure[:,1]
             have the raw spatial flexure values of the right edges.
-        polyord (:obj:`int`, optional):
+        polyord : :obj:`int`, optional
             The order of the polynomial to fit to the spatial flexure.
             Must be >= 0.
-        slit_cen (`numpy.ndarray`_, optional):
+        slit_cen : `numpy.ndarray`_, optional
             The spatial position of each slit, with shape (number of
             slits,).  If None, the slit index is used.
-        gpm (`numpy.ndarray`_, optional):
+        gpm : `numpy.ndarray`_, optional
             Boolean array with the same shape as ``spat_flexure``, which is
             True for the slit edges with a measured spatial flexure.  Only
             these edges are used in the fit.  If None, all edges are used.
 
         Returns
         -------
-        `numpy.ndarray`_: The spatial flexure in pixels.  This is a 2D array
-            with the shape (number of slits, 2). spat_flexure[:,0] have the
-            spatial flexure values of the left edges, and spat_flexure[:,1]
-            have the spatial flexure values of the right edges.
+        `numpy.ndarray`_
+            The spatial flexure in pixels.  This is a 2D array with the shape
+            (number of slits, 2). spat_flexure[:,0] have the spatial flexure
+            values of the left edges, and spat_flexure[:,1] have the spatial
+            flexure values of the right edges.
         """
         # NOTE: Imported here to avoid circular imports
         from pypeit.core.flexure import fit_spat_flexure

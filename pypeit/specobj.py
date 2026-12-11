@@ -147,16 +147,22 @@ class SpecObj(datamodel.DataContainer):
                  'S2N': dict(otype=float, descr='Median signal to noise ratio of the extracted spectrum'
                                                 '(OPT if available, otherwise BOX)'),
                  #
-                 'SPEC_FLEXURE_GLOBAL': dict(otype=float, descr='Global shift of the spectrum to correct for spectral'
-                                                              'flexure (pixels). This is based on the sky spectrum at'
-                                                              'the center of the slit'),
-                 'SPEC_FLEXURE_LOCAL': dict(otype=float, descr='Local shift of the spectrum to correct for spectral'
-                                                             'flexure (pixels). This should be a small correction to'
-                                                             'the global value, and is based on the sky spectrum'
-                                                             'extracted near the object'),
-                 'SPEC_FLEXURE_TOTAL': dict(otype=float, descr='Total shift of the spectrum to correct for spectral'
-                                                             'flexure (pixels). This is the sum of the global and'
-                                                             'local SPEC_FLEXURE'),
+                 'SPEC_FLEXURE_GLOBAL': dict(
+                     otype=float, descr='Global shift of the spectrum to correct for spectral '
+                                        'flexure (pixels). This is based on the sky spectrum at '
+                                        'the center of the slit'
+                 ),
+                 'SPEC_FLEXURE_LOCAL': dict(
+                     otype=float, descr='Local shift of the spectrum to correct for spectral '
+                                        'flexure (pixels). This should be a small correction to '
+                                        'the global value, and is based on the sky spectrum '
+                                        'extracted near the object'
+                 ),
+                 'SPEC_FLEXURE_TOTAL': dict(
+                     otype=float, descr='Total shift of the spectrum to correct for spectral '
+                                        'flexure (pixels). This is the sum of the global and '
+                                        'local SPEC_FLEXURE'
+                 ),
                  'VEL_TYPE': dict(otype=str, descr='Type of heliocentric correction (if any)'),
                  'VEL_CORR': dict(otype=float,
                                   descr='Relativistic velocity correction for wavelengths'),
@@ -549,9 +555,9 @@ class SpecObj(datamodel.DataContainer):
                 log.info(
                     f"Applying flexure correction to {attr:s} extraction for object:\n{self.NAME}"
                 )
-                self[attr+'_WAVE'] = flexure.flexure_interp(spec_flexure, self[attr + '_WAVE']).copy()
+                self[attr+'_WAVE'] = flexure.spec_flexure_interp(spec_flexure, self[attr + '_WAVE']).copy()
         # Shift sky spec too
-        twave = flexure.flexure_interp(spec_flexure, sky_spec.wave)
+        twave = flexure.spec_flexure_interp(spec_flexure, sky_spec.wave)
         new_sky = onespec.OneSpec(twave, None, sky_spec.flux)
         # Save - since spectral flexure may have been applied/calculated twice, this needs to be additive
         self.update_spec_flexure(spec_flexure, flex_type='local')

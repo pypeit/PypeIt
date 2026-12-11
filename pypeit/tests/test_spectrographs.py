@@ -363,3 +363,24 @@ def test_ifu_get_datacube_bins_wavelength_axis_first():
         assert xbins.size - 1 == num_slices, \
             f"{spec_name}: get_datacube_bins()[2] should be the {num_slices} slice bins, " \
             f"not the {xbins.size - 1} wavelength bins"
+
+
+def test_keck_lris_long_slit_edge_thresh():
+    # The slit-edge detection threshold of long slits is raised for the red
+    # camera (keck_lris_red and keck_lris_red_mark4), and the defaults are
+    # kept for other spectrographs and for slitmasks
+    expected = {
+        ('keck_lris_red', 'long_1.0'): 1000., ('keck_lris_red', 'mask_A'): 20.,
+        ('keck_lris_red_mark4', 'long_1.0'): 300., ('keck_lris_red_mark4', 'mask_A'): 20.,
+        ('keck_lris_red_orig', 'long_1.0'): 20., ('keck_lris_blue', 'long_1.0'): 15.
+    }
+    for (name, decker), edge_thresh in expected.items():
+        spec = load_spectrograph(name)
+        dispname = '600/10000' if 'red' in name else '600/4000'
+        meta = astropy.table.Table(
+            rows=[(decker, '2,2', dispname, '680', 8926.5)],
+            names=['decker', 'binning', 'dispname', 'dichroic', 'cenwave']
+        )
+        par = spec.config_specific_par(meta)
+        assert par['calibrations']['slitedges']['edge_thresh'] == edge_thresh, \
+            f'{name} with decker {decker} should have edge_thresh = {edge_thresh}'

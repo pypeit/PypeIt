@@ -14,7 +14,6 @@ from pypeit.core.bspline import Knots
 from pypeit.containers.bspline import BSplineContainer
 from pypeit.spectrographs.util import load_spectrograph
 from pypeit.tests.tstutils import data_output_path
-# from pypeitdev.flats.dev_flats import pixelflat
 
 
 def test_flatimages():
@@ -30,9 +29,11 @@ def test_flatimages():
                         pixelflat_spat_bsplines=np.asarray([spat_bspline1, spat_bspline2]),
                         pixelflat_spec_illum=None,
                         pixelflat_spat_flexure=None,
+                        pixelflat_edge_tweak=np.array([[0.4, -0.3], [0., 0.]]),
                         illumflat_raw=tmp,
                         illumflat_spat_bsplines=np.asarray([spat_bspline1, spat_bspline2]),
                         illumflat_spat_flexure=None,
+                        illumflat_edge_tweak=np.array([[0.6, -0.5], [0.1, -0.2]]),
                         spat_id=np.asarray([100, 200]),
                         PYP_SPEC="specname")
 
@@ -60,7 +61,8 @@ def test_flatimages():
                                   _flatImages[key][0].breakpoints), 'illumflat breakpoints changed'
             continue
         if isinstance(instant_dict[key], np.ndarray):
-            assert np.array_equal(flatImages[key],_flatImages[key])
+            assert np.array_equal(flatImages[key],_flatImages[key]), \
+                f'{key} must be unchanged after writing and reading the file'
         else:
             assert flatImages[key] == _flatImages[key]
 
@@ -214,6 +216,12 @@ def test_flatfield_fit_padded_slits(tmp_path):
         'Incorrect tweaked left edges'
     assert np.allclose(np.median(slits.right_tweak - right, axis=0), -inset, atol=0.35), \
         'Incorrect tweaked right edges'
+    # The recorded edge tweak must reproduce the tweaked edges exactly
+    assert np.all(flatField.edge_tweak[:,0] > 0) and np.all(flatField.edge_tweak[:,1] < 0), \
+        'The edges should be tweaked toward the slit center'
+    assert np.array_equal(slits.left_tweak, left + flatField.edge_tweak[None,:,0]) \
+            and np.array_equal(slits.right_tweak, right + flatField.edge_tweak[None,:,1]), \
+        'The tweaked edges must be the initial edges plus the recorded edge tweak'
 
 
 def test_flatfield_fit_touching_slits(tmp_path):
@@ -333,3 +341,95 @@ def test_flatfield_fit_padded_touching_slits(tmp_path):
             pixflat = np.median(flatField.mspixelflat[rows, col.astype(int)])
             assert np.absolute(pixflat - 1) < 0.03, \
                 f'Incorrect pixel flat {inside}-{inside+1} pixels inside the {edge} edge'
+
+
+def _linear_bspline():
+    """A B-spline whose value is its argument, i.e., the spatial coordinate."""
+    x = np.linspace(-0.5, 1.5, 201)
+    bspl = BSplineContainer(x=x, knots=Knots(spacing=0.1), nord=4)
+    bspl.fit(x, x)
+    return bspl
+
+
+def test_fit2illumflat_edge_tweak():
+    # The spatial b-splines of a flat must be evaluated at its own tweaked
+    # edges, even if the tweaked edges of the slits are those of another flat
+    from pypeit.slittrace import SlitTraceSet
+    nspec, nspat = 30, 100
+    left = np.full((nspec, 2), 10.) + np.array([0., 50.])[None, :]
+    right = left + 30.
+    slits = SlitTraceSet(left_init=left, right_init=right, pypeline='MultiSlit', nspat=nspat,
+                         PYP_SPEC='dummy')
+    pixel_tweak = np.array([[0.5, -0.7], [1.2, -0.4]])
+    illum_tweak = np.array([[2.5, -2.1], [3.0, -2.6]])
+    # As left by the last flat that was fit (the illumination flat)
+    slits.init_tweaked()
+    slits.left_tweak += illum_tweak[None,:,0]
+    slits.right_tweak += illum_tweak[None,:,1]
+    bsplines = np.asarray([_linear_bspline(), _linear_bspline()])
+    flats = flatfield.FlatImages(pixelflat_raw=np.ones((nspec, nspat)),
+                                 pixelflat_spat_bsplines=bsplines,
+                                 pixelflat_edge_tweak=pixel_tweak,
+                                 illumflat_raw=np.ones((nspec, nspat)),
+                                 illumflat_spat_bsplines=bsplines,
+                                 illumflat_edge_tweak=illum_tweak,
+                                 PYP_SPEC='dummy', spat_id=slits.spat_id)
+    spat_flexure = np.array([[0.3, 0.6], [0.3, 0.6]])
+    xx = np.arange(nspat)[None, :]
+    for frametype, tweak in [('pixel', pixel_tweak), ('illum', illum_tweak)]:
+        illum = flats.fit2illumflat(slits, frametype=frametype, spat_flexure=spat_flexure)
+        for i in range(slits.nslits):
+            # The spatial coordinate at the tweaked edges of this flat
+            _left = left[:,i,None] + tweak[i,0] + spat_flexure[i,0]
+            _right = right[:,i,None] + tweak[i,1] + spat_flexure[i,1]
+            expected = (xx - _left) / (_right - _left)
+            inside = (expected > 0.05) & (expected < 0.95)
+            assert np.allclose(illum[inside], expected[inside], rtol=0, atol=1e-6), \
+                f'The {frametype}flat b-splines must be evaluated at the {frametype}flat ' \
+                f'tweaked edges of slit {i}'
+    # Without an edge tweak, the tweaked edges of the slits are used, as before
+    flats.illumflat_edge_tweak = None
+    no_tweak = flats.fit2illumflat(slits, frametype='illum', spat_flexure=spat_flexure)
+    flats.illumflat_edge_tweak = illum_tweak
+    assert np.array_equal(no_tweak, illum), \
+        'With the same edges, the result must be identical to using the tweaked edges of the slits'
+
+
+def test_fit2illumflat_finecorr_per_slit():
+    # A slit without a fine correction must not be corrected, and must not
+    # stop the other slits from being corrected
+    from pypeit.core import fitting
+    from pypeit.slittrace import SlitTraceSet
+    nspec, nspat = 30, 100
+    left = np.full((nspec, 2), 10.) + np.array([0., 50.])[None, :]
+    right = left + 30.
+    slits = SlitTraceSet(left_init=left, right_init=right, pypeline='MultiSlit', nspat=nspat,
+                         PYP_SPEC='dummy')
+    rng = np.random.default_rng(2)
+    xfit, yfit = rng.uniform(size=(2, 100))
+
+    def constant_fit(value):
+        return fitting.robust_fit(xfit, np.full(xfit.size, value), [1, 1], x2=yfit,
+                                  function='legendre2d', minx=0., maxx=1., minx2=0., maxx2=1.)
+
+    # The first slit of the illumination flat has no fine correction
+    flats = flatfield.FlatImages(pixelflat_raw=np.ones((nspec, nspat)),
+                                 pixelflat_spat_bsplines=np.asarray([_linear_bspline()] * 2),
+                                 pixelflat_finecorr=np.asarray([constant_fit(0.9)] * 2),
+                                 illumflat_spat_bsplines=np.asarray([_linear_bspline()] * 2),
+                                 illumflat_finecorr=np.asarray([fitting.PypeItFit(None),
+                                                                constant_fit(1.02)]),
+                                 PYP_SPEC='dummy', spat_id=slits.spat_id)
+    finecorr = flats.fit2illumflat(slits, frametype='illum', finecorr=True)
+    slitidx_img = slits.slit_img(use_spatial=False)
+    assert np.all(np.isfinite(finecorr)), 'The fine correction must be finite'
+    assert np.allclose(finecorr[slitidx_img == 0], 1.), \
+        'A slit without a fine correction must not be corrected'
+    assert np.allclose(finecorr[slitidx_img == 1], 1.02), \
+        'The fine correction of the illumination flat must be used for the other slits'
+    # The same if the slit without a fine correction is not the first
+    flats.illumflat_finecorr = flats.illumflat_finecorr[::-1]
+    finecorr = flats.fit2illumflat(slits, frametype='illum', finecorr=True)
+    assert np.allclose(finecorr[slitidx_img == 0], 1.02) \
+            and np.allclose(finecorr[slitidx_img == 1], 1.), \
+        'Each slit must be checked for its own fine correction'

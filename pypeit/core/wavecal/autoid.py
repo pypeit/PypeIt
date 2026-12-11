@@ -604,7 +604,7 @@ def reidentify(spec, spec_arxiv_in, wave_soln_arxiv_in, line_list,
 
         if debug_xcorr:
             plt.close('all')
-            plt.switch_backend('TkAgg')
+            # plt.switch_backend('TkAgg')
             plt.figure(figsize=(14, 6))
             tampl_slit = np.interp(detections, xrng, use_spec)
             plt.plot(xrng, use_spec, color='red', drawstyle='steps-mid', label='input arc',linewidth=1.0, zorder=10)
@@ -688,7 +688,7 @@ def reidentify(spec, spec_arxiv_in, wave_soln_arxiv_in, line_list,
 
     if debug_reid:
         plt.close('all')
-        plt.switch_backend('TkAgg')
+        # plt.switch_backend('TkAgg')
         plt.figure(figsize=(14, 6))
         # Plot a summary of the local x-correlation values for each line on each slit
         for iarxiv in range(narxiv):
@@ -1250,9 +1250,9 @@ def full_template(spec, lamps, par, ok_mask, det, binspectral, nsnippet=2, slit_
         if debug:
             xvals = np.arange(tspec.size)
             plt.close('all')
-            plt.switch_backend('TkAgg')
+            # plt.switch_backend('TkAgg')
 
-            fig, ax = plt.subplots()  # new figure, created under TkAgg
+            fig, ax = plt.subplots()
             ax.plot(xvals, tspec, label='template')
             ax.plot(xvals, np.roll(pad_spec, int(shift_cc)), 'k', label='input')
             ax.legend()

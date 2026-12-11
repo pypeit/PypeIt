@@ -2875,7 +2875,7 @@ def spat_flexure_header(hdr, spat_flexure, index):
     Record the spatial flexure of an input frame in a datacube header.
 
     The mean spatial flexure (in pixels) of all slit edges of the frame is
-    written to the ``SPFLXnnn`` keyword, where ``nnn`` is the (1-based) index
+    written to the ``SPATFnnn`` keyword, where ``nnn`` is the (1-based) index
     of the frame in the list of input frames.  The range of the spatial flexure
     of the slit edges is given in the comment.
 
@@ -2889,7 +2889,7 @@ def spat_flexure_header(hdr, spat_flexure, index):
     index : int
         The (1-based) index of the frame.
     """
-    key = f'SPFLX{index:03d}'
+    key = f'SPATF{index:03d}'
     if spat_flexure is None:
         hdr[key] = (0.0, f'Spat. flexure (pix) of frame {index}: none')
         return
