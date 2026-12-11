@@ -553,7 +553,7 @@ class LBTLUCI1Spectrograph(LBTLUCISpectrograph):
 
         bpm_img = super().bpm(filename, det, shape=shape, msbias=msbias)
 
-        print(f'*** bpm_img has shape {bpm_img.shape}')
+        #print(f'*** bpm_img has shape {bpm_img.shape}')
 
 
         # Load and apply the static BPM from IDL pipeline calibration
@@ -832,7 +832,7 @@ class LBTLUCI2Spectrograph(LBTLUCISpectrograph):
         """
         # Call the base-class method to generate the empty bpm
         bpm_img = super().bpm(filename, det, shape=shape, msbias=msbias)
-        print(f'*** bpm_img has shape {bpm_img.shape}')
+        #print(f'*** bpm_img has shape {bpm_img.shape}')
 
         # Load and apply the static BPM from IDL pipeline calibration
         bpm_file = dataPaths.static_calibs.get_file_path(
