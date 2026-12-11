@@ -40,6 +40,9 @@ Functionality/Performance Improvements and Additions
   method, which compute the parallactic angle (North through East, relative to
   ICRS North) at the exposure midpoint from the pointing, observation time, and
   observatory location, for instruments whose raw headers do not record it.
+  The matching
+  :func:`~pypeit.spectrographs.spectrograph.Spectrograph.compute_airmass`
+  method computes the airmass at the exposure midpoint.
 
 
 Instrument-specific Updates
@@ -48,7 +51,10 @@ Instrument-specific Updates
 - GTC/MAAT: The parallactic angle used for the differential atmospheric
   refraction correction of the datacubes is now computed at the exposure
   midpoint, because the OSIRIS headers do not record it (it was previously set
-  to 0).  The exposure start is taken from ``DATE-OBS``, which matches the
+  to 0).  The airmass is now also computed at the exposure midpoint (the
+  ``AIRMASS`` card is the value at the start of the exposure), except for
+  pointings below the horizon (e.g., calibrations taken with the telescope
+  parked).  The exposure start is taken from ``DATE-OBS``, which matches the
   shutter opening and the ``LST`` card, rather than ``MJD-OBS``.
 
 

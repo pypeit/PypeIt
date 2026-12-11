@@ -218,7 +218,7 @@ class GTCOSIRISPlusSpectrograph(spectrograph.Spectrograph):
                 # compute it (in radians) at the midpoint of the exposure.
                 # The exposure start is taken from DATE-OBS, which matches the
                 # shutter opening (OPENTIME) and the LST card; MJD-OBS is
-                # ~36-37 s later than both.
+                # ~36 s later than both.
                 return self.compute_parangle(headarr, obstime=Time(headarr[0]['DATE-OBS']))
         elif meta_key == 'obstime':
             return Time(headarr[0]['DATE-OBS'])
@@ -596,11 +596,41 @@ class GTCMAATSpectrograph(GTCOSIRISPlusSpectrograph):
 
     def init_meta(self):
         super().init_meta()
+        # The AIRMASS card is recorded at the start of the exposure; compute
+        # the airmass at the midpoint instead (see compound_meta)
+        self.meta['airmass'] = dict(card=None, compound=True)
         self.meta['obstime'] = dict(card=None, compound=True, required=False)
         self.meta['pressure'] = dict(card=None, compound=True, required=False)
         self.meta['temperature'] = dict(card=None, compound=True, required=False)
         self.meta['humidity'] = dict(card=None, compound=True, required=False)
         self.meta['parangle'] = dict(card=None, compound=True, required=False)
+
+    def compound_meta(self, headarr, meta_key):
+        """
+        Methods to generate metadata requiring interpretation of the header
+        data, instead of simply reading the value of a header card.
+
+        Args:
+            headarr (:obj:`list`):
+                List of `astropy.io.fits.Header`_ objects.
+            meta_key (:obj:`str`):
+                Metadata keyword to construct.
+
+        Returns:
+            object: Metadata value read from the header(s).
+        """
+        if meta_key == 'airmass':
+            # Compute the airmass at the midpoint of the exposure, consistent
+            # with the parallactic angle used for the DAR correction.  As for
+            # the parallactic angle, the exposure starts at DATE-OBS.
+            airmass = self.compute_airmass(headarr, obstime=Time(headarr[0]['DATE-OBS']))
+            if np.isnan(airmass):
+                # The pointing is below the horizon; e.g., for calibrations
+                # taken with the telescope parked.  Use the header value.
+                log.debug('Pointing is below the horizon; using the AIRMASS card.')
+                return headarr[0]['AIRMASS']
+            return airmass
+        return super().compound_meta(headarr, meta_key)
 
     @classmethod
     def default_pypeit_par(cls):

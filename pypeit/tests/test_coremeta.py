@@ -107,11 +107,43 @@ def test_gtc_maat_parangle():
     # The parallactic angle is computed from DATE-OBS, at the exposure midpoint
     assert q == pytest.approx(spec.compute_parangle([hdr], obstime=Time(hdr['DATE-OBS'])),
                               abs=1e-12)
-    # GTC rotator angles follow ROTANG = IPA - parangle - 180 deg
-    assert np.rad2deg(q) == pytest.approx(ipa - rotang - 180., abs=0.05)
-    # By default, compute_parangle starts the exposure at MJD-OBS
+    # GTC rotator angles, recorded at the start of the exposure, follow
+    # ROTANG = IPA - parangle - 180 deg (to within 0.16 deg for 134 MAAT
+    # science frames taken in December 2026)
     ra, dec = meta.convert_radec(hdr['RA'], hdr['DEC'])
+    q_start = meta.parallactic_angle(ra, dec, hdr['DATE-OBS'], spec.telescope['longitude'],
+                                     spec.telescope['latitude'], spec.telescope['elevation'])
+    assert np.rad2deg(q_start) == pytest.approx(ipa - rotang - 180., abs=0.1)
+    # By default, compute_parangle starts the exposure at MJD-OBS
     assert spec.compute_parangle([hdr]) == pytest.approx(
         meta.parallactic_angle(ra, dec, hdr['MJD-OBS'], spec.telescope['longitude'],
                                spec.telescope['latitude'], spec.telescope['elevation'],
                                exptime=hdr['EXPTIME']), abs=1e-12)
+
+
+def test_gtc_maat_airmass():
+    # Header cards from a GTC/MAAT frame (0006652087, 2026-10-28)
+    hdr = fits.Header()
+    hdr['RA'] = '21:51:15.193'
+    hdr['DEC'] = '28:50:04.634'
+    hdr['DATE-OBS'] = '2026-10-28T21:15:03.011'
+    hdr['MJD-OBS'] = 61341.8858732278
+    hdr['EXPTIME'] = 100.
+    hdr['AIRMASS'] = 1.0116837099122
+    spec = load_spectrograph('gtc_maat')
+    ra, dec = meta.convert_radec(hdr['RA'], hdr['DEC'])
+    loc = (spec.telescope['longitude'], spec.telescope['latitude'],
+           spec.telescope['elevation'])
+    # The airmass is computed from DATE-OBS, at the exposure midpoint
+    airmass = spec.get_meta_value([hdr], 'airmass')
+    assert airmass == pytest.approx(
+        meta.airmass(ra, dec, hdr['DATE-OBS'], *loc, exptime=hdr['EXPTIME']), abs=1e-12)
+    assert airmass == pytest.approx(spec.compute_airmass([hdr], obstime=hdr['DATE-OBS']),
+                                    abs=1e-12)
+    # The AIRMASS card is the value at the start of the exposure
+    assert meta.airmass(ra, dec, hdr['DATE-OBS'], *loc) == pytest.approx(hdr['AIRMASS'],
+                                                                         abs=0.01)
+    # If the pointing is below the horizon (e.g. calibrations taken with the
+    # telescope parked), the AIRMASS card is used
+    hdr['DEC'] = '-80:00:00'
+    assert spec.get_meta_value([hdr], 'airmass') == hdr['AIRMASS']

@@ -1974,15 +1974,68 @@ class Spectrograph:
             midpoint of the exposure in radians, in the range
             :math:`[-\\pi, \\pi)`.
         """
+        ra, dec, obstime, exptime = self._exposure_pointing(headarr, obstime=obstime)
+        return meta.parallactic_angle(ra, dec, obstime, self.telescope['longitude'],
+                                      self.telescope['latitude'],
+                                      self.telescope['elevation'], exptime=exptime)
+
+    def compute_airmass(self, headarr, obstime=None):
+        """
+        Compute the airmass at the midpoint of an exposure.
+
+        This is intended for spectrographs whose raw headers do not record
+        the airmass, or record it only at the start of the exposure; e.g., it
+        can be called by the
+        :func:`~pypeit.spectrographs.spectrograph.Spectrograph.compound_meta`
+        method of any derived class to construct the ``airmass`` metadata.
+        The headers are read and the observatory location is set as for
+        :func:`~pypeit.spectrographs.spectrograph.Spectrograph.compute_parangle`.
+        See :func:`~pypeit.core.meta.airmass`.
+
+        Args:
+            headarr (:obj:`list`):
+                List of `astropy.io.fits.Header`_ objects for the raw frame.
+            obstime (:obj:`float`, :obj:`str`, or `astropy.time.Time`_, optional):
+                UT of the *start* of the exposure, used instead of the
+                ``mjd`` metadata; see
+                :func:`~pypeit.spectrographs.spectrograph.Spectrograph.compute_parangle`.
+
+        Returns:
+            :obj:`float`: The airmass at the midpoint of the exposure, or
+            `numpy.nan` if the pointing is below the horizon.
+        """
+        ra, dec, obstime, exptime = self._exposure_pointing(headarr, obstime=obstime)
+        return meta.airmass(ra, dec, obstime, self.telescope['longitude'],
+                            self.telescope['latitude'], self.telescope['elevation'],
+                            exptime=exptime)
+
+    def _exposure_pointing(self, headarr, obstime=None):
+        """
+        Read the pointing, start time, and exposure time of a raw frame.
+
+        Used by
+        :func:`~pypeit.spectrographs.spectrograph.Spectrograph.compute_parangle`
+        and
+        :func:`~pypeit.spectrographs.spectrograph.Spectrograph.compute_airmass`.
+
+        Args:
+            headarr (:obj:`list`):
+                List of `astropy.io.fits.Header`_ objects for the raw frame.
+            obstime (:obj:`float`, :obj:`str`, or `astropy.time.Time`_, optional):
+                UT of the start of the exposure.  If None, the ``mjd``
+                metadata is used.
+
+        Returns:
+            :obj:`tuple`: The RA and Dec (decimal degrees), the start of the
+            exposure, and the exposure time (s).
+        """
         self._check_telescope()
         ra = self.get_meta_value(headarr, 'ra', required=True)
         dec = self.get_meta_value(headarr, 'dec', required=True)
         exptime = self.get_meta_value(headarr, 'exptime', required=True)
         if obstime is None:
             obstime = self.get_meta_value(headarr, 'mjd', required=True)
-        return meta.parallactic_angle(ra, dec, obstime, self.telescope['longitude'],
-                                      self.telescope['latitude'],
-                                      self.telescope['elevation'], exptime=exptime)
+        return ra, dec, obstime, exptime
 
     def get_wcs(self, hdr, slits, platescale, wave0, dwv, spatial_scale=None):
         """
