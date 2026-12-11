@@ -23,13 +23,39 @@ Dependency Changes
 Functionality/Performance Improvements and Additions
 ----------------------------------------------------
 
-- placeholder
+- For fixed-format echelle spectrographs that do not provide archived order
+  widths, ``[calibrations][[slitedges]] add_missed_orders`` now predicts the
+  width of each missed order from a fit to the widths of the matched orders.
+  Previously, missed orders could only be added for spectrographs that define
+  archived order widths, which only Keck/ESI did.
+- Edge tracing for fixed-format echelle spectrographs now raises an error when
+  none of the traced slits match the expected orders.  The message suggests
+  setting ``[calibrations][[slitedges]] order_offset`` or increasing
+  ``[calibrations][[slitedges]] order_match``.
+- Added the ``skip_objfind`` parameter (``[reduce][[findobj]]``), which skips
+  object finding, and the chi-squared statistics saved in the spec2d file, for
+  reductions that skip extraction (e.g., IFU data that are combined into
+  datacubes).
+- Vectorised the construction of the alignment splines used by
+  ``pypeit_coadd_datacube`` (:class:`~pypeit.alignframe.AlignmentSplines`).
+  The results are the same (to within rounding errors), and the splines are
+  built ~40 times faster.
+- Added :func:`~pypeit.utils.interp1d_rows`, which linearly interpolates (and
+  extrapolates) every row of a 2D array at once, giving the same result (to
+  within rounding errors) as applying ``scipy.interpolate.interp1d`` to each
+  row.
 
 
 Instrument-specific Updates
 ---------------------------
 
-- placeholder
+- MMT/Binospec IFU: The ``RA`` and ``DEC`` of each science fiber in the
+  ``spec1d`` files are now set to the position of the fiber on the sky.
+  ``pypeit_binospec_ifu_extract`` uses them to place the fibers.
+- APF/Levy now sets ``[calibrations][[slitedges]] order_match = 0.003`` and
+  ``[calibrations][[slitedges]] add_missed_orders = True`` by default, so
+  orders that are not detected (e.g., the faint bluest orders) are inserted at
+  their archived positions.
 
 
 Script Changes
@@ -41,17 +67,42 @@ Script Changes
 Testing
 -------
 
-- placeholder
+- Added a unit test for 1D position matching when the measured positions are
+  shifted relative to the nominal positions.
 
 
 Under-the-hood Improvements
 ---------------------------
 
-- placeholder
+- Added an ``order_spat_width`` property to the base ``Spectrograph`` class,
+  which returns None.  Fixed-format echelle spectrographs can override it to
+  provide archived order widths for orders inserted by
+  ``[calibrations][[slitedges]] add_missed_orders``; currently only Keck/ESI
+  does.
 
 
 Bug Fixes
 ---------
 
-- placeholder
+- MMT/Binospec IFU: Fixed the spatial scale of the fiber positions, which was 3
+  times too large.  This changes the dimensions and WCS of all Binospec IFU
+  datacubes, the fiber coordinates used by ``pypeit_binospec_ifu_extract``, and
+  the fibers excluded by the ``sci_exclude_radius`` parameter.  Any value of
+  this parameter that was adjusted to the previous scale should be divided by 3.
+- MMT/Binospec: The position angle (``POSANG``) is now written to the headers of
+  the ``spec1d`` and ``spec2d`` files for all modes.  It was missing because the
+  card is not in the primary header of the raw frames.  For the IFU, this meant
+  that datacubes were not rotated to the position angle; existing IFU data must
+  be re-reduced to correct this.  Longslit and multislit results are unaffected.
+- MMT/Binospec IFU: The reference pixel of the datacube WCS is now at the center
+  of the fiber layout, instead of half the number of pixels along each axis.
+- 1D position matching (used, e.g., to identify echelle orders) now applies
+  the matching tolerance before the assignment.  Previously, when the detected
+  positions were shifted relative to the expected positions (orders missing at
+  one end of the detector and extra orders detected at the other), the forced
+  one-to-one match could assign orders out of sequence.
+- Missed echelle orders added by ``[calibrations][[slitedges]]
+  add_missed_orders`` are now placed correctly.  The measured offset from the
+  archived order positions is now subtracted instead of added, and any
+  user-provided ``[calibrations][[slitedges]] order_offset`` is now included.
 
