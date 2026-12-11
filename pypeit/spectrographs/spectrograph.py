@@ -2324,6 +2324,26 @@ class Spectrograph:
         return None
 
     @property
+    def order_spat_width(self):
+        """
+        Return the expected spatial width of each echelle order.
+
+        This is only used for fixed-format echelle spectrographs, to set the
+        width of orders inserted by ``add_missed_orders``.  If None (the
+        default), the widths of missed orders are instead predicted from a fit
+        to the widths of the detected orders.
+
+        Returns
+        -------
+        :class:`numpy.ndarray`, None
+            The width of each order, measured at the same location and in the
+            same normalized units (0-1) as :attr:`order_spat_pos`.  The length
+            of the array must match :attr:`norders`.  None if the spectrograph
+            does not provide archived order widths.
+        """
+        return None
+
+    @property
     def orders(self):
         """
         Return the order number for each echelle order.
