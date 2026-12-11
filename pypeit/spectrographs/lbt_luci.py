@@ -347,8 +347,7 @@ class LBTLUCI1Spectrograph(LBTLUCISpectrograph):
             numamplifiers=1,
             gain=np.atleast_1d(2.21),
             ronoise=ronoise,  # variable populated from readmode meta above
-            #datasec=np.atleast_1d('[5:2044,5:2044]'), temporary - use mask
-            datasec=np.atleast_1d('[0:2048,0:2048]'),
+            datasec=np.atleast_1d('[5:2044,5:2044]'),
             # For Luci the first 4 pixels on each side can
             # technically be used for as a biassec. This is not
             # included here.
