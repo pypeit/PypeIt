@@ -28,6 +28,8 @@ def test_flatimages():
                         pixelflat_model=None,
                         pixelflat_spat_bsplines=np.asarray([spat_bspline1, spat_bspline2]),
                         pixelflat_spec_illum=None,
+                        pixelflat_spec_illum_wave=np.linspace(4000., 5000., 11),
+                        pixelflat_spec_illum_scale=np.ones((2, 2, 11)),
                         pixelflat_spat_flexure=None,
                         illumflat_raw=tmp,
                         illumflat_spat_bsplines=np.asarray([spat_bspline1, spat_bspline2]),
@@ -118,45 +120,193 @@ def test_load_pixflat_preserves_calib_key(tmp_path):
 
 
 
-def test_flatfield_spec_illum_flexure():
-    # The relative spectral illumination is defined on the slits of the pixel
-    # flat, and must be remapped to the spatial flexure of the frame
-    from pypeit.core import flexure
-    from pypeit.images.rawimage import RawImage
-    from pypeit.par.pypeitpar import ProcessImagesPar
+def _spec_illum_slits():
+    """
+    Two slits, and the curves of their relative spectral illumination (one
+    iteration, linear in wavelength, so that their interpolation is exact).
+    """
     from pypeit.slittrace import SlitTraceSet
     nspec, nspat = 40, 80
     left = np.full((nspec, 2), 8.) + np.array([0., 35.])[None, :]
     right = left + 28.
     slits = SlitTraceSet(left_init=left, right_init=right, pypeline='SlicerIFU', nspat=nspat,
                          PYP_SPEC='dummy')
-    flat_spat_flexure = np.full((2, 2), 0.4)
-    sci_spat_flexure = np.array([[2.2, 2.6], [1.8, 2.0]])
-    # A different spectral illumination for each slit, varying across the slit
-    spec_illum = np.ones((nspec, nspat))
+    wave = np.linspace(3900., 4700., 50)
+    scale = np.array([[1.2 + 2e-4 * (wave - 4000.), 0.9 - 1e-4 * (wave - 4000.)]])
+    return slits, wave, scale
+
+
+def _spec_illum_expected(slits, spat_flexure, slit_value):
+    """
+    Image with the value of ``slit_value(slit_idx, spec)`` on the pixels of
+    each slit (at the given spatial flexure), and 1 elsewhere.
+    """
     slitidx_img = slits.slit_img(
-        pad=0, initial=True, spat_flexure=flat_spat_flexure, use_spatial=False
+        pad=0, initial=True, spat_flexure=spat_flexure, use_spatial=False
     )
+    img = np.ones((slits.nspec, slits.nspat))
     for slit_idx in range(slits.nslits):
         spec, spat = np.where(slitidx_img == slit_idx)
-        spec_illum[spec, spat] = 1.2 + 0.3 * slit_idx + 0.002 * spat
-    flatimages = flatfield.FlatImages(pixelflat_norm=np.ones((nspec, nspat)),
-                                      pixelflat_spec_illum=spec_illum,
-                                      pixelflat_spat_flexure=flat_spat_flexure,
-                                      PYP_SPEC='dummy', spat_id=slits.spat_id)
-    # Build a minimal processed image (without reading a raw file)
+        img[spec, spat] = slit_value(slit_idx, spec)
+    return img
+
+
+def _spec_illum_rawimage(sci_spat_flexure):
+    """
+    A minimal image to be flat fielded (without reading a raw file).
+    """
+    from pypeit.images.rawimage import RawImage
+    from pypeit.par.pypeitpar import ProcessImagesPar
     raw = object.__new__(RawImage)
     raw.par = ProcessImagesPar(use_overscan=False, use_illumflat=False, use_specillum=True)
     raw.steps = dict(flatfield=False)
     raw.nimg = 1
-    raw.image = np.ones((1, nspec, nspat))
+    raw.image = np.ones((1, 40, 80))
     raw.spat_flexure = sci_spat_flexure
-    raw.flatfield(flatimages, slits=slits)
-    expected = flexure.spat_flexure_remap(spec_illum, slits, spat_flexure=sci_spat_flexure,
-                                          src_spat_flexure=flat_spat_flexure, initial=True)
-    assert not np.array_equal(expected, spec_illum), 'Test requires a change of flexure'
-    assert np.allclose(raw.image[0] * expected, 1.), \
-        'The spectral illumination should be applied at the spatial flexure of the frame'
+    return raw
+
+
+def test_flatfield_spec_illum_flexure():
+    # The relative spectral illumination is evaluated from its curves at the
+    # wavelengths of the frame, i.e., on the slits of the frame at its own
+    # spatial flexure.  No image is resampled.
+    from types import SimpleNamespace
+    slits, wave, scale = _spec_illum_slits()
+    flat_spat_flexure = np.full((2, 2), 0.4)
+    sci_spat_flexure = np.array([[2.2, 2.6], [1.8, 2.0]])
+    # The wavelength of a pixel depends on its slit and spectral row; the
+    # tilts are the spectral row
+    wave_of = lambda slit_idx, spec: 4000. + 10. * spec + 30. * slit_idx
+    wavetilts = SimpleNamespace(
+        fit2tiltimg=lambda slitmask, spat_flexure=None:
+            np.tile(np.arange(slits.nspec, dtype=float)[:, None], (1, slits.nspat))
+    )
+    wv_calib = SimpleNamespace(
+        build_waveimg=lambda tilts, _slits, spat_flexure=None: _spec_illum_expected(
+            _slits, spat_flexure, lambda i, spec: wave_of(i, tilts[spec, 0])
+        )
+    )
+    # The relative spectral illumination of each slit at the wavelength of a pixel
+    illum_of = lambda slit_idx, spec: np.interp(wave_of(slit_idx, spec), wave, scale[0, slit_idx])
+    flat_spec_illum = _spec_illum_expected(slits, flat_spat_flexure, illum_of)
+    flatimages = flatfield.FlatImages(pixelflat_norm=np.ones((slits.nspec, slits.nspat)),
+                                      pixelflat_spec_illum=flat_spec_illum,
+                                      pixelflat_spec_illum_wave=wave,
+                                      pixelflat_spec_illum_scale=scale,
+                                      pixelflat_spat_flexure=flat_spat_flexure,
+                                      PYP_SPEC='dummy', spat_id=slits.spat_id)
+    # The curves reproduce the image of the pixel flat
+    flat_waveimg = wv_calib.build_waveimg(
+        wavetilts.fit2tiltimg(None), slits, spat_flexure=flat_spat_flexure
+    )
+    assert np.allclose(
+        flatimages.fit2specillum(slits, flat_waveimg, spat_flexure=flat_spat_flexure),
+        flat_spec_illum, rtol=1e-12, atol=0
+    ), 'The curves should reproduce the relative spectral illumination of the pixel flat'
+    raw = _spec_illum_rawimage(sci_spat_flexure)
+    raw.flatfield(flatimages, slits=slits, wavetilts=wavetilts, wv_calib=wv_calib)
+    expected = _spec_illum_expected(slits, sci_spat_flexure, illum_of)
+    assert not np.array_equal(expected, flat_spec_illum), 'Test requires a change of flexure'
+    assert np.allclose(raw.image[0] * expected, 1., rtol=1e-12, atol=0), \
+        'The spectral illumination should be evaluated at the spatial flexure of the frame'
+
+
+def test_flatfield_spec_illum_same_flexure():
+    # A frame with the same spatial flexure as the pixel flat uses its image
+    # directly, without constructing the wavelength image of the frame
+    from types import SimpleNamespace
+    slits, wave, scale = _spec_illum_slits()
+    flat_spat_flexure = np.full((2, 2), 0.4)
+    flat_spec_illum = np.linspace(0.8, 1.2, slits.nspec * slits.nspat).reshape(
+        slits.nspec, slits.nspat
+    )
+    flatimages = flatfield.FlatImages(pixelflat_norm=np.ones((slits.nspec, slits.nspat)),
+                                      pixelflat_spec_illum=flat_spec_illum,
+                                      pixelflat_spec_illum_wave=wave,
+                                      pixelflat_spec_illum_scale=scale,
+                                      pixelflat_spat_flexure=flat_spat_flexure,
+                                      PYP_SPEC='dummy', spat_id=slits.spat_id)
+
+    def _fail(*args, **kwargs):
+        raise AssertionError('The wavelength image should not be constructed')
+
+    tilts_stub = SimpleNamespace(fit2tiltimg=_fail)
+    wvcalib_stub = SimpleNamespace(build_waveimg=_fail)
+    raw = _spec_illum_rawimage(flat_spat_flexure.copy())
+    raw.flatfield(flatimages, slits=slits, wavetilts=tilts_stub, wv_calib=wvcalib_stub)
+    assert np.array_equal(raw.image[0], 1. / flat_spec_illum), \
+        'The image of the pixel flat should be applied for the same spatial flexure'
+    # No spatial flexure for either frame
+    flatimages.pixelflat_spat_flexure = None
+    raw = _spec_illum_rawimage(None)
+    raw.flatfield(flatimages, slits=slits, wavetilts=tilts_stub, wv_calib=wvcalib_stub)
+    assert np.array_equal(raw.image[0], 1. / flat_spec_illum), \
+        'The image of the pixel flat should be applied if neither flexure is determined'
+
+
+def test_flatfield_spec_illum_no_tilts(caplog):
+    # Without the tilts, the relative spectral illumination cannot be
+    # evaluated at the spatial flexure of the frame: the image of the pixel
+    # flat is applied, with a warning
+    slits, wave, scale = _spec_illum_slits()
+    flat_spec_illum = np.full((slits.nspec, slits.nspat), 1.25)
+    flatimages = flatfield.FlatImages(pixelflat_norm=np.ones((slits.nspec, slits.nspat)),
+                                      pixelflat_spec_illum=flat_spec_illum,
+                                      pixelflat_spec_illum_wave=wave,
+                                      pixelflat_spec_illum_scale=scale,
+                                      pixelflat_spat_flexure=None,
+                                      PYP_SPEC='dummy', spat_id=slits.spat_id)
+    raw = _spec_illum_rawimage(np.full((2, 2), 1.5))
+    with caplog.at_level('WARNING', logger='pypeit'):
+        raw.flatfield(flatimages, slits=slits)
+    assert np.array_equal(raw.image[0], 1. / flat_spec_illum), \
+        'The image of the pixel flat should be applied without the tilts'
+    assert any('cannot be evaluated' in m for m in caplog.messages), \
+        'A warning should be printed if the flexures differ and the tilts are not provided'
+
+
+def test_illum_profile_spectral_curves():
+    # The relative spectral illumination image is constructed from curves that
+    # can be evaluated at the wavelengths of any frame
+    from pypeit.slittrace import SlitTraceSet
+    nspec, nspat = 300, 100
+    left = np.full((nspec, 3), 5.) + np.array([0., 32., 64.])[None, :]
+    slits = SlitTraceSet(left_init=left, right_init=left + 26., pypeline='SlicerIFU',
+                         nspat=nspat, PYP_SPEC='dummy')
+    slitidx_img = slits.slit_img(pad=0, initial=True, use_spatial=False)
+    spec = np.tile(np.arange(nspec, dtype=float)[:, None], (1, nspat))
+    # Each slit covers a slightly different wavelength range, and has a
+    # different relative throughput
+    waveimg = np.zeros((nspec, nspat))
+    rawimg = np.zeros((nspec, nspat))
+    for slit_idx in range(slits.nslits):
+        onslit = slitidx_img == slit_idx
+        waveimg[onslit] = 4000. + 3. * spec[onslit] + 20. * slit_idx
+        throughput = 1. + 0.1 * (slit_idx - 1) * (waveimg[onslit] - 4400.) / 500.
+        rawimg[onslit] = 1e3 * (1.2 + np.sin(waveimg[onslit] / 150.)) * throughput
+    scale_img, wave, scale = flatfield.illum_profile_spectral(
+        rawimg, waveimg, slits, slit_illum_ref_idx=1, smooth_npix=10, trim=2
+    )
+    assert scale.ndim == 3 and scale.shape[1:] == (slits.nslits, wave.size), \
+        'The curves should have shape (niter, nslits, nwave)'
+    assert np.all(scale[:, 1] == 1.), 'The curves of the reference slit should be 1'
+    assert np.array_equal(
+        flatfield.spec_illum_image(
+            waveimg, slits.slit_img(pad=0, initial=True), slits.spat_id, wave, scale
+        ),
+        scale_img
+    ), 'The image should be constructed from the curves'
+    flatimages = flatfield.FlatImages(pixelflat_spec_illum_wave=wave,
+                                      pixelflat_spec_illum_scale=scale, spat_id=slits.spat_id)
+    assert np.array_equal(flatimages.fit2specillum(slits, waveimg), scale_img), \
+        'The curves should reproduce the image at the wavelengths of the pixel flat'
+    # The relative throughput is recovered (away from the ends of the spectra)
+    mid = (spec > 30) & (spec < nspec - 30)
+    for slit_idx in [0, 2]:
+        onslit = (slitidx_img == slit_idx) & mid
+        throughput = 1. + 0.1 * (slit_idx - 1) * (waveimg[onslit] - 4400.) / 500.
+        assert np.allclose(scale_img[onslit], throughput, rtol=0.02), \
+            f'The relative throughput of slit {slit_idx} should be recovered'
 
 
 def test_flatfield_fit_padded_slits(tmp_path):

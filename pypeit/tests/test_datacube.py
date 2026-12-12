@@ -1038,11 +1038,27 @@ def _build_synthetic_single_exposure_cube():
 
 
 
+def _shift_slit_pixels(img, slits, spat_flexure):
+    """
+    Shift the pixels of each slit of an image by the spatial flexure of the
+    slit, which must be an integer number of pixels, the same for both edges.
+    Pixels that are not on a shifted slit keep their values.
+    """
+    shift = spat_flexure[:, 0].astype(int)
+    slitidx_img = slits.slit_img(
+        pad=0, initial=True, spat_flexure=spat_flexure, use_spatial=False
+    )
+    shifted = img.copy()
+    for slit_idx in range(slits.nslits):
+        spec, spat = np.where(slitidx_img == slit_idx)
+        shifted[spec, spat] = img[spec, spat - shift[slit_idx]]
+    return shifted
+
+
 def test_generate_cube_subpixel_slit_dependent_flexure():
     """A different spatial flexure for each slit (including a negative shift)
     must reproduce the datacube built without flexure: the flux at the slice
     edges is conserved, and the RA/Dec of each pixel is unchanged."""
-    from pypeit.core import flexure
     slits, tilts, astrom_trans, sciImg, ivarImg, wghtImg, waveImg, wave0, dwv, bright, faint = \
         _make_synthetic_three_slit_detector()
     frame_wcs = _make_synthetic_frame_wcs(150.0, 10.0, wave0, dwv)
@@ -1066,11 +1082,10 @@ def test_generate_cube_subpixel_slit_dependent_flexure():
         astrom_trans, None, 0.0, 0.0, **subpix)[0]
 
     # Each slit is shifted by a different (integer) number of pixels.  The
-    # frame is constructed by remapping the reference images to the shifted
-    # slits, which is exact for integer shifts.
+    # frame is constructed by shifting the pixels of each slit of the reference
+    # images, which is exact for integer shifts.
     spat_flexure = np.array([[2., 2.], [-1., -1.], [1., 1.]])
-    remap = lambda img: flexure.spat_flexure_remap(img, slits, spat_flexure=spat_flexure,
-                                                   initial=True)
+    remap = lambda img: _shift_slit_pixels(img, slits, spat_flexure)
     gpm_flex = slits.slit_img(pad=0, spat_flexure=spat_flexure)
     gpm_flex[gpm_flex < 0] = 0
     tilts_flex = remap(tilts)
@@ -1821,41 +1836,118 @@ def test_resample_spec_to_grid_masked_native_pixels_drop_out():
         "utils.inverse of zero ivar should be zero"
 
 
-def test_remap_frame_image():
-    # A sky (or scale-correction) image from another frame is remapped to the
-    # slits of the science frame, accounting for the spatial flexure of both
+def _check_spat_flexure_args():
+    """
+    Science frame and coadd3d namespace for the tests of
+    :func:`~pypeit.coadd3d.CoAdd3D.check_spat_flexure`.
+    """
     from types import SimpleNamespace
-    from pypeit.core import flexure
+    from pypeit.par.pypeitpar import CubePar
     nspec, nspat = 50, 100
     left = np.full((nspec, 2), 10.) + np.array([0., 45.])[None, :]
     right = left + 35.
     slits = slittrace.SlitTraceSet(left_init=left, right_init=right, pypeline='SlicerIFU',
                                    nspat=nspat, PYP_SPEC='dummy')
-    sci_spat_flexure = np.full((2, 2), 1.5)
-    sky_spat_flexure = np.full((2, 2), -0.5)
+    sci_spat_flexure = np.array([[1.5, 1.5], [1.6, 1.7]])
     spec2DObj = SimpleNamespace(slits=slits, sci_spat_flexure=sci_spat_flexure)
-    coadd = SimpleNamespace(initial_slits=True)
-    sky = np.tile(np.arange(nspat, dtype=float), (nspec, 1))
-    remap = SlicerIFUCoAdd3D.remap_frame_image(
-        coadd, sky, spec2DObj, slits, sky_spat_flexure, 'sky'
+    coadd = SimpleNamespace(initial_slits=True, cubepar=CubePar())
+    return coadd, spec2DObj
+
+
+def test_check_spat_flexure_within_tolerance(caplog):
+    # An image from another frame (e.g., a sky frame) is applied to the science
+    # frame pixel by pixel.  A difference in spatial flexure within the
+    # tolerance is accepted, with a warning that gives the largest difference.
+    coadd, spec2DObj = _check_spat_flexure_args()
+    slits = spec2DObj.slits
+    sky_spat_flexure = spec2DObj.sci_spat_flexure + np.array([[0., 0.1], [-0.15, 0.]])
+    with caplog.at_level('WARNING', logger='pypeit'):
+        SlicerIFUCoAdd3D.check_spat_flexure(
+            coadd, spec2DObj, slits, sky_spat_flexure, 'sky', 'spec2d_sky.fits', 'skysub_frame'
+        )
+    assert any('differ by up to 0.150 pixels' in m for m in caplog.messages), \
+        'A warning should give the largest difference between the slit edges'
+    assert any('1.500 to 1.700 pixels' in m for m in caplog.messages), \
+        'The warning should give the spatial flexure of the science frame'
+    # Identical slit edges: no warning
+    caplog.clear()
+    with caplog.at_level('WARNING', logger='pypeit'):
+        SlicerIFUCoAdd3D.check_spat_flexure(
+            coadd, spec2DObj, slits, spec2DObj.sci_spat_flexure.copy(), 'sky',
+            'spec2d_sky.fits', 'skysub_frame'
+        )
+    assert len(caplog.messages) == 0, 'No warning should be printed for the same spatial flexure'
+    # The flexure can also be included in the slit edges of the other frame
+    sky_slits = slittrace.SlitTraceSet(
+        left_init=slits.left_init + spec2DObj.sci_spat_flexure[None, :, 0],
+        right_init=slits.right_init + spec2DObj.sci_spat_flexure[None, :, 1],
+        pypeline='SlicerIFU', nspat=slits.nspat, PYP_SPEC='dummy'
     )
-    expected = flexure.spat_flexure_remap(
-        sky, slits, spat_flexure=sci_spat_flexure, src_spat_flexure=sky_spat_flexure
-    )
-    assert np.array_equal(remap, expected), 'Incorrect remapping'
-    # A uniform shift of the slits: the pixels in the interior of the slits are
-    # shifted by the relative flexure (sky - science = -2 pixels)
-    onslit = slits.slit_img(pad=0, initial=True, spat_flexure=sci_spat_flexure) != -1
-    onslit &= np.roll(onslit, 2, axis=1) & np.roll(onslit, -2, axis=1)
-    assert np.allclose((remap - sky)[onslit], -2.), 'Incorrect remapping for a uniform shift'
-    # Single values (e.g. no sky subtraction) are not changed
-    assert np.array_equal(SlicerIFUCoAdd3D.remap_frame_image(coadd, np.array([0.]), spec2DObj,
-                                                             slits, sky_spat_flexure, 'sky'), [0.])
-    # Frames with different slits cannot be remapped, and the image is returned unchanged
-    slits3 = slittrace.SlitTraceSet(left_init=np.tile(left[:, :1], (1, 3)) + [0., 30., 60.],
-                                    right_init=np.tile(left[:, :1], (1, 3)) + [25., 55., 85.],
-                                    pypeline='SlicerIFU', nspat=nspat, PYP_SPEC='dummy')
-    assert SlicerIFUCoAdd3D.remap_frame_image(coadd, sky, spec2DObj, slits3, None, 'sky') is sky
+    with caplog.at_level('WARNING', logger='pypeit'):
+        SlicerIFUCoAdd3D.check_spat_flexure(
+            coadd, spec2DObj, sky_slits, None, 'sky', 'spec2d_sky.fits', 'skysub_frame'
+        )
+    assert len(caplog.messages) == 0, 'The slit edges, including the flexure, should be compared'
+
+
+def test_check_spat_flexure_exceeds_tolerance(caplog):
+    # A difference in spatial flexure larger than the tolerance raises an
+    # error that explains how to accept it
+    coadd, spec2DObj = _check_spat_flexure_args()
+    slits = spec2DObj.slits
+    with pytest.raises(PypeItError) as excinfo:
+        SlicerIFUCoAdd3D.check_spat_flexure(
+            coadd, spec2DObj, slits, None, 'scale correction', 'spec2d_scale.fits', 'scale_corr'
+        )
+    msg = str(excinfo.value)
+    assert 'differ by up to 1.700 pixels' in msg, 'The error should give the largest difference'
+    assert 'tolerance of 0.2 pixels' in msg, 'The error should give the tolerance'
+    assert 'not determined' in msg, 'The error should give the spatial flexure of both frames'
+    assert 'spat_flexure_tol = 1.700' in msg, 'The error should say how to accept the difference'
+    assert 'scale_corr = image' in msg, 'The error should give the alternative'
+    # The tolerance given in the error message accepts the difference, with a
+    # warning
+    coadd.cubepar['spat_flexure_tol'] = float(msg.split('spat_flexure_tol = ')[1].split()[0])
+    with caplog.at_level('WARNING', logger='pypeit'):
+        SlicerIFUCoAdd3D.check_spat_flexure(
+            coadd, spec2DObj, slits, None, 'scale correction', 'spec2d_scale.fits', 'scale_corr'
+        )
+    assert any('within the tolerance of 1.7 pixels' in m for m in caplog.messages), \
+        'A difference equal to the tolerance should be accepted with a warning'
+
+
+def test_check_spat_flexure_different_slits(caplog):
+    # Frames with different slits cannot be compared, and a warning is printed
+    coadd, spec2DObj = _check_spat_flexure_args()
+    left = spec2DObj.slits.left_init[:, :1]
+    slits3 = slittrace.SlitTraceSet(left_init=np.tile(left, (1, 3)) + [0., 30., 60.],
+                                    right_init=np.tile(left, (1, 3)) + [25., 55., 85.],
+                                    pypeline='SlicerIFU', nspat=spec2DObj.slits.nspat,
+                                    PYP_SPEC='dummy')
+    with caplog.at_level('WARNING', logger='pypeit'):
+        SlicerIFUCoAdd3D.check_spat_flexure(
+            coadd, spec2DObj, slits3, None, 'sky', 'spec2d_sky.fits', 'skysub_frame'
+        )
+    assert any('do not match' in m for m in caplog.messages), \
+        'A warning should be printed for frames with different slits'
+
+
+def test_add_grating_corr_requires_waveimg(tmp_path):
+    # The grating correction uses the wavelength image of the pixel flat, and
+    # an old Flat file without it must be regenerated
+    from types import SimpleNamespace
+    from pypeit import flatfield
+    nspec, nspat = 50, 100
+    left = np.full((nspec, 1), 10.)
+    slits = slittrace.SlitTraceSet(left_init=left, right_init=left + 35., pypeline='SlicerIFU',
+                                   nspat=nspat, PYP_SPEC='dummy')
+    flatimages = flatfield.FlatImages(pixelflat_raw=np.ones((nspec, nspat)),
+                                      PYP_SPEC='dummy', spat_id=slits.spat_id)
+    flatimages.set_paths(tmp_path, 'A', '1', 'DET01')
+    flatimages.to_file()
+    coadd = SimpleNamespace(flat_splines={}, chk_version=True)
+    with pytest.raises(PypeItError, match='wavelength image'):
+        SlicerIFUCoAdd3D.add_grating_corr(coadd, flatimages.get_path(), slits)
 
 
 def test_spat_flexure_header(tmp_path):

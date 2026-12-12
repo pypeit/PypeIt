@@ -358,6 +358,9 @@ def process_one_det(spectrograph, fitstbl, par, frames:list,
         flatimages=caliBrate.flatimages,
         slits=caliBrate.slits,  # For flexure correction
         manual_spat_flexure=fitstbl.get_shifts(frames),
+        # For the relative spectral illumination at the spatial flexure of
+        # each frame
+        wavetilts=caliBrate.wavetilts, wv_calib=caliBrate.wv_calib,
         ignore_saturation=False)
 
     # get no bkg subtracted sciImg to generate a global sky model without bkg subtraction.
@@ -381,6 +384,8 @@ def process_one_det(spectrograph, fitstbl, par, frames:list,
                                                 flatimages=caliBrate.flatimages,
                                                 slits=caliBrate.slits,
                                                 manual_spat_flexure=fitstbl.get_shifts(bg_frames),
+                                                wavetilts=caliBrate.wavetilts,
+                                                wv_calib=caliBrate.wv_calib,
                                                 ignore_saturation=False)
 
         # NOTE: If the spatial flexure exists for sciImg, the subtraction

@@ -432,8 +432,10 @@ class RawImage:
                                             digitization=digitization)
         return np.array(rn2)
 
-    def process(self, par, bpm=None, scattlight=None, flatimages=None, bias=None, slits=None, dark=None,
-                mosaic=False, manual_spat_flexure=None, debug=False):
+    def process(
+        self, par, bpm=None, scattlight=None, flatimages=None, bias=None, slits=None, dark=None,
+        mosaic=False, manual_spat_flexure=None, wavetilts=None, wv_calib=None, debug=False
+    ):
         """
         Process the data.
 
@@ -555,6 +557,14 @@ class RawImage:
                 The spatial flexure of the image. This is only set if the user wishes to
                 manually correct the slit traces of this image for spatial flexure.
                 None or ``np.ma.masked`` means that no manual value is set.
+            wavetilts (:class:`~pypeit.wavetilts.WaveTilts`, optional):
+                The wavelength tilts.  Used with ``wv_calib`` to construct the
+                wavelength image of this frame, at which the relative spectral
+                illumination is evaluated if requested via the
+                ``use_specillum`` parameter in :attr:`par`; see
+                :func:`flatfield`.
+            wv_calib (:class:`~pypeit.wavecalib.WaveCalib`, optional):
+                The wavelength solution; see ``wavetilts``.
             debug (:obj:`bool`, optional):
                 Run in debug mode.
 
@@ -729,7 +739,9 @@ class RawImage:
         # Flat-field the data.  This propagates the flat-fielding corrections to
         # the variance.  The returned bpm is propagated to the PypeItImage
         # bitmask below.
-        flat_bpm = self.flatfield(flatimages, slits=slits, debug=debug) if self.use_flat else None
+        flat_bpm = None if not self.use_flat else self.flatfield(
+            flatimages, slits=slits, wavetilts=wavetilts, wv_calib=wv_calib, debug=debug
+        )
 
         # Calculate the inverse variance
         self.ivar = self.build_ivar()
@@ -939,7 +951,9 @@ class RawImage:
         # Return
         return _spat_flexure
 
-    def flatfield(self, flatimages, slits=None, force=False, debug=False):
+    def flatfield(
+        self, flatimages, slits=None, wavetilts=None, wv_calib=None, force=False, debug=False
+    ):
         """
         Field flatten the processed image.
 
@@ -950,6 +964,17 @@ class RawImage:
         from the current image.  If available, the calculation is propagated to
         the variance image; however, no uncertainty in the flat-field
         corrections are included.
+
+        The slit illumination and the relative spectral illumination are
+        evaluated at the spatial flexure of this frame, from their models: the
+        spatial b-splines of the flat (see
+        :func:`~pypeit.flatfield.FlatImages.fit2illumflat`), and the curves of
+        the relative spectral illumination of each slit, evaluated at the
+        wavelength image of this frame (see
+        :func:`~pypeit.flatfield.FlatImages.fit2specillum`).  The image of the
+        relative spectral illumination of the pixel flat is used directly if
+        this frame has the same spatial flexure as the pixel flat, or (with a
+        warning) if the wavelength image of this frame cannot be constructed.
 
         .. warning::
 
@@ -964,6 +989,12 @@ class RawImage:
                 Used to construct the slit illumination profile, and only 
                 required if this is to be calculated and normalized out.  See
                 :func:`~pypeit.flatfield.FlatImages.fit2illumflat`.
+            wavetilts (:class:`~pypeit.wavetilts.WaveTilts`, optional):
+                The wavelength tilts.  Used with ``slits`` and ``wv_calib`` to
+                construct the wavelength image of this frame, at which the
+                relative spectral illumination is evaluated.
+            wv_calib (:class:`~pypeit.wavecalib.WaveCalib`, optional):
+                The wavelength solution; see ``wavetilts``.
             force (:obj:`bool`, optional):
                 Force the image to be field flattened, even if the step log
                 (:attr:`steps`) indicates that it already has been.
@@ -1014,23 +1045,42 @@ class RawImage:
         # Retrieve the relative spectral illumination profile
         spec_illum = 1.
         if self.par['use_specillum']:
+            # The image of the relative spectral illumination of the pixel flat
+            # is defined at the spatial flexure of the pixel flat.
             spec_illum = flatimages.pixelflat_spec_illum
-            # The relative spectral illumination is defined on the slits of the
-            # pixel flat (i.e., at the spatial flexure of the pixel flat).
-            # Remap it to the slits of this frame (i.e., at the spatial flexure
-            # of this frame), so that each slit is corrected by its own
-            # spectral illumination, including the pixels near the slit edges.
-            if slits is not None:
-                spec_illum = flexure.spat_flexure_remap(
-                    spec_illum, slits, spat_flexure=self.spat_flexure,
-                    src_spat_flexure=flatimages.pixelflat_spat_flexure, initial=True)
-            elif np.any(np.asarray(0. if self.spat_flexure is None
-                                   else self.spat_flexure)
-                        != np.asarray(0. if flatimages.pixelflat_spat_flexure is None
-                                      else flatimages.pixelflat_spat_flexure)):
-                log.warning('Slits not provided; the relative spectral illumination cannot be '
-                            'corrected for the difference in spatial flexure between this frame '
-                            'and the pixel flat.')
+            same_flexure = np.all(
+                np.asarray(0. if self.spat_flexure is None else self.spat_flexure)
+                == np.asarray(
+                    0. if flatimages.pixelflat_spat_flexure is None
+                    else flatimages.pixelflat_spat_flexure
+                )
+            )
+            if not same_flexure:
+                if slits is None or wavetilts is None or wv_calib is None:
+                    log.warning('The slits, wavelength tilts or wavelength solution were not '
+                                'provided, so the relative spectral illumination cannot be '
+                                'evaluated at the spatial flexure of this frame.  The image of '
+                                'the pixel flat, which has a different spatial flexure, is '
+                                'applied.')
+                elif flatimages.pixelflat_spec_illum_scale is None:
+                    log.warning('The Flat calibration file does not contain the curves of the '
+                                'relative spectral illumination, so it cannot be evaluated at '
+                                'the spatial flexure of this frame.  The image of the pixel '
+                                'flat, which has a different spatial flexure, is applied.  '
+                                'Regenerate the Flat calibration file to correct this.')
+                else:
+                    # Evaluate the relative spectral illumination of each slit
+                    # at the wavelengths of this frame, i.e., at its own
+                    # spatial flexure.  The wavelength image is constructed as
+                    # for the pixel flat (see FlatField.build_waveimg).
+                    slitmask = slits.slit_img(initial=True, spat_flexure=self.spat_flexure)
+                    tilts = wavetilts.fit2tiltimg(slitmask, spat_flexure=self.spat_flexure)
+                    waveimg = wv_calib.build_waveimg(
+                        tilts, slits, spat_flexure=self.spat_flexure
+                    )
+                    spec_illum = flatimages.fit2specillum(
+                        slits, waveimg, spat_flexure=self.spat_flexure, initial=True
+                    )
 
         # Apply flat-field correction
         # NOTE: Using flat.flatfield to effectively multiply image*img_scale is

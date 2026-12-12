@@ -1736,8 +1736,9 @@ class CubePar(ParSet):
                  reference_image=None, save_whitelight=None, whitelight_range=None,
                  ra_min=None, ra_max=None, dec_min=None, dec_max=None, wave_min=None, wave_max=None,
                  spatial_delta=None, wave_delta=None, astrometric=None, scale_corr=None,
-                 skysub_frame=None, spec_subpixel=None, spat_subpixel=None, slice_subpixel=None,
-                 correct_dar=None, weights_init_obj_pos=None, sn_smooth_npix=None):
+                 skysub_frame=None, spat_flexure_tol=None, spec_subpixel=None, spat_subpixel=None,
+                 slice_subpixel=None, correct_dar=None, weights_init_obj_pos=None,
+                 sn_smooth_npix=None):
 
         # Grab the parameter names and values from the function
         # arguments
@@ -1973,6 +1974,18 @@ class CubePar(ParSet):
                                 'exposure time; the sky model will be scaled to the science frame based on the ' \
                                 'relative exposure time.'
 
+        defaults['spat_flexure_tol'] = 0.2
+        dtypes['spat_flexure_tol'] = [int, float]
+        descr['spat_flexure_tol'] = (
+            'The largest difference (in pixels) between the slit edges of a science frame and '
+            'those of the frame used for its sky subtraction (``skysub_frame``) or relative '
+            'scale correction (``scale_corr``), when that is a different frame.  The image of '
+            'that frame is applied to the science frame pixel by pixel, so the slit edges of '
+            'the two frames, including their spatial flexure, should be at the same position.  '
+            'If they differ by more than this tolerance, an error is raised; if they differ by '
+            'less, a warning is printed.'
+        )
+
         # manual extraction
         defaults['weights_init_obj_pos'] = None
         dtypes['weights_init_obj_pos'] = str
@@ -2015,7 +2028,8 @@ class CubePar(ParSet):
                    'spec_subpixel', 'spat_subpixel', 'slice_subpixel',
                    'ra_min', 'ra_max', 'dec_min', 'dec_max',
                    'wave_min', 'wave_max', 'spatial_delta', 'wave_delta', 'weight_method', 'alignment_method', 'combine',
-                   'astrometric', 'scale_corr', 'skysub_frame', 'whitelight_range', 'correct_dar', 'weights_init_obj_pos', 'sn_smooth_npix']
+                   'astrometric', 'scale_corr', 'skysub_frame', 'spat_flexure_tol',
+                   'whitelight_range', 'correct_dar', 'weights_init_obj_pos', 'sn_smooth_npix']
 
         badkeys = np.array([pk not in parkeys for pk in k])
         if np.any(badkeys):
@@ -2040,6 +2054,8 @@ class CubePar(ParSet):
                                  "\nor, the relative path to a spec2d file.")
         if len(self.data['whitelight_range']) != 2:
             raise ValueError("The 'whitelight_range' must be a two element list of either NoneType or float")
+        if self.data['spat_flexure_tol'] < 0:
+            raise ValueError("The 'spat_flexure_tol' must not be negative.")
 
         allowed_weight_methods = Coadd1DPar.valid_weight_methods()
         if self.data['weight_method'] not in allowed_weight_methods:
