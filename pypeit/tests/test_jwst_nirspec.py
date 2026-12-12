@@ -403,6 +403,8 @@ def test_trim_orient_slit_cutouts():
     img.datasec_img = np.ones(shape, dtype=int)
     img.rn2img = np.ones(shape)
     img.dq = np.zeros(shape, dtype=int)
+    # Undefined raw pixels, as set by RawImage.__init__ (none here)
+    img.raw_undef = np.zeros(shape, dtype=bool)
     img.proc_var = None
     img.steps = {'trim': False, 'orient': False}
     img.slit_slices = [(100, 140, 50, 250), (102, 139, 0, 150)]
@@ -420,7 +422,7 @@ def test_trim_orient_slit_cutouts():
     for i in range(2):
         assert np.array_equal(img.image[i], expected[i]), \
             f'The image of detector {i+1} should be the oriented cutout of the slit.'
-        for attr in ['rn2img', 'dq', 'datasec_img']:
+        for attr in ['rn2img', 'dq', 'datasec_img', 'raw_undef']:
             assert getattr(img, attr)[i].shape == expected[i].shape, \
                 f'{attr} of detector {i+1} should have the shape of the slit cutout.'
 
