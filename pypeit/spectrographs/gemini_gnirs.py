@@ -641,24 +641,47 @@ class GNIRSIFUSpectrograph(GeminiGNIRSSpectrograph):
         par['scienceframe']['process']['objlim'] = 1.5
         par['scienceframe']['process']['use_illumflat'] = False  # illumflat is applied when building the relative scale image in reduce.py, so should be applied to scienceframe too.
         par['scienceframe']['process']['use_specillum'] = False  # apply relative spectral illumination
-        par['scienceframe']['process']['spat_flexure_method'] = "skip"  # don't correct for spatial flexure - varying spatial illumination profile could throw this correction off. Also, there's no way to do astrometric correction if we can't correct for spatial flexure of the contbars frames
         par['scienceframe']['process']['use_biasimage'] = False
         par['scienceframe']['process']['use_darkimage'] = False
         par['calibrations']['flatfield']['slit_illum_finecorr'] = False
         # Don't do 1D extraction for 3D data - it's meaningless because the DAR correction must be performed on the 3D data.
         par['reduce']['extraction']['skip_extraction'] = True  # Because extraction occurs before the DAR correction, don't extract
 
+        # Spatial flexure: measure the spatial flexure of each slit edge separately.
+        par['calibrations']['pixelflatframe']['process']['spat_flexure_method'] = "edge"
+        par['calibrations']['illumflatframe']['process']['spat_flexure_method'] = "edge"
+        par['calibrations']['arcframe']['process']['spat_flexure_method'] = "edge"
+        par['calibrations']['tiltframe']['process']['spat_flexure_method'] = "edge"
+
         # Tweak the slit edges using the gradient method for SlicerIFU
-        par['calibrations']['flatfield']['tweak_slits'] = True  # Tweak the slit edges
+        par['calibrations']['flatfield']['tweak_slits'] = False  # Tweak the slit edges
         par['calibrations']['flatfield']['tweak_method'] = 'gradient'  # The gradient method is better for SlicerIFU.
         par['calibrations']['flatfield']['tweak_slits_thresh'] = 0.0  # Make sure the full slit is used (i.e. when the illumination fraction is > 0.5)
-        par['calibrations']['flatfield']['tweak_slits_maxfrac'] = 0.0  # Make sure the full slit is used (i.e. no padding)
+        # par['calibrations']['flatfield']['tweak_slits_maxfrac'] = 0.0  # Make sure the full slit is used (i.e. no padding)
+        par['calibrations']['flatfield']['tweak_slits_maxfrac'] = 0.1
         par['calibrations']['flatfield']['slit_trim'] = 2  # Trim the slit edges
         par['calibrations']['slitedges']['pad'] = 0  # Do not pad the slits - this ensures that the tweak_edges method=gradient guarantees that the edges are defined at the maximum gradient.
+
+        # All slices cover a similar wavelength range, so calibrate a stack of
+        # the arc spectra of all slices, and use it as the template for each
+        # slice.  This is more robust when the arc lines are weak.
+        par['calibrations']['wavelengths']['stack_slits'] = True
 
         # Decrease the wave tilts order, given the shorter slits of the IFU
         par['calibrations']['tilts']['spat_order'] = 1
         par['calibrations']['tilts']['spec_order'] = 1
+
+        # Spatial flexure of the science frames.  Their slit edges are only
+        # illuminated by the sky, and the edges of individual slits cannot be
+        # refined reliably (sky lines and objects near the edges can shift the
+        # refined edge by a pixel or more), so a single shift is measured for
+        # the detector.  This is consistent to a few thousandths of a pixel
+        # between consecutive exposures.  If fewer than 25% of the traced
+        # slit-edge pixels are matched by an edge in the image (e.g. because
+        # the frame is too faint), the cross-correlation is not reliable, and
+        # no spatial flexure is applied.
+        par['scienceframe']['process']['spat_flexure_method'] = "detector"
+        par['scienceframe']['process']['spat_flexure_minfrac'] = 0.25
 
         # Make sure that this is reduced as a slit (as opposed to fiber) spectrograph
         par['reduce']['cube']['slit_spec'] = True
