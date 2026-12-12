@@ -951,6 +951,24 @@ class Spectrograph:
             "does not implement identify_fibers_in_block(); it is required for "
             "the Fiber pypeline.")
 
+    def set_fiber_coordinates(self, sobjs, header):
+        """
+        Set the sky coordinates (``RA`` and ``DEC``) of extracted fiber
+        spectra.
+
+        The base-class method does nothing.  Fiber-fed spectrographs with a
+        known mapping of fibers to the sky override it.
+
+        Parameters
+        ----------
+        sobjs : :class:`~pypeit.specobjs.SpecObjs`
+            Extracted spectra, modified in place.
+        header : :class:`astropy.io.fits.Header`
+            Primary header of the output spec1d file, with the pointing of the
+            observation.
+        """
+        pass
+
     def get_ifu_datacube_meta(self, raw_hdr):
         """
         Return descriptive metadata for a fiber-IFU datacube.
@@ -2326,6 +2344,26 @@ class Spectrograph:
             `numpy.ndarray`_: An array with values. 
             The length of the provided array much 
             match self.norders
+        """
+        return None
+
+    @property
+    def order_spat_width(self):
+        """
+        Return the expected spatial width of each echelle order.
+
+        This is only used for fixed-format echelle spectrographs, to set the
+        width of orders inserted by ``add_missed_orders``.  If None (the
+        default), the widths of missed orders are instead predicted from a fit
+        to the widths of the detected orders.
+
+        Returns
+        -------
+        :class:`numpy.ndarray`, None
+            The width of each order, measured at the same location and in the
+            same normalized units (0-1) as :attr:`order_spat_pos`.  The length
+            of the array must match :attr:`norders`.  None if the spectrograph
+            does not provide archived order widths.
         """
         return None
 
