@@ -15,12 +15,14 @@ Breaking Changes
   and WaveTilts calibration files made with previous versions must be
   recreated.
 
+
 Documentation Updates
 ---------------------
 
 - Added a :ref:`spectrograph page <jwst_nirspec>` for JWST/NIRSpec, describing
   the preprocessing with the JWST pipeline and the reduction workflow,
   including the :ref:`units of the reduced spectra <jwst_nirspec_units>`.
+
 
 Dependency Changes
 ------------------
@@ -35,9 +37,31 @@ Dependency Changes
   ``crds>=12.0.4,!=13.1.15``, needed to run ``pypeit_preprocess_jwst``.  Both
   groups are included in the ``dev`` dependencies.
 
+
 Functionality/Performance Improvements and Additions
 ----------------------------------------------------
 
+- For fixed-format echelle spectrographs that do not provide archived order
+  widths, ``[calibrations][[slitedges]] add_missed_orders`` now predicts the
+  width of each missed order from a fit to the widths of the matched orders.
+  Previously, missed orders could only be added for spectrographs that define
+  archived order widths, which only Keck/ESI did.
+- Edge tracing for fixed-format echelle spectrographs now raises an error when
+  none of the traced slits match the expected orders.  The message suggests
+  setting ``[calibrations][[slitedges]] order_offset`` or increasing
+  ``[calibrations][[slitedges]] order_match``.
+- Added the ``skip_objfind`` parameter (``[reduce][[findobj]]``), which skips
+  object finding, and the chi-squared statistics saved in the spec2d file, for
+  reductions that skip extraction (e.g., IFU data that are combined into
+  datacubes).
+- Vectorised the construction of the alignment splines used by
+  ``pypeit_coadd_datacube`` (:class:`~pypeit.alignframe.AlignmentSplines`).
+  The results are the same (to within rounding errors), and the splines are
+  built ~40 times faster.
+- Added :func:`~pypeit.utils.interp1d_rows`, which linearly interpolates (and
+  extrapolates) every row of a 2D array at once, giving the same result (to
+  within rounding errors) as applying ``scipy.interpolate.interp1d`` to each
+  row.
 - JWST/NIRSpec: the processed science images are flux calibrated (MJy per
   pixel), so the ``_FLAM`` columns of the extracted spectra are filled by
   converting the extracted spectra to :math:`f_\lambda` in the PypeIt flux
@@ -64,31 +88,18 @@ Functionality/Performance Improvements and Additions
   argument of :func:`~pypeit.core.coadd.compute_coadd2d`), and the offsets
   summary reports the arcsec offsets using the platescale of each exposure.
   Nothing changes when all the exposures have the same platescale.
-- For fixed-format echelle spectrographs that do not provide archived order
-  widths, ``[calibrations][[slitedges]] add_missed_orders`` now predicts the
-  width of each missed order from a fit to the widths of the matched orders.
-  Previously, missed orders could only be added for spectrographs that define
-  archived order widths, which only Keck/ESI did.
-- Edge tracing for fixed-format echelle spectrographs now raises an error when
-  none of the traced slits match the expected orders.  The message suggests
-  setting ``[calibrations][[slitedges]] order_offset`` or increasing
-  ``[calibrations][[slitedges]] order_match``.
-- Added the ``skip_objfind`` parameter (``[reduce][[findobj]]``), which skips
-  object finding, and the chi-squared statistics saved in the spec2d file, for
-  reductions that skip extraction (e.g., IFU data that are combined into
-  datacubes).
-- Vectorised the construction of the alignment splines used by
-  ``pypeit_coadd_datacube`` (:class:`~pypeit.alignframe.AlignmentSplines`).
-  The results are the same (to within rounding errors), and the splines are
-  built ~40 times faster.
-- Added :func:`~pypeit.utils.interp1d_rows`, which linearly interpolates (and
-  extrapolates) every row of a 2D array at once, giving the same result (to
-  within rounding errors) as applying ``scipy.interpolate.interp1d`` to each
-  row.
+
 
 Instrument-specific Updates
 ---------------------------
 
+- MMT/Binospec IFU: The ``RA`` and ``DEC`` of each science fiber in the
+  ``spec1d`` files are now set to the position of the fiber on the sky.
+  ``pypeit_binospec_ifu_extract`` uses them to place the fibers.
+- APF/Levy now sets ``[calibrations][[slitedges]] order_match = 0.003`` and
+  ``[calibrations][[slitedges]] add_missed_orders = True`` by default, so
+  orders that are not detected (e.g., the faint bluest orders) are inserted at
+  their archived positions.
 - JWST/NIRSpec is now a supported spectrograph.
 - JWST/NIRSpec: new ``NIRSpecSlit`` pypeline to reduce fixed-slit and MSA
   spectroscopy, starting from the products of the first two stages of the JWST
@@ -135,13 +146,7 @@ Instrument-specific Updates
   on the science image itself.  This increases the errors of the reduced
   spectra, which were previously underestimated.  See the :ref:`NIRSpec noise
   model <jwst_nirspec_noise>`.
-- MMT/Binospec IFU: The ``RA`` and ``DEC`` of each science fiber in the
-  ``spec1d`` files are now set to the position of the fiber on the sky.
-  ``pypeit_binospec_ifu_extract`` uses them to place the fibers.
-- APF/Levy now sets ``[calibrations][[slitedges]] order_match = 0.003`` and
-  ``[calibrations][[slitedges]] add_missed_orders = True`` by default, so
-  orders that are not detected (e.g., the faint bluest orders) are inserted at
-  their archived positions.
+
 
 Script Changes
 --------------
@@ -158,11 +163,12 @@ Script Changes
   uses the detector (or mosaic) on which the slit was reduced, read from its
   spec2d files.
 
+
 Testing
 -------
 
-- Added a unit test for the variance propagation in
-  :class:`~pypeit.images.combineimage.CombineImage`.
+- Added a unit test for 1D position matching when the measured positions are
+  shifted relative to the nominal positions.
 - Added unit tests for :func:`~pypeit.core.procimg.excess_variance`,
   :func:`~pypeit.core.procimg.signal_free_pixels`, the measurement of the
   JWST/NIRSpec excess detector noise, and the JWST/NIRSpec conversion between
@@ -173,12 +179,16 @@ Testing
   the exposure-time rescaling, the conversion of the extracted spectra from
   :math:`f_\nu` to :math:`f_\lambda`, the units of the spec2d files, and the
   slit names in the output file names.
-- Added a unit test for 1D position matching when the measured positions are
-  shifted relative to the nominal positions.
+
 
 Under-the-hood Improvements
 ---------------------------
 
+- Added an ``order_spat_width`` property to the base ``Spectrograph`` class,
+  which returns None.  Fixed-format echelle spectrographs can override it to
+  provide archived order widths for orders inserted by
+  ``[calibrations][[slitedges]] add_missed_orders``; currently only Keck/ESI
+  does.
 - New :func:`~pypeit.spectrographs.spectrograph.Spectrograph.check_import_requirements`
   hook, called at the start of a reduction to check that the optional packages
   needed by the spectrograph are installed (used by JWST/NIRSpec, which needs
@@ -202,31 +212,11 @@ Under-the-hood Improvements
   spectrographs reduced one slit at a time (e.g., JWST/NIRSpec) separately.
   By default, all the slits of each detector are reduced together, as
   before.
-- Added an ``order_spat_width`` property to the base ``Spectrograph`` class,
-  which returns None.  Fixed-format echelle spectrographs can override it to
-  provide archived order widths for orders inserted by
-  ``[calibrations][[slitedges]] add_missed_orders``; currently only Keck/ESI
-  does.
+
 
 Bug Fixes
 ---------
 
-- Fixed a bug in the combination of multiple frames (e.g., with ``combine =
-  mean`` or ``median``) where the base-level variance of each frame, which
-  already includes the count scaling (e.g., the flat-field correction), was
-  multiplied by the count scaling a second time.  This mis-estimated the noise
-  model of combined frames wherever the flat-field correction differs from
-  unity.  For JWST/NIRSpec, the readnoise variance image is kept in
-  detector units (as for all other instruments), so that it is also not scaled
-  twice when frames are combined.
-- ``pypeit_coadd_2dspec`` no longer rescales the input images to a common
-  exposure time when they are flux calibrated (e.g., JWST/NIRSpec images in
-  MJy), because they do not depend on the exposure time.  Images in detector
-  counts are still rescaled when their exposure times differ.
-- ``run_pypeit`` with ``-c`` (calibrations only) now honors ``-m``
-  (``--do_not_reuse_calibs``); previously, existing calibration files were
-  always reused.  The same applies to the calibrations run by ``pypeit_ql``
-  with ``--overwrite_calibs``.
 - MMT/Binospec IFU: Fixed the spatial scale of the fiber positions, which was 3
   times too large.  This changes the dimensions and WCS of all Binospec IFU
   datacubes, the fiber coordinates used by ``pypeit_binospec_ifu_extract``, and
@@ -248,4 +238,16 @@ Bug Fixes
   add_missed_orders`` are now placed correctly.  The measured offset from the
   archived order positions is now subtracted instead of added, and any
   user-provided ``[calibrations][[slitedges]] order_offset`` is now included.
+- JWST/NIRSpec: the readnoise variance image is now kept in detector units,
+  as for all other instruments, so that it is not scaled twice when frames are
+  combined.
+- ``pypeit_coadd_2dspec`` no longer rescales the input images to a common
+  exposure time when they are flux calibrated (e.g., JWST/NIRSpec images in
+  MJy), because they do not depend on the exposure time.  Images in detector
+  counts are still rescaled when their exposure times differ.
+- ``run_pypeit`` with ``-c`` (calibrations only) now honors ``-m``
+  (``--do_not_reuse_calibs``); previously, existing calibration files were
+  always reused.  The same applies to the calibrations run by ``pypeit_ql``
+  with ``--overwrite_calibs``.
+
 
