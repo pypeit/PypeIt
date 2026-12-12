@@ -20,6 +20,7 @@ from IPython import embed
 
 from pypeit import log
 from pypeit import qaWriter
+from pypeit import utils
 
 # TODO: Move these names to the appropriate class.  This always writes
 # to QA directory, even if the user sets something else...
@@ -70,6 +71,9 @@ def set_qa_filename(
 
         case 'arc_fwhm_qa':
             outfile = 'PNGs/Arc_FWHMfit_{:s}_S{:04d}.png'.format(root, slit)
+
+        case 'arc_stack_fit_qa':
+            outfile = 'PNGs/Arc_1dfit_{:s}_stack.png'.format(root)
 
         case 'plot_orderfits_Arc':  # This is root for multiple PNGs
             outfile = 'QA/PNGs/Arc_lines_{:s}_S{:04d}_'.format(root, slit)
@@ -387,16 +391,18 @@ def html_exp_pngs(exp_name:str, det:int) -> tuple[str,str]:
         'prof': dict(
             fname='obj_profile_qa', ext='', slit=True, href='oprofile', label='Object Profiles'
         ),
-        'flex_corr': dict(
-            fname='spec_flexure_qa_corr', ext='', slit=True, href='flex_corr', label='Flexure Cross Correlation'
+        'spec_flex_corr': dict(
+            fname='spec_flexure_qa_corr', ext='', slit=True, href='spec_flex_corr',
+            label='Spectral Flexure Cross Correlation'
         ),
-        'flex_sky': dict(
-            fname='spec_flexure_qa_sky', ext='', slit=True, href='flex_sky', label='Flexure Sky'
+        'spec_flex_sky': dict(
+            fname='spec_flexure_qa_sky', ext='', slit=True, href='spec_flex_sky',
+            label='Spectral Flexure Sky'
         ),
     }
 
     # Generate HTML
-    for key in ['trace', 'prof', 'flex_corr', 'flex_sky']:
+    for key in ['trace', 'prof', 'spec_flex_corr', 'spec_flex_sky']:
         # PNG Root
         png_fileroot = set_qa_filename(exp_name, html_dict[key]['fname'], det=det_str, slit=9999, mode="*", out_dir='QA')
         if html_dict[key]['slit']:  # Kludge to handle multiple slits
@@ -781,8 +787,8 @@ def spec_flexure_qa(slitords:np.ndarray, bpm:np.ndarray, basename:str,
 
         this_flex_dict = flex_list[islit]
         # Check that the default was overwritten
-        if len(this_flex_dict['shift']) == 0 or \
-                (len(this_flex_dict['shift']) > 0 and np.all([ss is None for ss in this_flex_dict['shift']])):
+        if len(this_flex_dict['spec_flexure']) == 0 or \
+                (len(this_flex_dict['spec_flexure']) > 0 and np.all([ss is None for ss in this_flex_dict['spec_flexure']])):
             continue
 
         # Parse and Setup
@@ -825,7 +831,7 @@ def spec_flexure_qa(slitords:np.ndarray, bpm:np.ndarray, basename:str,
             iobj = 0
         else:
             # only show the first object in this slit that does not have None shift
-            iobj = np.where([ss is not None for ss in this_flex_dict['shift']])[0][0]
+            iobj = np.where([ss is not None for ss in this_flex_dict['spec_flexure']])[0][0]
             specobj = this_specobjs[iobj]
 
         # Repackage
@@ -892,6 +898,7 @@ def spec_flexure_qa(slitords:np.ndarray, bpm:np.ndarray, basename:str,
 
     plt.rcdefaults()
 
+
 def spec_flexure_corrQA(ax:plt.Axes, this_flex_dict:dict, cntr:int, name:str):
     """Spectral Flexure QA Plot
 
@@ -913,7 +920,7 @@ def spec_flexure_corrQA(ax:plt.Axes, this_flex_dict:dict, cntr:int, name:str):
     # Fit
     fit = this_flex_dict['polyfit'][cntr]
     if fit is not None:
-        xval = np.linspace(-10., 10, 100) + this_flex_dict['corr_cen'][cntr] + this_flex_dict['shift'][cntr]
+        xval = np.linspace(-10., 10, 100) + this_flex_dict['corr_cen'][cntr] + this_flex_dict['spec_flexure'][cntr]
         # model = (fit[2]*(xval**2.))+(fit[1]*xval)+fit[0]
         model = fit.eval(xval)
         # model = utils.func_val(fit, xval, 'polynomial')
@@ -924,32 +931,112 @@ def spec_flexure_corrQA(ax:plt.Axes, this_flex_dict:dict, cntr:int, name:str):
         # Measurements
         ax.scatter(this_flex_dict['subpix'][cntr] - this_flex_dict['corr_cen'][cntr],
                    this_flex_dict['corr'][cntr] / mxmod, marker='o')
-        # Final shift
-        ax.plot([this_flex_dict['shift'][cntr]] * 2, ylim, 'g:')
+        # Final spectral flexure shift
+        ax.plot([this_flex_dict['spec_flexure'][cntr]] * 2, ylim, 'g:')
         # Label
         ax.text(0.5, 0.25, name, transform=ax.transAxes, size='large', ha='center')
-        ax.text(0.5, 0.15, 'flex_shift = {:g}'.format(this_flex_dict['shift'][cntr]),
+        ax.text(0.5, 0.15, 'spec_flexure = {:g}'.format(this_flex_dict['spec_flexure'][cntr]),
                 transform=ax.transAxes, size='large', ha='center')  # , bbox={'facecolor':'white'})
         # Axes
         ax.set_ylim(ylim)
         ax.set_xlabel('Lag')
     else:
         ax.text(0.5, 0.25, name, transform=ax.transAxes, size='large', ha='center')
-        ax.text(0.5, 0.15, 'flex_shift calculation failed', transform=ax.transAxes, size='large', ha='center')
+        ax.text(0.5, 0.15, 'spectral flex_shift calculation failed', transform=ax.transAxes, size='large', ha='center')
         # Axes
         ax.set_xlabel('Lag')
 
-def spat_flexure_qa(img, slits, shift, gpm=None, vrange=None, outfile=None):
+
+def _annotate_spat_flexure(ax, left_flex, right_flex, spat_flexure, mode, xlim, ylim):
+    """
+    Print the spatial flexure of each slit, or of each slit edge, in a panel of
+    the spatial flexure QA.
+
+    The values are printed in the middle of each slit (in the visible part of
+    the slit, if it is cut by the panel boundary), at the middle of the panel
+    in the spectral direction.  The values of neighboring slits are offset
+    alternately up and down (a zig-zag), so that the values of adjacent narrow
+    slits do not overlap.  Slits of which less than half is visible are
+    skipped.
+
+    For ``mode='slit'``, a single value is printed for each slit.  For
+    ``mode='edge'``, the spatial flexure of the left edge (red) is printed
+    above that of the right edge (orange), with a red arrow above them that
+    points from the middle of the slit to the shifted left edge, and an orange
+    arrow below them that points to the shifted right edge.  The value and
+    arrow of an edge are only shown if the edge is within the panel.
+
+    Args:
+        ax (:class:`matplotlib.axes.Axes`):
+            The panel.
+        left_flex (:class:`numpy.ndarray`):
+            The shifted left edges, with shape (nspec, nslits).
+        right_flex (:class:`numpy.ndarray`):
+            The shifted right edges, with shape (nspec, nslits).
+        spat_flexure (:class:`numpy.ndarray`):
+            The spatial flexure of each slit edge, with shape (nslits, 2).
+        mode (:obj:`str`):
+            ``'slit'`` to print one value for each slit, or ``'edge'`` to
+            print one value for each slit edge.
+        xlim (:obj:`tuple`):
+            The spatial range of the panel (in pixels).
+        ylim (:obj:`tuple`):
+            The spectral range of the panel (in pixels).
+    """
+    nspec = left_flex.shape[0]
+    height = ylim[1] - ylim[0]
+    # Vertical positions, as fractions of the panel height, relative to the
+    # middle of the zig-zag: the zig-zag offset, the values, and the arrows
+    zigzag = 0.06 if mode == 'slit' else 0.15
+    dtext, darrow = 0.045, 0.1
+    text_kw = dict(ha='center', va='center', fontsize=8, zorder=8, clip_on=True,
+                   bbox=dict(boxstyle='round,pad=0.15', fc='white', ec='none', alpha=0.7))
+    for i in range(spat_flexure.shape[0]):
+        ymid = 0.5 + (zigzag if i % 2 == 0 else -zigzag)
+        row = int(np.clip(np.round(ylim[0] + ymid*height), 0, nspec-1))
+        left, right = left_flex[row,i], right_flex[row,i]
+        # The visible part of the slit
+        vis_left, vis_right = max(left, xlim[0]), min(right, xlim[1])
+        if vis_right - vis_left < 0.5*min(right - left, xlim[1] - xlim[0]):
+            continue
+        xtext = 0.5*(vis_left + vis_right)
+        if mode == 'slit':
+            ax.text(xtext, ylim[0] + ymid*height, utils.format_float(spat_flexure[i,0], '+.2f'),
+                    color='k', **text_kw)
+            continue
+        for side, edge, color, sign in zip([0, 1], [left_flex, right_flex], ['C3', 'C1'],
+                                           [1, -1]):
+            # The (curved) edge at the spectral position of its arrow
+            yarrow = ylim[0] + (ymid + sign*darrow)*height
+            xedge = edge[int(np.clip(np.round(yarrow), 0, nspec-1)),i]
+            if xedge < xlim[0] or xedge > xlim[1]:
+                continue
+            ax.text(xtext, ylim[0] + (ymid + sign*dtext)*height,
+                    utils.format_float(spat_flexure[i,side], '+.2f'), color=color, **text_kw)
+            ax.annotate(
+                '', xy=(xedge, yarrow), xytext=(xtext, yarrow), zorder=8,
+                arrowprops=dict(arrowstyle='->', color=color, lw=1.2, shrinkA=0, shrinkB=0)
+            )
+
+
+def spat_flexure_qa(img, slits, spat_flexure, gpm=None, vrange=None, outfile=None, manual=False):
     """
     Generate QA for the spatial flexure
+
+    If all slit edges have the same spatial flexure (e.g. a detector-level or
+    manual spatial flexure), it is given in the title.  Otherwise, the spatial
+    flexure of each slit (if the left and right edges of each slit have the
+    same spatial flexure) or of each slit edge is printed in the panels, in the
+    middle of each slit.
 
     Args:
         img (`numpy.ndarray`_):
             Image of the detector
         slits (:class:`pypeit.slittrace.SlitTraceSet`):
             Slits object
-        shift (:obj:`float`):
-            Shift in pixels
+        spat_flexure (`numpy.ndarray`_):
+            Shift in pixels for each slit edge. Shape is (nslits, 2), where the 2 refers to
+            the left [0] and right[1] slits.
         gpm (`numpy.ndarray`_, optional):
             Good pixel mask (True = Bad)
         vrange (:obj:`tuple`, optional):
@@ -957,8 +1044,10 @@ def spat_flexure_qa(img, slits, shift, gpm=None, vrange=None, outfile=None):
         outfile (:obj:`str`, optional):
             Path to the output file where the QA is saved.  If None, the QA is
             shown on screen and not saved.
-
-
+        manual (:obj:`bool`, optional):
+            The spatial flexure was set manually by the user (see
+            :ref:`flexure-spatial-manual`), not measured.  This is noted in
+            the title of the plot.
     """
     debug = True if outfile is None else False
 
@@ -967,9 +1056,29 @@ def spat_flexure_qa(img, slits, shift, gpm=None, vrange=None, outfile=None):
         log.warning('vrange must be a tuple with the min and max values for the imshow plot. Ignoring vrange.')
         vrange = None
 
-    # TODO: should we use initial or tweaked slits in this plot?
-    left_slits, right_slits, mask_slits = slits.select_edges(initial=True, flexure=None)
-    left_flex, right_flex, mask = slits.select_edges(initial=True, flexure=shift)
+    # Spatial flexure is *always* relative to the initial slits, otherwise it pushes the tilts
+    # to be out of sync with the slit edges.
+    # NOTE: The global padding is removed, so that the traced edges are shown
+    nopad = -slits.get_pad()
+    left_slits, right_slits, mask_slits = slits.select_edges(initial=True, spat_flexure=None,
+                                                             pad=nopad)
+    left_flex, right_flex, mask = slits.select_edges(initial=True, spat_flexure=spat_flexure,
+                                                     pad=nopad)
+
+    # The title gives a single (detector-level) spatial flexure; otherwise, the
+    # spatial flexure of each slit or slit edge is printed in the panels
+    if np.all(spat_flexure == spat_flexure[0,0]):
+        mode = 'detector'
+        title = f'L/R spatial flexure = {utils.format_float(spat_flexure[0,0], ".1f")}/' \
+                f'{utils.format_float(spat_flexure[0,1], ".1f")} pixels'
+        if manual:
+            title += ' (manual)'
+    elif np.array_equal(spat_flexure[:,0], spat_flexure[:,1]):
+        mode = 'slit'
+        title = 'Spatial flexure of each slit (pixels)'
+    else:
+        mode = 'edge'
+        title = 'Spatial flexure of each slit edge (pixels)'
 
     if debug:
         # where to start and end the plot in the spatial&spectral direction
@@ -1026,10 +1135,10 @@ def spat_flexure_qa(img, slits, shift, gpm=None, vrange=None, outfile=None):
     spec = np.tile(np.arange(slits.nspec), (slits.nslits, 1)).T
     thin = 10
     # legend elements
-    legend_elements = [Line2D([0], [0], color='C3', lw=1, ls='--', label='initial left edges'),
-                       Line2D([0], [0], color='C1', lw=1, ls='--', label='initial right edges'),
-                       Line2D([0], [0], color='C3', lw=1, label='shifted left edges'),
-                       Line2D([0], [0], color='C1', lw=1, label='shifted right edges')]
+    legend_elements = [Line2D([0], [0], color='C3', lw=1, ls='dashed', dashes=(5,5), label='initial left edges'),
+                       Line2D([0], [0], color='C1', lw=1, ls='dashed', dashes=(5,5), label='initial right edges'),
+                       Line2D([0], [0], color='C3', lw=1, ls='solid', label='shifted left edges'),
+                       Line2D([0], [0], color='C1', lw=1, ls='solid', label='shifted right edges')]
     # loop over the 2 rows if we save the plot in the output directory, otherwise plot the whole detector
     for r in range(rows):
         _ystar, _yend = (upper_ystart, upper_yend) if r == 0 else (lower_ystart, lower_yend)
@@ -1054,14 +1163,19 @@ def spat_flexure_qa(img, slits, shift, gpm=None, vrange=None, outfile=None):
 
             # plot the slits
             for i in range(slits.nslits):
-                ax.plot(left_slits[::thin, i], spec[::thin, i], color='C3', lw=1, ls='--', zorder=5)
-                ax.plot(right_slits[::thin, i], spec[::thin, i], color='C1', lw=1, ls='--', zorder=5)
-                ax.plot(left_flex[::thin, i], spec[::thin, i], color='C3', lw=1, zorder=6)
-                ax.plot(right_flex[::thin, i], spec[::thin, i], color='C1', lw=1, zorder=6)
+                ax.plot(left_slits[::thin, i], spec[::thin, i], color='C3', lw=1, ls='dashed', dashes=(5,5), zorder=5)
+                ax.plot(right_slits[::thin, i], spec[::thin, i], color='C1', lw=1, ls='dashed', dashes=(5,5), zorder=5)
+                ax.plot(left_flex[::thin, i], spec[::thin, i], color='C3', lw=1, ls='solid', zorder=6)
+                ax.plot(right_flex[::thin, i], spec[::thin, i], color='C1', lw=1, ls='solid', zorder=6)
             ax.tick_params(axis='both', labelsize=6)
+            if mode != 'detector':
+                _annotate_spat_flexure(
+                    ax, left_flex, right_flex, spat_flexure, mode, (spat_starts[s], spat_ends[s]),
+                    (_ystar, _yend)
+                )
             if r == 0 and s == 0:
-                fig.suptitle(f'Shift={shift:.1f} pixels', fontsize=18)
-                ax.legend(handles=legend_elements, fontsize=7)
+                fig.suptitle(title, fontsize=18)
+                ax.legend(handles=legend_elements, fontsize=7, loc='upper right')
                 if not debug:
                     ax.set_ylabel('Upper snippets', fontsize=18)
             elif r == 1 and s == 0:
@@ -1071,4 +1185,3 @@ def spat_flexure_qa(img, slits, shift, gpm=None, vrange=None, outfile=None):
         plt.show()
     else:
         qaWriter.save_figure(fig, outfile, dpi=200)
-

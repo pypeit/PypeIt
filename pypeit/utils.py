@@ -475,6 +475,28 @@ def to_string(data, use_repr=True, verbatim=False):
     return data.__repr__() if use_repr else str(data)
 
 
+def format_float(value, fmt):
+    """
+    Format a floating-point number, without printing a negative zero.
+
+    A negative value that rounds to zero at the precision of the format (e.g.,
+    -0.004 with ``fmt='.2f'``) is printed as zero (``0.00``, or ``+0.00`` with
+    ``fmt='+.2f'``), instead of ``-0.00``.
+
+    Args:
+        value (:obj:`float`):
+            The number to format.
+        fmt (:obj:`str`):
+            A fixed-point or exponent format specification, as used by
+            :func:`format` (e.g., ``'.2f'``, ``'+.2f'`` or ``'.3e'``).
+
+    Returns:
+        :obj:`str`: The formatted number.
+    """
+    _value = format(value, fmt)
+    return format(0., fmt) if float(_value) == 0 else _value
+
+
 def spec_atleast_2d(wave, flux, ivar, gpm, log10_blaze_function=None, copy=False):
     """
     Force spectral arrays to be 2D.

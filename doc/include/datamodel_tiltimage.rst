@@ -1,11 +1,12 @@
 
-Version 1.3.1
+Version 1.3.2
 
-================= ============================== ========= ================================================================================================================================================
-         HDU Name                       HDU Type Data Type                                                                                                                                      Description
-================= ============================== ========= ================================================================================================================================================
-      ``PRIMARY``  `astropy.io.fits.PrimaryHDU`_       ...                                                                                              Empty data HDU.  Contains basic header information.
-   ``TILT_IMAGE``    `astropy.io.fits.ImageHDU`_  floating                                                                                                                               Primary image data
-``TILT_FULLMASK`` `astropy.io.fits.BinTableHDU`_                                                                                                                                                 Image mask
-``TILT_DETECTOR`` `astropy.io.fits.BinTableHDU`_           The detector (see :class:`~pypeit.images.detector_container.DetectorContainer`) or mosaic (see :class:`~pypeit.images.mosaic.Mosaic`) parameters
-================= ============================== ========= ================================================================================================================================================
+===================== ============================== ========= =================================================================================================================================================================================================================================
+             HDU Name                       HDU Type Data Type                                                                                                                                                                                                                       Description
+===================== ============================== ========= =================================================================================================================================================================================================================================
+          ``PRIMARY``  `astropy.io.fits.PrimaryHDU`_       ...                                                                                                                                                                               Empty data HDU.  Contains basic header information.
+       ``TILT_IMAGE``    `astropy.io.fits.ImageHDU`_  floating                                                                                                                                                                                                                Primary image data
+    ``TILT_FULLMASK`` `astropy.io.fits.BinTableHDU`_                                                                                                                                                                                                                                  Image mask
+    ``TILT_DETECTOR`` `astropy.io.fits.BinTableHDU`_                                                                                            The detector (see :class:`~pypeit.images.detector_container.DetectorContainer`) or mosaic (see :class:`~pypeit.images.mosaic.Mosaic`) parameters
+``TILT_SPAT_FLEXURE``    `astropy.io.fits.ImageHDU`_  floating Shift, in spatial pixels, between this image and SlitTrace. Shape is (nslits, 2), where spat_flexure[i,0] is the spatial shift of the left edge of slit i and spat_flexure[i,1] is the spatial shift of the right edge of slit i.
+===================== ============================== ========= =================================================================================================================================================================================================================================
