@@ -469,7 +469,9 @@ def test_fit_spat_flexure():
     assert np.allclose(fit, true), 'Incorrect polynomial fit to the spatial flexure'
     # The spectrograph method uses the same fit
     spec = load_spectrograph('shane_kast_blue')
-    assert np.allclose(spec.spatial_flexure(spat_flexure, polyord=1, slit_cen=slit_cen, gpm=gpm), true)
+    assert np.allclose(
+        spec.fit_spat_flexure(spat_flexure, polyord=1, slit_cen=slit_cen, gpm=gpm), true
+    ), 'The spectrograph method should give the same polynomial fit'
     # Too few edges to fit: the measured values are returned
     gpm[:, 0] = False
     fit = flexure.fit_spat_flexure(spat_flexure, slit_cen, 1, gpm=gpm)

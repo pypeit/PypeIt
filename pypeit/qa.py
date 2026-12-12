@@ -391,18 +391,18 @@ def html_exp_pngs(exp_name:str, det:int) -> tuple[str,str]:
         'prof': dict(
             fname='obj_profile_qa', ext='', slit=True, href='oprofile', label='Object Profiles'
         ),
-        'spec_flex_corr': dict(
-            fname='spec_flexure_qa_corr', ext='', slit=True, href='spec_flex_corr',
+        'spec_flexure_corr': dict(
+            fname='spec_flexure_qa_corr', ext='', slit=True, href='spec_flexure_corr',
             label='Spectral Flexure Cross Correlation'
         ),
-        'spec_flex_sky': dict(
-            fname='spec_flexure_qa_sky', ext='', slit=True, href='spec_flex_sky',
+        'spec_flexure_sky': dict(
+            fname='spec_flexure_qa_sky', ext='', slit=True, href='spec_flexure_sky',
             label='Spectral Flexure Sky'
         ),
     }
 
     # Generate HTML
-    for key in ['trace', 'prof', 'spec_flex_corr', 'spec_flex_sky']:
+    for key in ['trace', 'prof', 'spec_flexure_corr', 'spec_flexure_sky']:
         # PNG Root
         png_fileroot = set_qa_filename(exp_name, html_dict[key]['fname'], det=det_str, slit=9999, mode="*", out_dir='QA')
         if html_dict[key]['slit']:  # Kludge to handle multiple slits
@@ -942,7 +942,10 @@ def spec_flexure_corrQA(ax:plt.Axes, this_flex_dict:dict, cntr:int, name:str):
         ax.set_xlabel('Lag')
     else:
         ax.text(0.5, 0.25, name, transform=ax.transAxes, size='large', ha='center')
-        ax.text(0.5, 0.15, 'spectral flex_shift calculation failed', transform=ax.transAxes, size='large', ha='center')
+        ax.text(
+            0.5, 0.15, 'spectral flexure calculation failed', transform=ax.transAxes,
+            size='large', ha='center'
+        )
         # Axes
         ax.set_xlabel('Lag')
 

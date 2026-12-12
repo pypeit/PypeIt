@@ -913,9 +913,10 @@ class RawImage:
         else:
             left, right, _ = slits.select_edges(initial=True, pad=-slits.get_pad())
             slit_cen = 0.5 * (left + right)[left.shape[0] // 2, :]
-            _spat_flexure = self.spectrograph.spatial_flexure(spat_flexure,
-                                                              polyord=self.par['spat_flexure_polyord'],
-                                                              slit_cen=slit_cen, gpm=spat_flexure_gpm)
+            _spat_flexure = self.spectrograph.fit_spat_flexure(
+                spat_flexure, polyord=self.par['spat_flexure_polyord'], slit_cen=slit_cen,
+                gpm=spat_flexure_gpm
+            )
 
         # Print the flexure values
         if np.all(_spat_flexure == _spat_flexure[0, 0]):

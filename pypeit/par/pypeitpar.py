@@ -390,7 +390,7 @@ class ProcessImagesPar(ParSet):
 
         # Flexure
         defaults['spat_flexure_method'] = 'skip'
-        options['spat_flexure_method'] = ProcessImagesPar.valid_spatial_flexure()
+        options['spat_flexure_method'] = ProcessImagesPar.valid_spat_flexure_methods()
         dtypes['spat_flexure_method'] = str
         descr['spat_flexure_method'] = 'Correct slits, illumination flat, etc. for spatial flexure. ' \
                                        'Options are: {0}'.format(', '.join(options['spat_flexure_method'])) + \
@@ -595,9 +595,9 @@ class ProcessImagesPar(ParSet):
         return ['median', 'mean' ]
 
     @staticmethod
-    def valid_spatial_flexure():
+    def valid_spat_flexure_methods():
         """
-        Return the valid methods for combining frames.
+        Return the valid methods for determining the spatial flexure.
         """
         return ['skip', 'detector', 'slit', 'edge', 'leftedge', 'rightedge']
 

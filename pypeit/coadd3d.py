@@ -748,7 +748,7 @@ class CoAdd3D:
         self.scalecorr_default = "none"
         self.relScaleImgDef = np.array([1])
         # The slits and spatial flexure of the default scale correction frame
-        self.relScaleSlitsDef, self.relScaleSpatFlexDef = None, None
+        self.relScaleSlitsDef, self.relScaleSpatFlexureDef = None, None
         self.set_default_scalecorr()
 
         # Load the default sky frame to be used for sky subtraction
@@ -756,7 +756,7 @@ class CoAdd3D:
         # This is the default behaviour (i.e. to use the "image" for the sky subtraction)
         self.skyImgDef, self.skySclDef = None, None
         # The slits and spatial flexure of the default sky frame
-        self.skySlitsDef, self.skySpatFlexDef = None, None
+        self.skySlitsDef, self.skySpatFlexureDef = None, None
         self.set_default_skysub()
 
     @staticmethod
@@ -947,7 +947,7 @@ class CoAdd3D:
                 else:
                     self.relScaleImgDef = spec2DObj.scaleimg
                     self.relScaleSlitsDef = spec2DObj.slits
-                    self.relScaleSpatFlexDef = spec2DObj.sci_spat_flexure
+                    self.relScaleSpatFlexureDef = spec2DObj.sci_spat_flexure
                     self.scalecorr_default = self.cubepar['scale_corr']
 
     def check_spat_flexure(self, spec2DObj, src_slits, src_spat_flexure, label, src_file, option):
@@ -1066,7 +1066,7 @@ class CoAdd3D:
         relScaleImg = self.relScaleImgDef.copy()
         # The slits and spatial flexure of the frame used for the scale
         # correction (None if the science frame itself is used)
-        src_slits, src_spat_flexure = self.relScaleSlitsDef, self.relScaleSpatFlexDef
+        src_slits, src_spat_flexure = self.relScaleSlitsDef, self.relScaleSpatFlexureDef
         if scalecorr is not None:
             if scalecorr.lower() == 'default':
                 if self.scalecorr_default == "image":
@@ -1144,7 +1144,7 @@ class CoAdd3D:
                 # self.skyImgDef = spec2DObj.skymodel/skysub_exptime  # Sky counts/second
                 self.skySclDef = spec2DObj.scaleimg
                 self.skySlitsDef = spec2DObj.slits
-                self.skySpatFlexDef = spec2DObj.sci_spat_flexure
+                self.skySpatFlexureDef = spec2DObj.sci_spat_flexure
 
     def get_current_skysub(self, spec2DObj, exptime, opts_skysub=None):
         """
@@ -1189,7 +1189,7 @@ class CoAdd3D:
         else:
             skyImg = self.skyImgDef.copy() * exptime
             skyScl = self.skySclDef.copy()
-            src_slits, src_spat_flexure = self.skySlitsDef, self.skySpatFlexDef
+            src_slits, src_spat_flexure = self.skySlitsDef, self.skySpatFlexureDef
         # See if there's any changes from the default behaviour
         if opts_skysub is not None:
             if opts_skysub.lower() == 'default':
@@ -1201,7 +1201,7 @@ class CoAdd3D:
                 else:
                     skyImg = self.skyImgDef.copy() * exptime
                     skyScl = self.skySclDef.copy()
-                    src_slits, src_spat_flexure = self.skySlitsDef, self.skySpatFlexDef
+                    src_slits, src_spat_flexure = self.skySlitsDef, self.skySpatFlexureDef
                     this_skysub = self.skysub_default  # Use the global value for sky subtraction
             elif opts_skysub.lower() == 'image':
                 skyImg = spec2DObj.skymodel
@@ -1572,7 +1572,7 @@ class SlicerIFUCoAdd3D(CoAdd3D):
             # TODO: Include a flexure correction from the sky frame? Note, you
             # cannot use the waveimg from a sky frame, since the heliocentric
             # correction may have been applied to the sky frame. Need to
-            # recalculate waveimg using the slitshifts from a skyimage, and then
+            # recalculate waveimg using the spectral flexure of a sky image, and then
             # apply the vel_corr from the science image.
 
             wnonzero = (waveimg != 0.0)
