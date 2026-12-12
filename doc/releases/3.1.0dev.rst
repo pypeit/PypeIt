@@ -105,4 +105,11 @@ Bug Fixes
   add_missed_orders`` are now placed correctly.  The measured offset from the
   archived order positions is now subtracted instead of added, and any
   user-provided ``[calibrations][[slitedges]] order_offset`` is now included.
+- Fixed a bug in the combination of multiple frames (e.g., with ``combine =
+  mean`` or ``median``) where the base-level variance of each frame, which
+  already includes the count scaling (e.g., the flat-field correction), was
+  multiplied by the count scaling a second time.  This mis-estimated the noise
+  model of combined frames wherever the flat-field correction differs from
+  unity.  Added a unit test for the variance propagation in
+  :class:`~pypeit.images.combineimage.CombineImage`.
 
