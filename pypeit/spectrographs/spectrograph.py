@@ -1368,10 +1368,35 @@ class Spectrograph:
         """
         pass
 
-    def get_mosaic_par(self):
+    def get_mosaic_par(self, mosaic, hdu=None, msc_ord=5):
         """
-        Return the hard-coded parameters needed to construct detector mosaics.
+        Return the hard-coded parameters needed to construct detector mosaics
+        from unbinned images. This is instrument-specific.
+
+        The parameters expect the images to be trimmed and oriented to follow
+        the PypeIt shape convention of ``(nspec,nspat)``.  For returned
+        lists, the length of the list is the same as the number of detectors in
+        the mosaic, and they are ordered by the detector number.
+
+        Args:
+            mosaic (:obj:`tuple`):
+                Tuple of detector numbers used to construct the mosaic.  Must
+                be one among the list of possible mosaics as hard-coded by the
+                :func:`allowed_mosaics` function.
+            hdu (`astropy.io.fits.HDUList`_, optional):
+                The open fits file with the raw image of interest.  If not
+                provided, frame-dependent detector parameters are set to a
+                default.  BEWARE: If ``hdu`` is not provided, the binning is
+                assumed to be `1,1`, which will cause faults if applied to
+                binned images!
+            msc_ord (:obj:`int`, optional):
+                Order of the interpolation used to construct the mosaic.
+
+        Returns:
+            :class:`~pypeit.images.mosaic.Mosaic`: Object with the mosaic *and*
+            detector parameters.
         """
+
         pass
 
     @property
@@ -1542,6 +1567,60 @@ class Spectrograph:
 
         return unique_subset
 
+    def reduction_slits(self, fitstbl, calib_ID, par):
+        """
+        Return the slits of a calibration group that are reduced separately,
+        with the detector (or mosaic) used for each.
+
+        By default, all the slits of a detector (or mosaic) are reduced
+        together, on the detectors selected by the parameters (see
+        :func:`select_detectors`), and this returns a single ``(None, None)``
+        entry.  Spectrographs whose slits are reduced one at a time (e.g.,
+        JWST/NIRSpec) override this method.
+
+        Parameters
+        ----------
+        fitstbl : :class:`~pypeit.metadata.PypeItMetaData`
+            The metadata of the frames to reduce.
+        calib_ID : :obj:`str`
+            The calibration group.
+        par : :class:`~pypeit.par.pypeitpar.PypeItPar`
+            The parameters of the reduction.
+
+        Returns
+        -------
+        :obj:`list`
+            List of ``(slitname, det)`` tuples, with the name of the slit to
+            reduce (None for all the slits) and the detector or mosaic on
+            which to reduce it (None for the detectors selected by the
+            parameters).
+        """
+        return [(None, None)]
+
+    def set_slit_metadata(self, fitstbl, calib_ID, frametype, slitname):
+        """
+        Set the metadata of the frames to reduce to the values specific to a
+        slit.
+
+        This is called before each slit returned by :func:`reduction_slits`
+        is reduced, and with ``slitname=None`` after all the slits of the
+        calibration group have been reduced, to restore the original values.
+        The base class does nothing.
+
+        Parameters
+        ----------
+        fitstbl : :class:`~pypeit.metadata.PypeItMetaData`
+            The metadata of the frames to reduce; changed in place.
+        calib_ID : :obj:`str`
+            The calibration group of the frames.
+        frametype : :obj:`str`
+            The type of the frames to update (e.g., ``'science'``).
+        slitname : :obj:`str`
+            The name of the slit to reduce, or None to restore the original
+            values.
+        """
+        pass
+
     @property
     def default_mosaic(self):
         """
@@ -1604,7 +1683,7 @@ class Spectrograph:
         xsec, ysec = section.strip().strip('[]').split(',')
         return f'[{ysec.strip()},{xsec.strip()}]'
 
-    def get_rawimage(self, raw_file, det, sec_includes_binning=False):
+    def get_rawimage(self, raw_file, det, sec_includes_binning=False, keys=None):
         """
         Read raw spectrograph image files and return data and relevant metadata
         needed for image processing.
@@ -1630,6 +1709,13 @@ class Spectrograph:
             *include* the on-chip binning automatically when the image is
             written, this flag should be set to true so that this reader returns
             the correct image sections.
+        keys : :obj:`list` of or single int, :obj:`str` or :obj:`tuple` of (string, int)
+            A list of keys or a single key identifying the HDU to read.  If a
+            key is a tuple, it is of the form ``(name, ver)``, where ``ver``
+            is an ``EXTVER`` value that must match the HDU being searched for.
+            If keys is a list, it must have the same length as the number of
+            raw files.  This parameter is currently only used for the JWST
+            NIRSpec reduction.
 
         Returns
         -------
@@ -1661,6 +1747,14 @@ class Spectrograph:
 
         # Validate the entered (list of) detector(s)
         nimg, _det = self.validate_det(det)
+
+        # add warning about the `keys` parameter
+        if keys is not None:
+            log.warning(
+                f'The `keys` parameter is not used for this spectrograph: {self.name}. '
+                'Ignoring it.'
+            )
+
 
         # Grab the detector or mosaic parameters
         mosaic = None if nimg == 1 else self.get_mosaic_par(det, hdu=hdu)
@@ -1746,6 +1840,26 @@ class Spectrograph:
         # Return all images for mosaic
         return mosaic, np.array(raw_img), hdu, exptime, np.array(rawdatasec_img), \
                 np.array(oscansec_img)
+
+    def group_rawfiles(self, raw_files, det=1):
+        """
+        Group raw files. This can be useful for mosaic reductions, when
+        the detectors that need to be mosaiced are in different files.
+        This is spectrograph-specific, and it is not defined for all
+        spectrographs. The use of this method is not restricted to
+        mosaics, but it is expected to be most useful for that.
+
+        Args:
+            raw_files (:obj:`list`):
+                List of raw files to group.
+            det (:obj:`int`, :obj:`tuple`):
+                The single detector or set of detectors in a mosaic to process.
+        Returns:
+            :obj:`list`: List or List of lists of raw files.
+
+        """
+
+        return raw_files
 
     def get_lamps_status(self, headarr):
         """
@@ -2197,6 +2311,21 @@ class Spectrograph:
                 type_bits[indx] = fitstbl.type_bitmask.turn_off(type_bits[indx], flag='standard')
 
         return type_bits
+
+    def check_import_requirements(self):
+        """
+        Check that the optional packages needed to reduce the data of this
+        spectrograph are installed.
+
+        This is called at the start of a reduction (see
+        :class:`~pypeit.pypeit.PypeIt`), so that a missing package stops the
+        reduction before any processing.  The base class requires nothing.
+
+        Raises:
+            PypeItError:
+                Raised if a required package is not installed.
+        """
+        pass
 
     def cache_metadata(self, fitstbl):
         """

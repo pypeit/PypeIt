@@ -170,6 +170,22 @@ The following spec2d (and spec1d) output images are generated:
 Note that there is no output for image C (``m190627_0005.fits``). It is not reduced because it was assigned
 the ``background`` frametype.
 
+A frame can also be background-subtracted with the frames of more than one
+combination group, by listing their ``comb_id`` values, separated by commas, in
+its ``bkg_id``.  All the frames with those ``comb_id`` values are combined into
+a single background image.  For example, for a 3-point nod (e.g., with
+JWST/NIRSpec), each position can be background-subtracted with the other two:
+
+.. code-block:: console
+
+          filename | frametype | ... | calib | comb_id | bkg_id
+    exp_0001.fits  |   science | ... |     1 |       1 |    2,3       # Position 1
+    exp_0002.fits  |   science | ... |     2 |       2 |    1,3       # Position 2
+    exp_0003.fits  |   science | ... |     3 |       3 |    1,2       # Position 3
+
+This produces three spec2d (and spec1d) output images, each with the frame at
+one position minus the combination of the frames at the other two positions.
+
 
 
 Summary
@@ -185,6 +201,10 @@ Summary
 
     - A common ``bkg_id`` should be used for all frames that the user wishes to
       subtract from the frames with a common ``comb_id``.
+
+    - Several ``comb_id`` values, separated by commas, can be given in
+      ``bkg_id`` to combine the frames of several combination groups into the
+      background image.
 
     - A unique ``calib`` value should be used for each set of images that the
       user wants to combine for measuring calibrations. It should be an integer

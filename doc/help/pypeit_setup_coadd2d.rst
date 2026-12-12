@@ -7,6 +7,7 @@
                                 [--obj OBJ [OBJ ...]] [--det DET [DET ...]]
                                 [--only_slits ONLY_SLITS [ONLY_SLITS ...]]
                                 [--exclude_slits EXCLUDE_SLITS [EXCLUDE_SLITS ...]]
+                                [--slitname SLITNAME [SLITNAME ...]]
                                 [--spat_toler SPAT_TOLER] [--offsets OFFSETS]
                                 [--weights WEIGHTS]
                                 [--spec_samp_fact SPEC_SAMP_FACT]
@@ -53,7 +54,10 @@
                             spaces). For example, to separately coadd detectors 1
                             and 5 for Keck/DEIMOS, you would use --det 1 5; to coadd
                             mosaics made up of detectors 1,5 and 3,7, you would use
-                            --det 1,5 3,7 (default: None)
+                            --det 1,5 3,7. If not provided and --slitname is
+                            provided, the coadd2d file of each slit uses the
+                            detector (or mosaic) on which the slit was reduced, read
+                            from its spec2d files. (default: None)
       --only_slits ONLY_SLITS [ONLY_SLITS ...]
                             A space-separated set of slits to coadd. Example syntax
                             for argument is DET01:175,DET02:205 or MSC02:2234. If
@@ -66,6 +70,16 @@
                             coaddition. This and --only_slits are mutually
                             exclusive. If both are provided, --only_slits takes
                             precedence. (default: None)
+      --slitname SLITNAME [SLITNAME ...]
+                            One or more slit names used to select the spec2d files
+                            for spectrographs reduced one slit at a time (e.g.,
+                            JWST/NIRSpec), where the slit name follows "_slit" at
+                            the end of the spec2d file name. For example, the slit
+                            for spec2d file "spec2d_jw01967012001_03102_00001-
+                            J2255+0251_NIRSPEC_20221028T062125.115_slitS200A2.fits"
+                            is "S200A2". A separate coadd2d file is written for each
+                            target and slit. If not provided, spec2d files are not
+                            selected by slit name. (default: None)
       --spat_toler SPAT_TOLER
                             Desired tolerance in spatial pixel used to identify
                             slits in different exposures. If not provided, the

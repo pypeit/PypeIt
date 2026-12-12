@@ -83,6 +83,15 @@ where
     - :math:`\epsilon` is an added error term that imposes a maximum
       signal-to-noise on the scaled counts.
 
+For JWST/NIRSpec, the processed images are flux calibrated (MJy per pixel) and
+their noise is modeled in electrons: :math:`s\prime` also includes the
+conversion between the image units and electrons (see
+:ref:`jwst_nirspec_noise`), :math:`V_{\rm rn}` is the readnoise variance
+provided by the JWST pipeline plus the excess detector noise (see the
+``empirical_rn`` parameter below), and there is no dark-current term, because
+the dark current is subtracted by the JWST pipeline (its shot noise is part of
+the excess detector noise).
+
 We emphasize that this is a *model* for the per-pixel image variance,
 particularly because we are using the as-observed pixel value to estimate the
 Poisson error in the observed counts.  This estimate systematically
@@ -150,7 +159,18 @@ estimated by the variance in the overscan regions of the image being processed;
 see :func:`~pypeit.images.rawimage.RawImage.estimate_readnoise`.  Use of the
 readnoise estimate regardless of the value provided by the
 :class:`~pypeit.images.detector_container.DetectorContainer` object can also be
-explicitly requested by setting the ``empirical_rn`` parameter to true.
+explicitly requested by setting the ``empirical_rn`` parameter to true.  For
+JWST/NIRSpec, which has no overscan regions, this parameter instead adds the
+detector noise missing from the JWST readnoise variance (the ``VAR_RNOISE``
+extension of the JWST products).  For each detector, PypeIt selects the pixels
+that receive no light (e.g., between the slits) and finds the constant variance
+that must be added to their readnoise variance for their normalized residuals
+(the pixel values divided by the square root of the readnoise variance plus the
+excess) to have a robust standard deviation of unity; see
+:func:`~pypeit.core.procimg.excess_variance`.  This excess is measured on the
+differences of the exposures with the same configuration or, if there are none,
+on the science image itself, and it is added to :math:`V_{\rm rn}` for all the
+pixels of the detector.  See :ref:`jwst_nirspec_noise` for the details.
 
 By default, the readnoise variance image does *not* include digitization noise.
 Digitization noise is driven by the conversion from counts to ADU via the gain

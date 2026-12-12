@@ -1202,7 +1202,9 @@ class EdgeTraceSet(calibframe.CalibFrame):
         # parse traceimg because it's not a single-extension
         # DataContainer. It *will* parse pca, left_pca, and right_pca,
         # if they exist, but not their model components.
-        d, version_passed, type_passed, parsed_hdus = cls._parse(hdu)
+        # Files written by a subclass (e.g., NIRSpecSlitEdgeTraceSet) are also
+        # accepted.
+        d, version_passed, type_passed, parsed_hdus = cls._parse(hdu, allow_subclasses=True)
         # Check
         cls._check_parsed(version_passed, type_passed, chk_version=chk_version)
 
@@ -5833,3 +5835,69 @@ class EdgeTraceSet(calibframe.CalibFrame):
         return slits
 
 
+class NIRSpecSlitEdgeTraceSet(EdgeTraceSet):
+    """
+    Child of :class:`EdgeTraceSet` for the JWST/NIRSpec slit-by-slit reductions
+    (the ``NIRSpecSlit`` pypeline).
+
+    The trace image contains a single slit, cut out of the JWST calibration
+    products, with the pixels outside the slit flagged in its bad-pixel mask.
+    The edges of the slit are traced in the footprint of the slit (the pixels
+    not flagged in the bad-pixel mask) instead of the image.
+    """
+
+    def auto_trace(self, bpm=None, debug=0):
+        """
+        Trace the left and right edges of the single slit in the trace image.
+
+        The edges are traced in the Sobel-filtered image of the slit footprint:
+        in each spectral row, they start at the boundaries of the first and
+        last pixels in the slit, and they are then refined and fit by
+        :func:`EdgeTraceSet.fit_refine`.  Overrides
+        :func:`EdgeTraceSet.auto_trace`.
+
+        Args:
+            bpm (`numpy.ndarray`_, optional):
+                Bad-pixel mask for the trace image, flagging the pixels outside
+                the slit.  If None, the bad-pixel mask of the trace image is
+                used.
+            debug (:obj:`int`, optional):
+                If larger than 0, show the result.  If larger than 2, show the
+                fit to each edge.
+        """
+        log.info('-'*50)
+        log.info(f'{"Edge Tracing specific for JWST NIRSpec":^50}')
+        log.info('-'*50)
+
+        self._reinit_trace_data()
+        self.log = [inspect.stack()[0][3]]
+
+        # Footprint of the slit
+        _bpm = self.traceimg.select_flag(flag='BPM') if bpm is None else bpm.astype(bool)
+        if _bpm.shape != self.traceimg.shape:
+            raise PypeItError('Mask is not the same shape as the trace image.')
+        gpm = np.logical_not(_bpm)
+        # The footprint is the image to trace, so none of its pixels are masked
+        self.tracebpm = np.zeros(self.traceimg.shape, dtype=bool)
+        self.sobelsig = ndimage.sobel(gpm.astype(float), axis=1, mode=self.par['sobel_mode'])
+        self.sobelsig_left = None
+        self.sobelsig_right = None
+
+        # Starting position of the edges: the boundary between the pixels
+        # outside and inside the slit, in each spectral row
+        in_row = np.any(gpm, axis=1)
+        self.edge_cen = np.zeros((self.nspec, 2), dtype=float)
+        self.edge_cen[in_row,0] = np.argmax(gpm[in_row], axis=1) - 0.5
+        self.edge_cen[in_row,1] = self.nspat - np.argmax(gpm[in_row,::-1], axis=1) - 0.5
+        self.edge_err = np.zeros((self.nspec, 2), dtype=float)
+        self.edge_msk = np.zeros((self.nspec, 2), dtype=self.bitmask.minimum_dtype())
+        self.edge_msk[np.logical_not(in_row)] \
+                = self.bitmask.turn_on(self.edge_msk[np.logical_not(in_row)], 'NOEDGE')
+        self.edge_img = np.round(self.edge_cen).astype(int)
+        self.traceid = np.array([-1, 1])
+
+        # Refine and fit the edges
+        self.fit_refine(debug=debug > 2)
+        if debug > 0:
+            self.show(title='Edges of the JWST/NIRSpec slit')
+        self.success = True

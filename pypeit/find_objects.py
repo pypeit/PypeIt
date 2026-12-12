@@ -2719,3 +2719,13 @@ class FiberFindObjects(FindObjects):
                       chname='objfind', sobjs=sobjs, slits=True)
 
         return sobjs, len(sobjs)
+
+
+class NIRSpecSlitFindObjects(MultiSlitFindObjects):
+    """
+    Child of :class:`MultiSlitFindObjects` for JWST/NIRSpec slit-by-slit
+    reductions (the ``NIRSpecSlit`` pypeline).
+
+    The processing is the same as for ``MultiSlit``.
+    """
+    pass
