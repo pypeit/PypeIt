@@ -56,6 +56,11 @@ Instrument-specific Updates
   ``[calibrations][[slitedges]] add_missed_orders = True`` by default, so
   orders that are not detected (e.g., the faint bluest orders) are inserted at
   their archived positions.
+- Added the experimental VISTA/4MOST LRS-B red adapter
+  (``vista_4most_lrsb_red``). The commissioning workflow imports traces,
+  wavelength calibration, and relative fiber throughput.
+- Added an opt-in wide-aperture normalization for bright, isolated
+  4MOST LRS-B red optimal spectra.
 
 
 Script Changes
