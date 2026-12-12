@@ -130,17 +130,19 @@ def test_flatfield_spec_illum_flexure():
     right = left + 28.
     slits = SlitTraceSet(left_init=left, right_init=right, pypeline='SlicerIFU', nspat=nspat,
                          PYP_SPEC='dummy')
-    flat_flexure = np.full((2, 2), 0.4)
-    sci_flexure = np.array([[2.2, 2.6], [1.8, 2.0]])
+    flat_spat_flexure = np.full((2, 2), 0.4)
+    sci_spat_flexure = np.array([[2.2, 2.6], [1.8, 2.0]])
     # A different spectral illumination for each slit, varying across the slit
     spec_illum = np.ones((nspec, nspat))
-    slitidx_img = slits.slit_img(pad=0, initial=True, spat_flexure=flat_flexure, use_spatial=False)
+    slitidx_img = slits.slit_img(
+        pad=0, initial=True, spat_flexure=flat_spat_flexure, use_spatial=False
+    )
     for slit_idx in range(slits.nslits):
         spec, spat = np.where(slitidx_img == slit_idx)
         spec_illum[spec, spat] = 1.2 + 0.3 * slit_idx + 0.002 * spat
     flatimages = flatfield.FlatImages(pixelflat_norm=np.ones((nspec, nspat)),
                                       pixelflat_spec_illum=spec_illum,
-                                      pixelflat_spat_flexure=flat_flexure,
+                                      pixelflat_spat_flexure=flat_spat_flexure,
                                       PYP_SPEC='dummy', spat_id=slits.spat_id)
     # Build a minimal processed image (without reading a raw file)
     raw = object.__new__(RawImage)
@@ -148,10 +150,10 @@ def test_flatfield_spec_illum_flexure():
     raw.steps = dict(flatfield=False)
     raw.nimg = 1
     raw.image = np.ones((1, nspec, nspat))
-    raw.spat_flexure_shift = sci_flexure
+    raw.spat_flexure = sci_spat_flexure
     raw.flatfield(flatimages, slits=slits)
-    expected = flexure.spat_flexure_remap(spec_illum, slits, spat_flexure=sci_flexure,
-                                          src_spat_flexure=flat_flexure, initial=True)
+    expected = flexure.spat_flexure_remap(spec_illum, slits, spat_flexure=sci_spat_flexure,
+                                          src_spat_flexure=flat_spat_flexure, initial=True)
     assert not np.array_equal(expected, spec_illum), 'Test requires a change of flexure'
     assert np.allclose(raw.image[0] * expected, 1.), \
         'The spectral illumination should be applied at the spatial flexure of the frame'

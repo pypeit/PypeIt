@@ -1341,9 +1341,11 @@ def spec_flexure_interp(spec_flexure, wave):
     return f(x + spec_flexure / (npix - 1))
 
 
-def spec_flex_shift_global(slit_specs, islit, sky_file, empty_flex_dict,
-                           return_later_slits, flex_list, keys_to_update, spec_fwhm_pix=None,
-                           mxshft=20, excess_shft="crash", method='slitcen', minwave=None, maxwave=None):
+def spec_flexure_shift_global(
+    slit_specs, islit, sky_file, empty_flex_dict, return_later_slits, flex_list, keys_to_update,
+    spec_fwhm_pix=None, mxshft=20, excess_shft="crash", method='slitcen', minwave=None,
+    maxwave=None
+):
     """ Calculate spectral flexure shifts using the sky spectrum extracted at the center of the slit
 
     Args:
@@ -1369,14 +1371,14 @@ def spec_flex_shift_global(slit_specs, islit, sky_file, empty_flex_dict,
         spec_fwhm_pix (:obj:`float`, optional):
             Spectral FWHM (in pixels) of the sky spectrum related to our object.
         mxshft (:obj:`int`, optional):
-            Maximum allowed shift from flexure. Passed to spec_flex_shift().
+            Maximum allowed shift from flexure. Passed to :func:`spec_flexure_shift`.
         excess_shft (:obj:`str`, optional):
             Behavior of the code when a measured flexure exceeds ``mxshft``.
-            Passed to spec_flex_shift()
+            Passed to :func:`spec_flexure_shift`
         method (:obj:`str`, optional):
             Which method is used for the spectral flexure correction.
             Two methods are available: 'boxcar' and 'slitcen' (see spec_flexure_slit()).
-            Passed to spec_flex_shift().
+            Passed to :func:`spec_flexure_shift`.
         minwave (:obj:`float`, optional):
             Minimum wavelength to use for the correlation.  If ``None`` or less than
             the minumum wavelength of either this sky or ``sky_spectrum``,
@@ -1420,9 +1422,11 @@ def spec_flex_shift_global(slit_specs, islit, sky_file, empty_flex_dict,
     return flex_list
 
 
-def spec_flex_shift_local(slits, slitord, specobjs, islit, sky_file, empty_flex_dict,
-                          return_later_slits, flex_list, keys_to_update, spec_fwhm_pix=None, mxshft=20,
-                          excess_shft="crash", method='boxcar', minwave=None, maxwave=None):
+def spec_flexure_shift_local(
+    slits, slitord, specobjs, islit, sky_file, empty_flex_dict, return_later_slits, flex_list,
+    keys_to_update, spec_fwhm_pix=None, mxshft=20, excess_shft="crash", method='boxcar',
+    minwave=None, maxwave=None
+):
     """ Calculate spectral flexure shifts using the sky spectrum boxcar-extracted at the location of the detected objects
 
     Args:
@@ -1450,14 +1454,14 @@ def spec_flex_shift_local(slits, slitord, specobjs, islit, sky_file, empty_flex_
         spec_fwhm_pix (:obj:`float`, optional):
             Spectral FWHM (in pixels) of the sky spectrum related to our object.
         mxshft (:obj:`int`, optional):
-            Maximum allowed shift from flexure. Passed to spec_flex_shift().
+            Maximum allowed shift from flexure. Passed to :func:`spec_flexure_shift`.
         excess_shft (:obj:`str`, optional):
             Behavior of the code when a measured flexure exceeds ``mxshft``.
-            Passed to spec_flex_shift()
+            Passed to :func:`spec_flexure_shift`
         method (:obj:`str`, optional):
             Which method is used for the spectral flexure correction.
             Two methods are available: 'boxcar' and 'slitcen' (see spec_flexure_slit()).
-            Passed to spec_flex_shift().
+            Passed to :func:`spec_flexure_shift`.
         minwave (:obj:`float`, optional):
             Minimum wavelength to use for the correlation.  If ``None`` or less than
             the minumum wavelength of either this sky or ``sky_spectrum``,
@@ -1588,10 +1592,10 @@ def spec_flexure_slit(slits, slitord, slit_bpm, sky_file, method="boxcar", speco
         wv_calib (:class:`pypeit.wavecalib.WaveCalib`):
             Wavelength calibration object
         mxshft (:obj:`int`, optional):
-            Maximum allowed shift from flexure. Passed to spec_flex_shift().
+            Maximum allowed shift from flexure. Passed to :func:`spec_flexure_shift`.
         excess_shft (:obj:`str`, optional):
             Behavior of the code when a measured flexure exceeds ``mxshft``.
-            Passed to spec_flex_shift()
+            Passed to :func:`spec_flexure_shift`
         minwave (:obj:`float`, optional):
             Minimum wavelength to use for the correlation.  If ``None`` or less than
             the minumum wavelength of either this sky or ``sky_spectrum``,
@@ -1648,16 +1652,18 @@ def spec_flexure_slit(slits, slitord, slit_bpm, sky_file, method="boxcar", speco
 
         if slit_cen:
             # global flexure
-            flex_list = spec_flex_shift_global(slit_specs, islit, sky_file, empty_flex_dict,
-                                               return_later_slits, flex_list, keys_to_update,
-                                               spec_fwhm_pix=spec_fwhm_pix, mxshft=mxshft, excess_shft=excess_shft,
-                                               minwave=minwave, maxwave=maxwave)
+            flex_list = spec_flexure_shift_global(
+                slit_specs, islit, sky_file, empty_flex_dict, return_later_slits, flex_list,
+                keys_to_update, spec_fwhm_pix=spec_fwhm_pix, mxshft=mxshft,
+                excess_shft=excess_shft, minwave=minwave, maxwave=maxwave
+            )
         else:
             # local flexure
-            flex_list = spec_flex_shift_local(slits, slitord, specobjs, islit, sky_file,
-                                              empty_flex_dict, return_later_slits, flex_list, keys_to_update,
-                                              spec_fwhm_pix=spec_fwhm_pix, mxshft=mxshft, excess_shft=excess_shft,
-                                               minwave=minwave, maxwave=maxwave)
+            flex_list = spec_flexure_shift_local(
+                slits, slitord, specobjs, islit, sky_file, empty_flex_dict, return_later_slits,
+                flex_list, keys_to_update, spec_fwhm_pix=spec_fwhm_pix, mxshft=mxshft,
+                excess_shft=excess_shft, minwave=minwave, maxwave=maxwave
+            )
 
     # Check if we need to go back to some failed slits
     if len(return_later_slits) > 0:

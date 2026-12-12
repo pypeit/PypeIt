@@ -1175,16 +1175,16 @@ def test_shift_alignment_traces():
     with pytest.raises(PypeItError):
         SlicerIFUCoAdd3D.shift_alignment_traces(traces, locations, spat_flexure[:1])
     # The traces are shifted by the flexure relative to that of the alignment frame
-    align_flexure = np.array([[0.5, 0.5], [-1.0, 1.0]])
+    align_spat_flexure = np.array([[0.5, 0.5], [-1.0, 1.0]])
     shifted = SlicerIFUCoAdd3D.shift_alignment_traces(traces, locations, spat_flexure,
-                                                      align_spat_flexure=align_flexure)
+                                                      align_spat_flexure=align_spat_flexure)
     assert np.allclose(shifted[:, :, 0] - traces[:, :, 0], [0.5, 1.5, 2.5]), \
         'Alignment traces not shifted by the relative flexure'
     assert np.allclose(shifted[:, :, 1] - traces[:, :, 1], [-1.0, -2.0, -3.0]), \
         'Alignment traces not shifted by the relative flexure'
     # Only the alignment frame has a spatial flexure
     shifted = SlicerIFUCoAdd3D.shift_alignment_traces(traces, locations, None,
-                                                      align_spat_flexure=align_flexure)
+                                                      align_spat_flexure=align_spat_flexure)
     assert np.allclose(shifted[:, :, 1] - traces[:, :, 1], [1.0, 0.0, -1.0]), \
         'Alignment traces not shifted by the alignment frame flexure'
 
@@ -1831,23 +1831,26 @@ def test_remap_frame_image():
     right = left + 35.
     slits = slittrace.SlitTraceSet(left_init=left, right_init=right, pypeline='SlicerIFU',
                                    nspat=nspat, PYP_SPEC='dummy')
-    sci_flexure = np.full((2, 2), 1.5)
-    sky_flexure = np.full((2, 2), -0.5)
-    spec2DObj = SimpleNamespace(slits=slits, sci_spat_flexure=sci_flexure)
+    sci_spat_flexure = np.full((2, 2), 1.5)
+    sky_spat_flexure = np.full((2, 2), -0.5)
+    spec2DObj = SimpleNamespace(slits=slits, sci_spat_flexure=sci_spat_flexure)
     coadd = SimpleNamespace(initial_slits=True)
     sky = np.tile(np.arange(nspat, dtype=float), (nspec, 1))
-    remap = SlicerIFUCoAdd3D.remap_frame_image(coadd, sky, spec2DObj, slits, sky_flexure, 'sky')
-    assert np.array_equal(remap, flexure.spat_flexure_remap(sky, slits, spat_flexure=sci_flexure,
-                                                            src_spat_flexure=sky_flexure)), \
-        'Incorrect remapping'
+    remap = SlicerIFUCoAdd3D.remap_frame_image(
+        coadd, sky, spec2DObj, slits, sky_spat_flexure, 'sky'
+    )
+    expected = flexure.spat_flexure_remap(
+        sky, slits, spat_flexure=sci_spat_flexure, src_spat_flexure=sky_spat_flexure
+    )
+    assert np.array_equal(remap, expected), 'Incorrect remapping'
     # A uniform shift of the slits: the pixels in the interior of the slits are
     # shifted by the relative flexure (sky - science = -2 pixels)
-    onslit = slits.slit_img(pad=0, initial=True, spat_flexure=sci_flexure) != -1
+    onslit = slits.slit_img(pad=0, initial=True, spat_flexure=sci_spat_flexure) != -1
     onslit &= np.roll(onslit, 2, axis=1) & np.roll(onslit, -2, axis=1)
     assert np.allclose((remap - sky)[onslit], -2.), 'Incorrect remapping for a uniform shift'
     # Single values (e.g. no sky subtraction) are not changed
     assert np.array_equal(SlicerIFUCoAdd3D.remap_frame_image(coadd, np.array([0.]), spec2DObj,
-                                                             slits, sky_flexure, 'sky'), [0.])
+                                                             slits, sky_spat_flexure, 'sky'), [0.])
     # Frames with different slits cannot be remapped, and the image is returned unchanged
     slits3 = slittrace.SlitTraceSet(left_init=np.tile(left[:, :1], (1, 3)) + [0., 30., 60.],
                                     right_init=np.tile(left[:, :1], (1, 3)) + [25., 55., 85.],

@@ -252,7 +252,10 @@ def buildimage_fromlist(spectrograph, det, frame_par, file_list, bias=None, bpm=
         # NOTE: This should not be necessary because FrameGroupPar explicitly
         # requires frametype to be valid
         raise PypeItError(f'{frame_par["frametype"]} is not a valid PypeIt frame type.')
-    manual_spatflex = manual_spat_flexure if manual_spat_flexure is not None else [np.ma.masked]*len(file_list)
+    # If None, no manual spatial flexure is set for any of the images (masked)
+    _manual_spat_flexure = (
+        [np.ma.masked]*len(file_list) if manual_spat_flexure is None else manual_spat_flexure
+    )
 
     # Should the detectors be reformatted into a single image mosaic?
     if mosaic is None:
@@ -267,7 +270,7 @@ def buildimage_fromlist(spectrograph, det, frame_par, file_list, bias=None, bpm=
         rawImage_list.append(rawImage.process(
             frame_par['process'], scattlight=scattlight, bias=bias,
             bpm=bpm, dark=dark, flatimages=flatimages, slits=slits, mosaic=mosaic,
-            manual_spat_flexure=manual_spatflex[ii]))
+            manual_spat_flexure=_manual_spat_flexure[ii]))
 
     # Do it
     combineImage = combineimage.CombineImage(rawImage_list, frame_par['process'])

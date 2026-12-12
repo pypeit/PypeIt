@@ -124,11 +124,13 @@ class RawImage:
         datasec_img (`numpy.ndarray`_):
             Image identifying which amplifier was used to read each section of
             the *processed* image.
-        spat_flexure_shift (`numpy.ndarray`_):
-            The spatial flexure shift in pixels, if calculated. This is a 2D array
-            of shape (nslits, 2) where spat_flexure_shift[i,0] is the shift in the
-            spatial direction for the left edge of slit i and spat_flexure_shift[i,1]
+        spat_flexure (`numpy.ndarray`_):
+            The spatial flexure in pixels, if calculated. This is a 2D array of
+            shape (nslits, 2) where spat_flexure[i,0] is the shift in the
+            spatial direction for the left edge of slit i and spat_flexure[i,1]
             is the shift in the spatial direction for the right edge of slit i.
+            It is passed on to the ``spat_flexure`` of the processed
+            :class:`~pypeit.images.pypeitimage.PypeItImage`.
 
     """
     def __init__(self, ifile, spectrograph, det):
@@ -196,7 +198,7 @@ class RawImage:
         self.dark_var = None
         self.proc_var = None
         self.base_var = None
-        self.spat_flexure_shift = None
+        self.spat_flexure = None
         self.img_scale = None
         self.det_img = None
         self._bpm = None
@@ -712,13 +714,13 @@ class RawImage:
         # bias and dark subtraction) and before field flattening. Also, the
         # function checks that the slits exist if running the spatial flexure
         # correction, so no need to do it again here.
-        self.spat_flexure_shift = None
+        self.spat_flexure = None
         # None and masked both mean that no manual spatial flexure is set
         _manual_spat_flexure = np.ma.masked if manual_spat_flexure is None else manual_spat_flexure
         if self.par['spat_flexure_method'] != "skip" or not np.ma.is_masked(_manual_spat_flexure):
-            self.spat_flexure_shift = self.spatial_flexure_shift(slits,
-                                                                 manual_spat_flexure=_manual_spat_flexure,
-                                                                 debug=debug)
+            self.spat_flexure = self.spatial_flexure_shift(
+                slits, manual_spat_flexure=_manual_spat_flexure, debug=debug
+            )
 
         #   - Subtract scattered light... this needs to be done before flatfielding.
         if self.par['subtract_scattlight']:
@@ -746,7 +748,7 @@ class RawImage:
         pypeitImage = pypeitimage.PypeItImage(_image, ivar=_ivar, amp_img=_datasec_img,
                                               det_img=_det_img, rn2img=_rn2img, base_var=_base_var,
                                               img_scale=_img_scale, detector=_det,
-                                              spat_flexure=self.spat_flexure_shift,
+                                              spat_flexure=self.spat_flexure,
                                               PYP_SPEC=self.spectrograph.name,
                                               units='e-' if self.par['apply_gain'] else 'ADU',
                                               exptime=self.exptime,
@@ -995,10 +997,14 @@ class RawImage:
         illum_flat = 1.0
         if self.par['use_illumflat']:
             # TODO :: We don't have tilts here yet... might be ever so slightly better, especially on very tilted slits
-            illum_flat = flatimages.fit2illumflat(slits, spat_flexure=self.spat_flexure_shift, finecorr=False)
-            illum_flat *= flatimages.fit2illumflat(slits, spat_flexure=self.spat_flexure_shift, finecorr=True)
+            illum_flat = flatimages.fit2illumflat(
+                slits, spat_flexure=self.spat_flexure, finecorr=False
+            )
+            illum_flat *= flatimages.fit2illumflat(
+                slits, spat_flexure=self.spat_flexure, finecorr=True
+            )
             if debug:
-                left, right, _ = slits.select_edges(spat_flexure=self.spat_flexure_shift)
+                left, right, _ = slits.select_edges(spat_flexure=self.spat_flexure)
                 viewer, ch = display.show_image(illum_flat, chname='illum_flat')
                 display.show_slits(viewer, ch, left, right)  # , slits.id)
                 #
@@ -1016,10 +1022,10 @@ class RawImage:
             # spectral illumination, including the pixels near the slit edges.
             if slits is not None:
                 spec_illum = flexure.spat_flexure_remap(
-                    spec_illum, slits, spat_flexure=self.spat_flexure_shift,
+                    spec_illum, slits, spat_flexure=self.spat_flexure,
                     src_spat_flexure=flatimages.pixelflat_spat_flexure, initial=True)
-            elif np.any(np.asarray(0. if self.spat_flexure_shift is None
-                                   else self.spat_flexure_shift)
+            elif np.any(np.asarray(0. if self.spat_flexure is None
+                                   else self.spat_flexure)
                         != np.asarray(0. if flatimages.pixelflat_spat_flexure is None
                                       else flatimages.pixelflat_spat_flexure)):
                 log.warning('Slits not provided; the relative spectral illumination cannot be '
@@ -1408,7 +1414,7 @@ class RawImage:
                                f"               {tmp[13]}, {tmp[14]}, {tmp[15]}])  # Polynomial terms (coefficients of spec**index)\n"
                     print(strprint)
                     pad = msscattlight.pad // spatbin
-                    offslitmask = slits.slit_img(pad=pad, spat_flexure=self.spat_flexure_shift) == -1
+                    offslitmask = slits.slit_img(pad=pad, spat_flexure=self.spat_flexure) == -1
                     from matplotlib import pyplot as plt
                     _frame = self.image[ii, ...]
                     vmin, vmax = 0, np.max(scatt_img)
@@ -1436,7 +1442,7 @@ class RawImage:
                 _pad = msscattlight.pad if msscattlight is not None \
                     else self.par['scattlight']['finecorr_pad']
                 pad = _pad // spatbin
-                offslitmask = slits.slit_img(pad=pad, spat_flexure=self.spat_flexure_shift) == -1
+                offslitmask = slits.slit_img(pad=pad, spat_flexure=self.spat_flexure) == -1
                 # Get starting parameters for the scattered light model
                 x0, bounds = self.spectrograph.scattered_light_archive(binning, dispname)
                 # Perform a fit to the scattered light
@@ -1456,7 +1462,7 @@ class RawImage:
             elif self.par["scattlight"]["method"] == "gaps":
                 # Measure scattered light in inter-slit gaps and interpolate.
                 # Requires spectrograph to implement subtract_scattered_light_gaps().
-                offslitmask = slits.slit_img(spat_flexure=self.spat_flexure_shift) == -1
+                offslitmask = slits.slit_img(spat_flexure=self.spat_flexure) == -1
                 scatt_img = self.spectrograph.subtract_scattered_light_gaps(
                     self.image[ii, ...], offslitmask)
             else:
@@ -1466,11 +1472,11 @@ class RawImage:
             # Check if a fine correction to the scattered light should be applied
             if do_finecorr:
                 pad = self.par['scattlight']['finecorr_pad'] // spatbin
-                offslitmask = slits.slit_img(pad=pad, spat_flexure=self.spat_flexure_shift) == -1
+                offslitmask = slits.slit_img(pad=pad, spat_flexure=self.spat_flexure) == -1
                 # Check if the user wishes to mask some inter-slit regions
                 if self.par['scattlight']['finecorr_mask'] is not None:
                     # Get the central trace of each slit
-                    left, right, _ = slits.select_edges(spat_flexure=self.spat_flexure_shift)
+                    left, right, _ = slits.select_edges(spat_flexure=self.spat_flexure)
                     centrace = 0.5*(left+right)
                     # Now mask user-defined inter-slit regions
                     offslitmask = scattlight.mask_slit_regions(offslitmask, centrace,

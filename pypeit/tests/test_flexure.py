@@ -250,9 +250,9 @@ def test_spat_flexure_shift_masked_slit():
     assert np.array_equal(gpm, np.array([[True, True], [False, False], [True, True]])), \
         'Incorrect good-pixel mask for the slit edges'
     assert np.allclose(spat_flexure[[0, 2]], dx + 0.3, atol=0.02), 'Incorrect refined flexure'
-    det_flexure = flexure.spat_flexure_shift(sciimg, slits, method='detector', bpm=bpm,
+    det_spat_flexure = flexure.spat_flexure_shift(sciimg, slits, method='detector', bpm=bpm,
                                              maxlag=10, sigdetect=5.)
-    assert np.array_equal(spat_flexure[1], det_flexure[1]), \
+    assert np.array_equal(spat_flexure[1], det_spat_flexure[1]), \
         'Excluded slit should be assigned the detector level flexure'
 
 
@@ -366,13 +366,14 @@ def test_spat_flexure_shift_detector_fallback(method):
     dx = 1.7
     sciimg, slits = _synthetic_slit_image(dx, dx, nslit=3)
     bpm = np.zeros(sciimg.shape, dtype=bool)
-    det_flexure = flexure.spat_flexure_shift(sciimg, slits, method='detector', bpm=bpm,
+    det_spat_flexure = flexure.spat_flexure_shift(sciimg, slits, method='detector', bpm=bpm,
                                              maxlag=10, sigdetect=5.)
-    assert np.allclose(det_flexure, dx, atol=0.4), 'Incorrect detector-level flexure'
+    assert np.allclose(det_spat_flexure, dx, atol=0.4), 'Incorrect detector-level flexure'
     spat_flexure, gpm = flexure.spat_flexure_shift(sciimg, slits, method=method, bpm=bpm,
                                                    maxlag=10, sigdetect=5., min_refined_frac=1.01,
                                                    return_gpm=True)
-    assert np.array_equal(spat_flexure, det_flexure), 'The detector-level flexure should be used'
+    assert np.array_equal(spat_flexure, det_spat_flexure), \
+        'The detector-level flexure should be used'
     assert np.all(gpm), 'The detector-level flexure is measured for all edges'
     # ... unless too few of the edge pixels are matched
     spat_flexure, gpm = flexure.spat_flexure_shift(sciimg, slits, method=method, bpm=bpm,
