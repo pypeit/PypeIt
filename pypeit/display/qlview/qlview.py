@@ -2045,39 +2045,51 @@ class QLView(GingaPlugin.LocalPlugin):
                 break
 
     def _check_instrument_match(self, path: str) -> bool:
-        """Check that the file's INSTRUME keyword matches the selected instrument.
+        """Check that the file was taken with the selected instrument.
 
-        Returns True when it is safe to proceed with opening the file (either
-        the instruments match, the keyword is absent, or the user chose to
-        continue / switch instruments).  Returns False when the user cancelled.
+        The instrument is identified by each spectrograph's
+        ``qlview_header_instrument`` hook (e.g. ``INSTRUME`` for the Keck
+        spectrographs, ``VERSION`` for Shane/Kast); see
+        :func:`~.spectrograph_support.header_matches`.
+
+        Returns True when it is safe to proceed with opening the file (the
+        header matches the active instrument, it identifies no instrument at
+        all, or the user chose to continue / switch instruments).  Returns
+        False when the user cancelled.
         """
         try:
             with fits.open(path) as hdul:
-                instrume = hdul[0].header.get("INSTRUME", None)
+                hdr = hdul[0].header
         except Exception as exc:
             # can't read header; proceed gracefully
             self.logger.warning(
-                f"Could not read INSTRUME from {path}; skipping instrument check: {exc}"
+                f"Could not read the header of {path}; skipping instrument check: {exc}"
             )
             return True
 
-        if instrume is None:
+        if self.spectrograph.header_name is None \
+                or spectrograph_support.header_matches(self.spectrograph, hdr):
             return True
 
-        instrume = instrume.strip().upper()
-        expected = (self.spectrograph.header_name or "").upper()
-
-        if not expected or instrume == expected:
+        # The value the active spectrograph reads, and the supported
+        # spectrograph (if any) that the header identifies.
+        instrument = self.spectrograph.qlview_header_instrument(hdr)
+        matching_name = spectrograph_support.match_header_name(hdr)
+        if instrument is None and matching_name is None:
+            # The header does not identify any instrument
             return True
-
-        # Find the supported spectrograph that matches the file's instrument.
-        matching_name = spectrograph_support.match_header_name(instrume)
 
         current_label = spectrograph_support.label(self.spectrograph)
-        msg = (
-            f"The selected file reports INSTRUME = '{instrume}',\n"
-            f"but the active instrument is '{current_label}'."
-        )
+        if matching_name is None:
+            msg = (
+                f"The selected file reports instrument '{str(instrument).strip()}',\n"
+                f"but the active instrument is '{current_label}'."
+            )
+        else:
+            msg = (
+                f"The selected file is from {spectrograph_support.label(matching_name)},\n"
+                f"but the active instrument is '{current_label}'."
+            )
 
         dialog = QtGui.QMessageBox()
         dialog.setWindowTitle("Instrument Mismatch")

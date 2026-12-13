@@ -73,9 +73,10 @@ The following describes a typical workflow for using the GUI.
    you reduce a slit, the viewer offers to create it.
 #. Select a science frame for reducing by double clicking on a file, or pressing
    the "Go" button. This will draw the raw frame onto Ginga's Image Viewer. If
-   the file's ``INSTRUME`` header does not match the selected instrument, the
-   viewer asks whether to switch to the matching instrument, continue anyway,
-   or cancel. If you are observing using a dither pattern, the GUI can process
+   the file's header identifies a different instrument than the selected one
+   (e.g. its ``INSTRUME`` keyword, or ``VERSION`` for Shane/Kast), the viewer
+   asks whether to switch to the matching instrument, continue anyway, or
+   cancel. If you are observing using a dither pattern, the GUI can process
    AB frame pairs. Select "Detect AB Pair" to attempt to automatically pick an
    appropriate pair frame, or manually enter the path to the frame into the "B
    frame (optional)" entry; "Clear" empties it. With a B frame set, check
@@ -294,6 +295,11 @@ The following instruments are currently supported:
   browser is inferred from the lamp and trapdoor status, so standard stars
   are shown as science frames.
 - Keck/MOSFIRE (``keck_mosfire``)
+- Shane/Kast blue (``shane_kast_blue``) and red (``shane_kast_red``) cameras.
+  Data taken with the old red Reticon detector (``shane_kast_red_ret``) are
+  not supported.  The image type shown in the file browser is determined from
+  the lamp status and exposure time, exactly as PypeIt types the frames,
+  because the ``OBSTYPE`` keyword is ``OBJECT`` for every Kast frame.
 
 
 Settings Dialog
@@ -501,7 +507,8 @@ instrument to the viewer requires:
 No changes to ``QLView``, ``QLViewUI``, ``FileBrowserController``, or any
 backend are needed.  Throughout the viewer, including the remote HTTP API,
 the instrument is identified by the spectrograph's PypeIt ``name`` (e.g.
-``keck_deimos``); the ``INSTRUME`` header check uses its ``header_name``.
+``keck_deimos``); the header check compares the value returned by
+``qlview_header_instrument(hdr)`` with its ``header_name``.
 
 The ``qlview_*`` methods are only used by the viewer, never by the
 reduction pipeline, and they must not modify the spectrograph instance.
@@ -532,6 +539,21 @@ Hooks
 ``qlview_reduced_info(hdr)``
     Return a ``dict`` of the reduced-tree column values for an individual
     reduced FITS file.  By default, this is empty.
+
+``qlview_header_instrument(hdr)``
+    A class method returning the value that identifies the instrument in the
+    primary header of a raw file, which the viewer compares (ignoring case)
+    with the class's ``header_name``.  By default, this is the ``INSTRUME``
+    keyword; Shane/Kast, whose raw files have no ``INSTRUME``, return
+    ``VERSION``.
+
+``qlview_frame_type(hdr)``
+    Return the frame type of a raw file (``"Bias"``, ``"Dark"``, ``"Arc"``,
+    ``"Flat"``, ``"Standard"``, ``"Science"``, or ``"N/A"``), determined by
+    applying the spectrograph's own ``check_frame_type`` to the primary-header
+    metadata.  Not used by the viewer directly; ``qlview_raw_info`` can use it
+    for an image-type column when the headers do not record a reliable one
+    (as for Shane/Kast).
 
 ``qlview_display_image(raw_path)``
     Return the 2-D ``numpy.ndarray`` displayed for a raw file.  It must be in

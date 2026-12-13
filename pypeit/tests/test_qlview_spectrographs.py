@@ -62,14 +62,14 @@ _HEADER_KEYS = [
     'SLITNAME', 'OBSMODE', 'EXPTIME', 'ELAPTIME', 'TRUITIME', 'TTIME', 'GRATENAM', 'DWFILNAM',
     'DECKNAME', 'XDISPERS', 'GRISNAME', 'GRANAME', 'DICHNAME', 'PATTERN', 'FRAMEID', 'SCIFILT1',
     'SCIFILT2', 'FIL1NAME', 'FILTER', 'FILTER1', 'FILTER2', 'MGTNAME', 'SLIT', 'GRANGLE',
-    'BINNING',
+    'BINNING', 'OBSNUM', 'GRISM_N', 'GRATNG_N', 'GRTILT_P', 'BSPLIT_N', 'SLIT_N',
 ]
 
 _CONFIG_KEYS = ['decker', 'decker_secondary', 'dispname', 'filter1', 'filter2', 'dichroic',
                 'slitwid', 'dispangle', 'binning']
 
 NAMES = ['keck_deimos', 'keck_hires', 'keck_lris_blue', 'keck_lris_red_mark4', 'keck_mosfire',
-         'keck_nirspec_high']
+         'keck_nirspec_high', 'shane_kast_blue', 'shane_kast_red']
 
 EXPECTED = {
     'keck_deimos': dict(
@@ -153,6 +153,30 @@ EXPECTED = {
                   'Exp Time': 'v_TRUITIME'},
         red_full={'Slit': 'v_SLITNAME', 'Filter 1': 'v_SCIFILT1', 'Filter 2': 'v_SCIFILT2'},
         red_dir={'Slit': 'c_decker', 'Filter 1': 'c_filter1', 'Filter 2': 'c_filter2'},
+    ),
+    'shane_kast_blue': dict(
+        header='kastb', prefix='DET',
+        raw_cols=['Type', 'Frame No', 'Name', 'Object', 'Img Type', 'Grism', 'Dichroic', 'Slit',
+                  'Exp Time', 'Last Changed'],
+        red_cols=['Type', 'Name', 'Grism', 'Dichroic', 'Last Changed'],
+        # The image type comes from the lamps and exposure time, which this
+        # header does not give usable values for
+        raw_full={'Frame No': 'v_OBSNUM', 'Object': 'v_OBJECT', 'Img Type': 'N/A',
+                  'Grism': 'v_GRISM_N', 'Dichroic': 'v_BSPLIT_N', 'Slit': 'v_SLIT_N',
+                  'Exp Time': 'v_EXPTIME'},
+        red_full={'Grism': 'v_GRISM_N', 'Dichroic': 'v_BSPLIT_N'},
+        red_dir={'Grism': 'c_dispname', 'Dichroic': 'c_dichroic'},
+    ),
+    'shane_kast_red': dict(
+        header='kastr', prefix='DET',
+        raw_cols=['Type', 'Frame No', 'Name', 'Object', 'Img Type', 'Grating', 'Tilt',
+                  'Dichroic', 'Slit', 'Exp Time', 'Last Changed'],
+        red_cols=['Type', 'Name', 'Grating', 'Tilt', 'Dichroic', 'Last Changed'],
+        raw_full={'Frame No': 'v_OBSNUM', 'Object': 'v_OBJECT', 'Img Type': 'N/A',
+                  'Grating': 'v_GRATNG_N', 'Tilt': 'v_GRTILT_P', 'Dichroic': 'v_BSPLIT_N',
+                  'Slit': 'v_SLIT_N', 'Exp Time': 'v_EXPTIME'},
+        red_full={'Grating': 'v_GRATNG_N', 'Tilt': 'v_GRTILT_P', 'Dichroic': 'v_BSPLIT_N'},
+        red_dir={'Grating': 'c_dispname', 'Tilt': 'c_dispangle', 'Dichroic': 'c_dichroic'},
     ),
 }
 
@@ -276,8 +300,10 @@ def test_reduced_info_unrelated_dir(tmp_path):
 # ---------------------------------------------------------------------------
 
 def test_supported_spectrographs():
+    # Sorted by label: DEIMOS, Kast Blue, Kast Red, LRIS Red, MOSFIRE
     assert spectrograph_support.supported_spectrographs() \
-            == ('keck_deimos', 'keck_lris_red_mark4', 'keck_mosfire')
+            == ('keck_deimos', 'shane_kast_blue', 'shane_kast_red', 'keck_lris_red_mark4',
+                'keck_mosfire'), 'Supported spectrographs should be sorted by label'
     for name in spectrograph_support.supported_spectrographs():
         spec = load_spectrograph(name)
         assert spec.header_name is not None
@@ -304,14 +330,166 @@ def test_load_qlview_spectrograph():
             spectrograph_support.load_qlview_spectrograph(name)
 
 
-def test_match_header_name():
-    assert spectrograph_support.match_header_name(' deimos ') == 'keck_deimos'
-    assert spectrograph_support.match_header_name('MOSFIRE') == 'keck_mosfire'
+@pytest.mark.parametrize('cards, expected', [
+    ({'INSTRUME': ' deimos '}, 'keck_deimos'),
+    ({'INSTRUME': 'MOSFIRE'}, 'keck_mosfire'),
     # Only the current LRIS red detector is supported
-    assert spectrograph_support.match_header_name('LRIS') == 'keck_lris_red_mark4'
+    ({'INSTRUME': 'LRIS'}, 'keck_lris_red_mark4'),
     # LRIS blue is not supported by the viewer
-    assert spectrograph_support.match_header_name('LRISBLUE') is None
-    assert spectrograph_support.label('keck_deimos') == 'DEIMOS'
+    ({'INSTRUME': 'LRISBLUE'}, None),
+    # Kast identifies the camera with VERSION, not INSTRUME
+    ({'VERSION': 'KASTB'}, 'shane_kast_blue'),
+    ({'VERSION': 'kastr'}, 'shane_kast_red'),
+    ({'INSTRUME': 'kastb'}, None),
+    ({}, None),
+])
+def test_match_header_name(cards, expected):
+    assert spectrograph_support.match_header_name(fits.Header(cards)) == expected, \
+            f'Header {cards} should match {expected}'
+
+
+def test_label():
+    assert spectrograph_support.label('keck_deimos') == 'DEIMOS', \
+            'The label should be the qlview_label of the class'
+    assert spectrograph_support.label('shane_kast_red') == 'Kast Red', \
+            'The label should be the qlview_label of the class'
+
+
+def test_kast_red_reticon_not_supported():
+    # The Reticon detector shares header_name 'kastr' with the current red
+    # camera, so it must not be offered by the viewer
+    assert 'shane_kast_red_ret' not in spectrograph_support.supported_spectrographs(), \
+            'The Kast red Reticon detector should not be supported by the viewer'
+
+
+def test_qlview_header_instrument():
+    hdr = fits.Header({'INSTRUME': 'DEIMOS', 'VERSION': 'kastb'})
+    assert load_spectrograph('keck_deimos').qlview_header_instrument(hdr) == 'DEIMOS', \
+            'By default the instrument is read from INSTRUME'
+    assert load_spectrograph('shane_kast_blue').qlview_header_instrument(hdr) == 'kastb', \
+            'Kast reads the instrument from VERSION'
+    # A class method, usable without instantiating the spectrograph
+    cls = spectrograph_classes()['shane_kast_red']
+    assert cls.qlview_header_instrument(fits.Header()) is None, \
+            'A missing keyword should give None'
+    assert spectrograph_support.header_matches(cls, fits.Header({'VERSION': ' KastR '})), \
+            'The comparison with header_name should ignore case and white space'
+
+
+def _kast_header(exptime, lamps_on):
+    """Kast raw header with all lamps off except *lamps_on*."""
+    hdr = fits.Header()
+    if exptime is not None:
+        hdr['EXPTIME'] = exptime
+    for lamp in ['1', '2', '3', '4', '5', 'A', 'B', 'C', 'D', 'E', 'F', 'G', 'H', 'I', 'J', 'K']:
+        hdr[f'LAMPSTA{lamp}'] = 'on' if lamp in lamps_on else 'off'
+    return hdr
+
+
+@pytest.mark.parametrize('name', ['shane_kast_blue', 'shane_kast_red'])
+@pytest.mark.parametrize('exptime, lamps_on, expected', [
+    (0., [], 'Bias'),
+    (30., ['A'], 'Arc'),
+    (15., ['1'], 'Flat'),
+    (30., [], 'Standard'),
+    (600., [], 'Science'),
+    # Arc lamps on in a long exposure: no type applies
+    (600., ['A'], 'N/A'),
+    (None, [], 'N/A'),
+])
+def test_kast_image_type(name, exptime, lamps_on, expected):
+    # OBSTYPE is OBJECT for all Kast frames; the type follows PypeIt's typing
+    # from the lamps and exposure time
+    info = load_spectrograph(name).qlview_raw_info(_kast_header(exptime, lamps_on))
+    assert info['IMTYPE'] == expected, \
+            f'{name}: exptime={exptime}, lamps on {lamps_on} should be typed {expected}'
+
+
+def test_kast_frame_type_bad_exptime():
+    hdr = _kast_header(None, [])
+    hdr['EXPTIME'] = 'unknown'
+    assert load_spectrograph('shane_kast_blue').qlview_frame_type(hdr) == 'N/A', \
+            'An exposure time that is not a number should give N/A'
+
+
+# ---------------------------------------------------------------------------
+# Instrument check when opening a raw file
+# ---------------------------------------------------------------------------
+
+class _MessageBox:
+    """Stand-in for QMessageBox that records its text and clicks a button."""
+    ActionRole, RejectRole = 0, 1
+    click = None
+    texts = []
+    def __init__(self): self.buttons = {}
+    def setWindowTitle(self, text): pass
+    def setText(self, text): _MessageBox.texts.append(text)
+    def addButton(self, text, role):
+        self.buttons[text] = object()
+        return self.buttons[text]
+    def setDefaultButton(self, button): pass
+    def exec_(self): pass
+    def clickedButton(self): return self.buttons.get(_MessageBox.click)
+
+
+def _instrument_check_plugin(active):
+    """A stand-in plugin with just the instrument-check machinery."""
+    qlview = pytest.importorskip('pypeit.display.qlview.qlview')
+
+    class _Combo:
+        def set_index(self, index): self.index = index
+
+    class _Plugin:
+        _check_instrument_match = qlview.QLView._check_instrument_match
+        logger = _LOGGER
+        def __init__(self):
+            self.spectrograph = load_spectrograph(active)
+            self.qlview_spectrographs = list(spectrograph_support.supported_spectrographs())
+            self.instrument_combo = _Combo()
+            self.switched_to = None
+        def _set_spectrograph(self, name):
+            self.switched_to = name
+            self.spectrograph = load_spectrograph(name)
+        def _rebuild_treeview_columns(self): pass
+    return _Plugin()
+
+
+@pytest.mark.parametrize('active, cards, click, expected, switched_to, text', [
+    # The file matches the active instrument: no question
+    ('shane_kast_blue', {'VERSION': 'kastb'}, None, True, None, None),
+    ('keck_deimos', {'INSTRUME': 'DEIMOS'}, None, True, None, None),
+    # The header identifies no instrument: no question
+    ('shane_kast_blue', {}, None, True, None, None),
+    # A Kast file while DEIMOS is active (it has no INSTRUME): switch
+    ('keck_deimos', {'VERSION': 'kastb'}, 'Switch to Kast Blue', True, 'shane_kast_blue',
+     'Kast Blue'),
+    # The other Kast arm: switch, or cancel
+    ('shane_kast_red', {'VERSION': 'kastb'}, 'Switch to Kast Blue', True, 'shane_kast_blue',
+     'Kast Blue'),
+    ('shane_kast_red', {'VERSION': 'kastb'}, 'Cancel', False, None, 'Kast Blue'),
+    # A Keck file while Kast is active
+    ('shane_kast_blue', {'INSTRUME': 'MOSFIRE'}, 'Continue Anyway', True, None, 'MOSFIRE'),
+    # An unsupported instrument reported by the active instrument's keyword
+    ('keck_deimos', {'INSTRUME': 'LRISBLUE'}, 'Cancel', False, None, "'LRISBLUE'"),
+])
+def test_check_instrument_match(tmp_path, monkeypatch, active, cards, click, expected,
+                                switched_to, text):
+    qlview = pytest.importorskip('pypeit.display.qlview.qlview')
+    monkeypatch.setattr(qlview.QtGui, 'QMessageBox', _MessageBox)
+    _MessageBox.texts, _MessageBox.click = [], click
+    path = tmp_path / 'raw.fits'
+    fits.PrimaryHDU(header=fits.Header(cards)).writeto(path)
+
+    plugin = _instrument_check_plugin(active)
+    assert plugin._check_instrument_match(str(path)) is expected, \
+            f'Opening a file with {cards} while {active} is active should return {expected}'
+    assert plugin.switched_to == switched_to, \
+            f'Opening a file with {cards} while {active} is active should switch to {switched_to}'
+    if text is None:
+        assert len(_MessageBox.texts) == 0, 'No question should be asked'
+    else:
+        assert len(_MessageBox.texts) == 1 and text in _MessageBox.texts[0], \
+                f'The question should name {text}'
 
 
 def test_no_viewer_import_from_spectrographs():

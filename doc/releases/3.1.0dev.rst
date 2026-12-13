@@ -56,6 +56,11 @@ Instrument-specific Updates
   ``[calibrations][[slitedges]] add_missed_orders = True`` by default, so
   orders that are not detected (e.g., the faint bluest orders) are inserted at
   their archived positions.
+- Shane/Kast: The blue and red cameras are now supported by the quicklook
+  viewer (``pypeit_qlview``).  The file browser shows the frame number, object,
+  image type, grism or grating (and tilt), dichroic, slit, and exposure time;
+  the image type follows PypeIt's frame typing, because ``OBSTYPE`` is not
+  informative for Kast.
 
 
 Script Changes
@@ -67,6 +72,9 @@ Script Changes
 Testing
 -------
 
+- Added unit tests of the quicklook-viewer hooks for Shane/Kast, of the
+  instrument identification from raw headers, and of the instrument check made
+  when a raw file is opened in the viewer.
 - Added a unit test for 1D position matching when the measured positions are
   shifted relative to the nominal positions.
 
@@ -79,6 +87,12 @@ Under-the-hood Improvements
   provide archived order widths for orders inserted by
   ``[calibrations][[slitedges]] add_missed_orders``; currently only Keck/ESI
   does.
+- Added the ``qlview_header_instrument`` and ``qlview_frame_type`` quicklook
+  viewer hooks to the base ``Spectrograph`` class.  The viewer's instrument
+  check now reads the instrument through ``qlview_header_instrument`` (by
+  default, ``INSTRUME``), so files from spectrographs that record it in a
+  different keyword are recognized, and a file is checked against every
+  supported spectrograph even when it lacks the active one's keyword.
 
 
 Bug Fixes
