@@ -876,6 +876,8 @@ def test_save_default_config(tmp_path, monkeypatch):
         raw_filter_nonfits = reduced_filter_fits = reduced_filter_nonfits = False
         reduction_timeout = 600.0
         def __init__(self):
+            # The active config file, set in QLView.__init__
+            self.config_file = qlview.CONFIG_FILE
             self.state = QLViewState(redux_path='/data/redux')
             self.raw_text_entry = _Entry('/data/raw')
             self.reduced_text_entry = _Entry('/data/reduced')

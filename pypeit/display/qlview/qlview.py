@@ -104,12 +104,14 @@ Data flow
 
 Configuration
 -------------
-``~/.pypeit/quicklook.cfg`` (INI format, ``[DEFAULT]`` section) controls startup
-paths, file-filter defaults, and reduction timeout.  The ``*_path_template``
+``~/.pypeit/quicklook.cfg`` (INI format, ``[DEFAULT]`` section), or the file
+given to ``pypeit_qlview --config``, controls startup paths, file-filter
+defaults, and reduction timeout; see :meth:`QLView.load_config`.  The ``*_path_template``
 keys support ``strftime``-style format codes (e.g.
 ``raw_path_template = /data/raw/%Y%m%d``) that are expanded at startup, and
 take precedence over the plain path keys.  The "Save Default Config" button
-overwrites the file with the current settings, without template keys.  The
+overwrites the active config file with the current settings, without template
+keys.  The
 backend and poll cadence are not read from or written to the file.
 """
 
@@ -131,7 +133,7 @@ from ginga.AstroImage import AstroImage
 from ginga.canvas.types.layer import DrawingCanvas
 from ginga.qtw.QtHelp import QtCore, QtGui
 
-from pypeit import PypeItDataModelError, __version__ as pypeit_version
+from pypeit import PypeItDataModelError, PypeItError, __version__ as pypeit_version
 from pypeit.slittrace import SlitTraceSet
 
 from .backends import (
@@ -196,6 +198,9 @@ class QLView(GingaPlugin.LocalPlugin):
 
         self.state = QLViewState()
         self.gui_up = False
+        # Config file read at startup and written by "Save Default Config";
+        # replaced by load_config(path)
+        self.config_file = CONFIG_FILE
         # Names of the spectrographs offered in the instrument combo box, in
         # combo-box order.
         self.qlview_spectrographs = spectrograph_support.supported_spectrographs()
@@ -395,7 +400,10 @@ class QLView(GingaPlugin.LocalPlugin):
     # --- Callbacks ---
 
     def create_config_cb(self, w):
-        """Write the current settings to ``~/.pypeit/quicklook.cfg``.
+        """Write the current settings to the active config file.
+
+        The active file is ``~/.pypeit/quicklook.cfg``, unless another was
+        loaded by :meth:`load_config` (e.g. with ``pypeit_qlview --config``).
 
         Serialises the active raw path, reduced calibrations path, redux
         output path, file-filter flags, and reduction timeout to a
@@ -409,8 +417,9 @@ class QLView(GingaPlugin.LocalPlugin):
         w : ginga.gw.Widgets.Button
             The "Save Default Config" button widget (unused).
         """
-        config_file = CONFIG_FILE
-        config = configparser.ConfigParser()
+        config_file = self.config_file
+        # No interpolation, so that paths may contain '%'
+        config = configparser.ConfigParser(interpolation=None)
 
         raw_path = self.raw_text_entry.get_text()
         if os.path.isfile(raw_path):
@@ -2908,29 +2917,49 @@ class QLView(GingaPlugin.LocalPlugin):
         """
         return datetime.datetime.now().strftime(raw)
 
-    def start(self):
-        """Ginga plugin lifecycle hook: initialize state and populate the UI.
+    def load_config(self, path: Optional[str] = None) -> None:
+        """Read a config file and apply its paths and settings.
 
-        Called by the Ginga framework when the plugin is started.  Reads
-        ``~/.pypeit/quicklook.cfg`` (if it exists) to seed the raw-data path,
-        reduced-calibrations path, reduction output path, file-filter flags,
-        and reduction timeout.  Template keys (``raw_path_template``,
+        Seeds the raw-data path, reduced-calibrations path, reduction output
+        path, file-filter flags, and reduction timeout, then browses both
+        file trees to the new paths.  Template keys (``raw_path_template``,
         ``reduced_path_template``, ``redux_path_template``) take precedence
         over their plain counterparts and support ``strftime``-style format
-        codes expanded at startup via :meth:`_expand_path`.
+        codes, expanded via :meth:`_expand_path`.  If the file does not exist,
+        the raw and reduced paths are the current working directory and the
+        other settings are unchanged.
 
-        After applying configuration values, populates both file-browser
-        trees, creates the slit-overlay and manual-extraction ``DrawingCanvas``
-        objects, and registers :meth:`canvas_clicked_cb` on the main image
-        canvas.
+        Called by :meth:`start` for the active file
+        (``~/.pypeit/quicklook.cfg`` by default), and by ``pypeit_qlview
+        --config`` through the Ginga remote-control shell after the plugin
+        has started.
+
+        Parameters
+        ----------
+        path : str, optional
+            Config file to read.  It becomes the active file, which "Save
+            Default Config" writes (see :meth:`create_config_cb`).  If None,
+            the active file is read.
+
+        Raises
+        ------
+        PypeItError
+            If *path* is given and is not an existing file.
         """
-        config_file = CONFIG_FILE
+        if path is not None:
+            _path = Path(path).expanduser().absolute()
+            if not _path.is_file():
+                raise PypeItError(f"Config file not found: {_path}")
+            self.config_file = _path
+        config_file = self.config_file
         raw_path = os.getcwd()
         reduced_path = os.getcwd()
         redux_path = self.state.redux_path
 
         if config_file.exists():
-            config = configparser.ConfigParser()
+            # No interpolation: the templates use strftime codes such as %Y,
+            # which configparser would otherwise reject
+            config = configparser.ConfigParser(interpolation=None)
             config.read(config_file)
             defaults = config["DEFAULT"]
 
@@ -2941,13 +2970,16 @@ class QLView(GingaPlugin.LocalPlugin):
             # time at startup.  Absolute paths without any % characters work
             # identically with both the template and static keys.
             raw_tmpl = defaults.get("raw_path_template", "")
-            raw_path = self._expand_path(raw_tmpl) if raw_tmpl else defaults.get("raw_path", raw_path)
+            raw_path = self._expand_path(raw_tmpl) if raw_tmpl \
+                            else defaults.get("raw_path", raw_path)
 
             red_tmpl = defaults.get("reduced_path_template", "")
-            reduced_path = self._expand_path(red_tmpl) if red_tmpl else defaults.get("reduced_path", reduced_path)
+            reduced_path = self._expand_path(red_tmpl) if red_tmpl \
+                                else defaults.get("reduced_path", reduced_path)
 
             rdx_tmpl = defaults.get("redux_path_template", "")
-            redux_path = self._expand_path(rdx_tmpl) if rdx_tmpl else defaults.get("redux_path", redux_path)
+            redux_path = self._expand_path(rdx_tmpl) if rdx_tmpl \
+                            else defaults.get("redux_path", redux_path)
 
             self.raw_filter_fits = defaults.getboolean("raw_show_fits", True)
             self.raw_filter_nonfits = defaults.getboolean("raw_show_nonfits", False)
@@ -2956,7 +2988,9 @@ class QLView(GingaPlugin.LocalPlugin):
             self.reduced_filter_nonfits = defaults.getboolean("reduced_show_nonfits", False)
             self.reduced_filter_dirs = defaults.getboolean("reduced_show_dirs", True)
             try:
-                self.reduction_timeout = float(defaults.get("reduction_timeout", str(self.reduction_timeout)))
+                self.reduction_timeout = float(
+                    defaults.get("reduction_timeout", str(self.reduction_timeout))
+                )
             except ValueError:
                 raw_val = defaults.get("reduction_timeout", "")
                 self.logger.warning(
@@ -2971,6 +3005,20 @@ class QLView(GingaPlugin.LocalPlugin):
 
         self._browse_and_update(raw_path, which_tree="raw")
         self._browse_and_update(reduced_path, which_tree="reduced")
+
+    def start(self):
+        """Ginga plugin lifecycle hook: initialize state and populate the UI.
+
+        Called by the Ginga framework when the plugin is started.  Reads the
+        active config file (``~/.pypeit/quicklook.cfg``, if it exists) with
+        :meth:`load_config`, which seeds the paths and settings and populates
+        both file-browser trees.
+
+        Then creates the slit-overlay and manual-extraction ``DrawingCanvas``
+        objects, and registers :meth:`canvas_clicked_cb` on the main image
+        canvas.
+        """
+        self.load_config()
         self.instrument_combo.make_callback("activated")
 
         self.slit_canvas = DrawingCanvas()

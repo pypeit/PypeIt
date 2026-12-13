@@ -28,6 +28,48 @@ interface provided through Ginga.
    :depth: 1
    :local:
 
+.. _qlview-calibrations:
+
+Preparing Calibrations
+======================
+
+The viewer reduces science frames using calibrations that already exist; it
+does not make them.  Before using the viewer, process the calibration frames
+of each instrument configuration into a *calibration set*: a directory named
+after the spectrograph and setup (e.g. ``shane_kast_blue_A``) that holds a
+``Calibrations`` folder.  The "Reduced Calibrations" table is then pointed at
+the directory containing the calibration sets.
+
+The quickest way to make them is ``pypeit_ql`` with ``--calibs_only`` (see
+:doc:`quicklook`).  For example, for a night of Shane/Kast blue data with the
+raw frames in ``/data/kast/20150520``:
+
+.. code-block:: console
+
+    cd /data/kast/20150520
+    pypeit_ql shane_kast_blue --raw_path . --raw_files b*.fits.gz --calibs_only \
+        --redux_path /data/kast/calibs
+
+``pypeit_ql`` types the frames, groups them by instrument configuration, and
+processes the bias, arc, and flat frames into
+``/data/kast/calibs/shane_kast_blue_A/Calibrations``; science and standard
+frames are not processed.  For the 25 frames of the Kast blue 600/4310 example
+in the PypeIt development suite, this takes about 15 seconds.  Then point the
+"Reduced Calibrations" table at ``/data/kast/calibs``.  Note that:
+
+- ``--raw_path`` must be given, even when running in the directory with the
+  raw frames.
+- If the science or standard frames come from more than one configuration,
+  ``pypeit_ql`` stops with an error; list only the calibration frames with
+  ``--raw_files`` instead.
+- Running the command again skips calibration sets that already exist; add
+  ``--overwrite_calibs`` to rebuild them.
+
+``pypeit_ql`` types the frames automatically.  To check or correct the frame
+types first, use :ref:`pypeit_setup` to write a PypeIt file for the
+calibration frames, edit it, and process it with ``run_pypeit -c`` (see
+:ref:`run-pypeit`).
+
 Typical Workflow
 ================
 
@@ -84,7 +126,8 @@ The following describes a typical workflow for using the GUI.
    (currently MOSFIRE); for the others it is greyed out, and a B frame can
    still be entered by hand. With a B frame set, check "CoAdd2D" to also coadd
    the A and B frames in 2D.
-#. Pick your calibrations. If PypeIt was able to detect a matching configuration
+#. Pick your calibrations (see :ref:`qlview-calibrations` for how to make
+   them). If PypeIt was able to detect a matching configuration
    amongst the calibrations in the directory you selected, it will pre-select it for
    you. Otherwise, select the setup folder for your configuration (e.g.,
    ``keck_deimos_A``) or the ``Calibrations`` folder inside it; "Render Slits" and
@@ -216,6 +259,10 @@ will open a new instance. Sometimes the GUI takes too long to render, and times
 out. If this happens, re-run ``pypeit_qlview`` again and it will attach to the
 Ginga window.
 
+To start with the settings in a config file other than the default one (see
+:ref:`qlview-config`), run ``pypeit_qlview --config <file>``.  This also
+applies the file to a viewer that is already open.
+
 .. _qlview-config:
 
 Configuration File
@@ -230,7 +277,8 @@ Primarily, it tells the GUI where the default locations for the raw data
 and "Reduced Calibrations" tables and the reduction timeout.  The backend and
 poll cadence are set in the Settings dialog only, and are not saved.
 
-This file is stored in ``~/.pypeit/quicklook.cfg`` and looks like this:
+This file is stored in ``~/.pypeit/quicklook.cfg``, unless another file is
+given with ``pypeit_qlview --config <file>``.  It looks like this:
 
 .. code-block::
 
@@ -248,6 +296,10 @@ This file is stored in ``~/.pypeit/quicklook.cfg`` and looks like this:
 
 To create a config file, open the GUI and click "Save Default Config." This will
 take the current status of the GUI and populate the configuration keys to match.
+The settings are saved to the file the viewer was started with: the file given
+with ``--config``, or ``~/.pypeit/quicklook.cfg``.  Keeping a config file per
+instrument or observing run, and starting the viewer with ``--config``, leaves
+your default settings untouched.
 
 Startup Paths and Date Templates
 ---------------------------------
@@ -492,6 +544,12 @@ Configuration Keys
 
 ``~/.pypeit/quicklook.cfg`` (INI format, ``[DEFAULT]`` section) controls startup
 paths, file-filter defaults, and reduction timeout; see :ref:`qlview-config`.
+It is read by ``QLView.load_config``, which ``start`` calls for the active file;
+``pypeit_qlview --config`` calls it again with the given file through the
+Ginga remote-control shell, making that file the active one, which "Save
+Default Config" writes.  The file is read without ``configparser``
+interpolation, so that the template keys can contain ``strftime`` codes such as
+``%Y``.
 The ``*_path_template`` keys support ``strftime``-style format codes (e.g.
 ``raw_path_template = /data/raw/%Y%m%d``) that are expanded at startup, and
 take precedence over the plain path keys.  The "Save Default Config" button

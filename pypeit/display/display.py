@@ -721,7 +721,7 @@ def show_1dspec(filename, ext=0, masked=True, fluxed=False, extraction='OPT'):
     sh.load_file(filename, chname=chname)
 
 
-def launch_qlview():
+def launch_qlview(config=None):
     """
     Launch the PypeIt quicklook viewer (QLView) in a new or existing Ginga instance.
 
@@ -730,10 +730,17 @@ def launch_qlview():
     calibration file browsers and drives the ``pypeit_ql`` reduction
     pipeline from within the viewer.
 
-    Configuration (initial paths, instrument, reduction backend, file
-    filters, etc.) is read from ``~/.pypeit/quicklook.cfg`` at plugin start-up.
-    See ``pypeit_qlview --help`` and the QLView plugin documentation for
-    details.
+    Configuration (initial paths, file filters, etc.) is read from
+    ``~/.pypeit/quicklook.cfg`` at plugin start-up.  If *config* is given, the
+    plugin then reads that file instead (``QLView.load_config``), through the
+    Ginga remote-control shell, so this also works if Ginga was already
+    running.  See ``pypeit_qlview --help`` and the QLView plugin documentation
+    for details.
+
+    Args:
+        config (:obj:`str`, `Path`_, optional):
+            Config file to read after the plugin has started.  It becomes the
+            file written by "Save Default Config".
     """
     # Ginga global plugins to disable for the quicklook session.
     # TODO: add more plugins that we don't need to load
@@ -748,4 +755,8 @@ def launch_qlview():
     chname, plname = "QuickLook", "QLView"
     sh.add_channel(chname)
     sh.start_local_plugin(chname, plname)
+    if config is not None:
+        # Queued on the GUI thread after the plugin's start(), which reads the
+        # default config file
+        sh.call_local_plugin_method(chname, plname, 'load_config', [str(config)], {})
     sh.change_channel(chname)

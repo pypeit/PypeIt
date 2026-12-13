@@ -11,7 +11,9 @@ Breaking Changes
 Documentation Updates
 ---------------------
 
-- placeholder
+- Added a "Preparing Calibrations" section to the quicklook viewer
+  documentation, which shows how to make the calibrations the viewer needs
+  with ``pypeit_ql --calibs_only``, using Shane/Kast blue as the example.
 
 
 Dependency Changes
@@ -72,14 +74,17 @@ Instrument-specific Updates
 Script Changes
 --------------
 
-- placeholder
+- ``pypeit_qlview`` has a new ``--config`` option, to start the quicklook
+  viewer with a config file other than ``~/.pypeit/quicklook.cfg``.  "Save
+  Default Config" then writes to that file.
 
 
 Testing
 -------
 
 - Added unit tests of the quicklook viewer's AB-pair controls, automatic
-  slit selection, and status report.
+  slit selection, status report, and config-file handling (including
+  ``pypeit_qlview --config``).
 - Added unit tests of the quicklook-viewer hooks for Shane/Kast, of the
   instrument identification from raw headers, and of the instrument check made
   when a raw file is opened in the viewer.
@@ -105,6 +110,11 @@ Under-the-hood Improvements
 
 Bug Fixes
 ---------
+
+- Quicklook viewer: config files with template keys containing ``strftime``
+  codes (e.g. ``raw_path_template = /data/%Y/%m/%d``), as documented, are now
+  read.  Previously the viewer failed to start with an interpolation error.
+  Paths containing ``%`` can now also be saved with "Save Default Config".
 
 - MMT/Binospec IFU: Fixed the spatial scale of the fiber positions, which was 3
   times too large.  This changes the dimensions and WCS of all Binospec IFU

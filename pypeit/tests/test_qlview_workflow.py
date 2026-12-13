@@ -1,6 +1,7 @@
 """
 Tests of the quicklook viewer's workflow logic: the AB-pair controls, the
-automatic selection of a single slit, and the status report.
+automatic selection of a single slit, the status report, and the config file
+(``pypeit_qlview --config``).
 
 The plugin needs a running Ginga viewer, so these tests bind the QLView
 methods under test to small stand-in plugins.
@@ -9,8 +10,10 @@ import os
 # Let Qt initialize without a display.  This must be set before any Qt import.
 os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
 
+import configparser
 import json
 import logging
+from pathlib import Path
 
 import ginga.toolkit
 import pytest
@@ -19,6 +22,7 @@ import pytest
 # test_qlview_spectrographs.py.
 ginga.toolkit.use('qt')
 
+from pypeit import PypeItError
 from pypeit.display.qlview import spectrograph_support
 from pypeit.display.qlview.state import QLViewState
 
@@ -251,3 +255,149 @@ def test_status_reports_state(qtbot, tmp_path):
             'raw_file': '/raw/b28.fits.gz', 'spec1d_path': None, 'coadd_path': None
         }
     }, 'Each reduction should be reported with its status and output'
+
+
+# ---------------------------------------------------------------------------
+# Config file
+# ---------------------------------------------------------------------------
+
+def _config_plugin():
+    """A stand-in plugin with the config-file logic; records browsed paths."""
+    qlview = pytest.importorskip('pypeit.display.qlview.qlview')
+    Q = qlview.QLView
+
+    class _Plugin:
+        load_config = Q.load_config
+        create_config_cb = Q.create_config_cb
+        _expand_path = staticmethod(Q._expand_path)
+        logger = _LOGGER
+        def __init__(self):
+            self.state = QLViewState()
+            self.config_file = qlview.CONFIG_FILE
+            self.raw_text_entry, self.reduced_text_entry = _Widget(), _Widget()
+            self.raw_filter_fits = self.raw_filter_dirs = self.reduced_filter_dirs = True
+            self.raw_filter_nonfits = self.reduced_filter_fits = False
+            self.reduced_filter_nonfits = False
+            self.reduction_timeout = 300.0
+            self.browsed = []
+        def _browse_and_update(self, path, which_tree):
+            self.browsed.append((which_tree, path))
+    return _Plugin()
+
+
+def _write_config(path, **keys):
+    config = configparser.ConfigParser(interpolation=None)
+    config['DEFAULT'] = keys
+    with open(path, 'w') as f:
+        config.write(f)
+
+
+def test_load_config(tmp_path):
+    raw, reduced, redux = tmp_path / 'raw', tmp_path / 'reduced', tmp_path / 'redux'
+    config_file = tmp_path / 'kast.cfg'
+    _write_config(config_file, raw_path=str(raw), reduced_path=str(reduced),
+                  redux_path=str(redux), raw_show_nonfits='True', reduction_timeout='123.0')
+
+    plugin = _config_plugin()
+    plugin.load_config(str(config_file))
+    assert plugin.config_file == config_file, 'The loaded file should become the active file'
+    assert plugin.state.redux_path == str(redux), 'The reduction path should be read'
+    assert plugin.raw_text_entry.text == str(raw) \
+            and plugin.reduced_text_entry.text == str(reduced), \
+            'The raw and reduced paths should be shown'
+    assert plugin.browsed == [('raw', str(raw)), ('reduced', str(reduced))], \
+            'Both file trees should be browsed to the new paths'
+    assert plugin.raw_filter_nonfits is True and plugin.reduction_timeout == 123., \
+            'The file filters and reduction timeout should be read'
+
+
+def test_load_config_template(tmp_path):
+    # Written by hand, as described in the documentation
+    config_file = tmp_path / 'kast.cfg'
+    config_file.write_text(f'[DEFAULT]\nraw_path = /plain\nraw_path_template = {tmp_path}/%Y\n')
+    plugin = _config_plugin()
+    plugin.load_config(str(config_file))
+    assert plugin.raw_text_entry.text == plugin._expand_path(f'{tmp_path}/%Y'), \
+            'A template key should take precedence over the plain key'
+
+
+def test_load_config_missing(tmp_path, monkeypatch):
+    qlview = pytest.importorskip('pypeit.display.qlview.qlview')
+    # No default config file: the current directory is used
+    monkeypatch.setattr(qlview, 'CONFIG_FILE', tmp_path / 'none.cfg')
+    monkeypatch.chdir(tmp_path)
+    plugin = _config_plugin()
+    plugin.load_config()
+    assert plugin.raw_text_entry.text == str(tmp_path) \
+            and plugin.reduced_text_entry.text == str(tmp_path), \
+            'Without a config file, both trees should start in the current directory'
+
+    # A file that does not exist cannot be loaded explicitly
+    with pytest.raises(PypeItError, match='Config file not found'):
+        plugin.load_config(str(tmp_path / 'missing.cfg'))
+    assert plugin.config_file == tmp_path / 'none.cfg', \
+            'A failed load should not change the active file'
+
+
+def test_save_writes_active_config(tmp_path):
+    config_file = tmp_path / 'kast.cfg'
+    _write_config(config_file, raw_path=str(tmp_path), reduced_path=str(tmp_path),
+                  redux_path=str(tmp_path / 'redux'))
+    plugin = _config_plugin()
+    plugin.load_config(str(config_file))
+    # A path with a '%' must also be saved
+    plugin.state.redux_path = str(tmp_path / 'other_100%')
+    plugin.create_config_cb(None)
+    config = configparser.ConfigParser(interpolation=None)
+    config.read(config_file)
+    assert config['DEFAULT']['redux_path'] == str(tmp_path / 'other_100%'), \
+            '"Save Default Config" should write to the loaded config file'
+
+
+def test_qlview_script_config(tmp_path, monkeypatch):
+    from pypeit.display import display
+    from pypeit.scripts.qlview import QLViewer
+    calls = []
+    monkeypatch.setattr(display, 'launch_qlview', lambda config=None: calls.append(config))
+
+    args = QLViewer.get_parser().parse_args([])
+    assert args.config is None, 'By default no config file should be given'
+    QLViewer.main(args)
+    assert calls == [None], 'Without --config, the viewer should use its default file'
+
+    config_file = tmp_path / 'kast.cfg'
+    config_file.write_text('[DEFAULT]\n')
+    QLViewer.main(QLViewer.get_parser().parse_args(['--config', str(config_file)]))
+    assert calls[-1] == config_file, 'The config file should be passed to the viewer'
+
+    with pytest.raises(PypeItError, match='Config file not found'):
+        QLViewer.main(QLViewer.get_parser().parse_args(['--config', str(tmp_path / 'no.cfg')]))
+    assert len(calls) == 2, 'Ginga should not be started for a missing config file'
+
+
+class _Shell:
+    """Stand-in for the Ginga remote-control shell that records the calls."""
+    def __init__(self): self.calls = []
+    def add_channel(self, chname): self.calls.append(('add_channel', chname))
+    def start_local_plugin(self, chname, plname):
+        self.calls.append(('start_local_plugin', plname))
+    def call_local_plugin_method(self, chname, plname, method, args, kwargs):
+        self.calls.append((method, args))
+    def change_channel(self, chname): self.calls.append(('change_channel', chname))
+
+
+@pytest.mark.parametrize('config, expected', [
+    (None, [('add_channel', 'QuickLook'), ('start_local_plugin', 'QLView'),
+            ('change_channel', 'QuickLook')]),
+    (Path('/cfg/kast.cfg'), [('add_channel', 'QuickLook'), ('start_local_plugin', 'QLView'),
+                             ('load_config', ['/cfg/kast.cfg']),
+                             ('change_channel', 'QuickLook')]),
+])
+def test_launch_qlview_config(monkeypatch, config, expected):
+    from pypeit.display import display
+    shell = _Shell()
+    viewer = type('Viewer', (), {'shell': lambda self: shell})()
+    monkeypatch.setattr(display, 'connect_to_ginga', lambda **kwargs: viewer)
+    display.launch_qlview(config=config)
+    assert shell.calls == expected, \
+            'The config file should be loaded after the plugin has started'
