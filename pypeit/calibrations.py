@@ -1191,7 +1191,9 @@ class Calibrations:
                                                         self.par['illumflatframe'], raw_illum_files,
                                                         dark=self.msdark, bias=self.msbias, scattlight=self.msscattlight,
                                                         slits=self.slits, flatimages=self.flatimages, bpm=self.msbpm,
-                                                        manual_spat_flexure=manual_spat_flexure)
+                                                        manual_spat_flexure=manual_spat_flexure,
+                                                        wavetilts=self.wavetilts,
+                                                        wv_calib=self.wv_calib)
             if len(raw_lampoff_files) > 0:
                 log.info('Subtracting lamp off flats using files: ')
                 for f in raw_lampoff_files:

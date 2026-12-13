@@ -2129,9 +2129,9 @@ class Spectrograph:
         log.warning("2D detector response is not implemented for spectrograph: {0:s}".format(self.name))
         return np.ones_like(det_resp)
 
-    def spatial_flexure(self, spat_flexure, polyord=0, slit_cen=None, gpm=None):
+    def fit_spat_flexure(self, spat_flexure, polyord=0, slit_cen=None, gpm=None):
         """
-        Post-process the spatial flexure of the slit edges.
+        Post-process the measured spatial flexure of the slit edges.
 
         By default, the spatial flexure of the left and right edges is fit
         separately with a polynomial, as a function of the spatial position of
@@ -2167,9 +2167,9 @@ class Spectrograph:
             flexure values of the right edges.
         """
         # NOTE: Imported here to avoid circular imports
-        from pypeit.core.flexure import fit_spat_flexure
+        from pypeit.core import flexure
         _slit_cen = np.arange(spat_flexure.shape[0], dtype=float) if slit_cen is None else slit_cen
-        return fit_spat_flexure(spat_flexure, _slit_cen, polyord, gpm=gpm)
+        return flexure.fit_spat_flexure(spat_flexure, _slit_cen, polyord, gpm=gpm)
 
     def validate_metadata(self):
         """

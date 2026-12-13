@@ -61,8 +61,8 @@ class FlatImages(calibframe.CalibFrame):
     # NOTE: Bumped to 1.2.0 when the nested spatial B-spline models changed
     # from pypeit.bspline.bspline.bspline to BSplineContainer.  Bumped to 1.2.1
     # when the spatial flexure of the pixel and illumination flats was added.
-    # Bumped to 1.2.2 when the slit-edge tweaks of the pixel and illumination
-    # flats were added.
+    # Bumped to 1.2.2 when we added: (i) the slit-edge tweaks of the pixel and
+    #    illumination; and (ii) the curves of the relative spectral illumination.
     version = '1.2.2'
 
     # Calibration frame attributes
@@ -87,6 +87,18 @@ class FlatImages(calibframe.CalibFrame):
                                        descr='Mirrors SlitTraceSet mask for flat-specific flags'),
                  'pixelflat_spec_illum': dict(otype=np.ndarray, atype=np.floating,
                                               descr='Relative spectral illumination'),
+                 'pixelflat_spec_illum_wave': dict(
+                     otype=np.ndarray, atype=np.floating,
+                     descr='Wavelength grid of the relative spectral illumination curves, '
+                           'with shape (nwave,)'
+                 ),
+                 'pixelflat_spec_illum_scale': dict(
+                     otype=np.ndarray, atype=np.floating,
+                     descr='Relative spectral illumination curves of each slit on the '
+                           'pixelflat_spec_illum_wave grid, with shape (niter, nslits, nwave).  '
+                           'The relative spectral illumination of a slit is the product of its '
+                           'niter curves, each interpolated linearly in wavelength.'
+                 ),
                  'pixelflat_waveimg': dict(otype=np.ndarray, atype=np.floating,
                                            descr='Waveimage for pixel flat'),
                  'pixelflat_spat_flexure': dict(otype=np.ndarray, atype=np.floating,
@@ -127,7 +139,8 @@ class FlatImages(calibframe.CalibFrame):
 
     def __init__(self, pixelflat_raw=None, pixelflat_norm=None, pixelflat_bpm=None,
                  pixelflat_model=None, pixelflat_spat_bsplines=None, pixelflat_finecorr=None,
-                 pixelflat_spec_illum=None, pixelflat_waveimg=None, pixelflat_spat_flexure=None,
+                 pixelflat_spec_illum=None, pixelflat_spec_illum_wave=None,
+                 pixelflat_spec_illum_scale=None,pixelflat_waveimg=None, pixelflat_spat_flexure=None,
                  pixelflat_edge_tweak=None, illumflat_raw=None, illumflat_spat_bsplines=None,
                  illumflat_bpm=None, illumflat_finecorr=None, illumflat_spat_flexure=None,
                  illumflat_edge_tweak=None, PYP_SPEC=None, spat_id=None):
@@ -147,6 +160,21 @@ class FlatImages(calibframe.CalibFrame):
         if self.illumflat_spat_bsplines is not None and len(self.illumflat_spat_bsplines) > 0:
             if len(self.spat_id) != len(self.illumflat_spat_bsplines):
                 raise PypeItError("Illumflat Bsplines are out of sync with the slit IDs")
+        if self.pixelflat_spec_illum_scale is not None:
+            if self.pixelflat_spec_illum_wave is None:
+                raise PypeItError('The relative spectral illumination curves require their '
+                                  'wavelength grid.')
+            nwave = self.pixelflat_spec_illum_wave.size
+            if (
+                self.pixelflat_spec_illum_scale.ndim != 3
+                or self.pixelflat_spec_illum_scale.shape[2] != nwave
+                or (self.spat_id is not None
+                    and self.pixelflat_spec_illum_scale.shape[1] != len(self.spat_id))
+            ):
+                raise PypeItError(
+                    'The relative spectral illumination curves should have shape '
+                    f'(niter, nslits, {nwave}), not {self.pixelflat_spec_illum_scale.shape}.'
+                )
         for key in ['pixelflat_edge_tweak', 'illumflat_edge_tweak']:
             if self[key] is None or self.spat_id is None:
                 continue
@@ -521,6 +549,61 @@ class FlatImages(calibframe.CalibFrame):
         # TODO -- Update the internal one?  Or remove it altogether??
         return illumflat
 
+    def fit2specillum(self, slits, waveimg, spat_flexure=None, initial=True):
+        """
+        Construct an image of the relative spectral illumination of a frame.
+
+        The relative spectral illumination of each slit is a function of
+        wavelength, measured on the pixel flat (see
+        :func:`illum_profile_spectral`).  Its curves are evaluated at the
+        wavelength of each pixel on the slit, where the slits are shifted by
+        the spatial flexure of the frame.  No image is resampled: if the
+        spatial flexure and the wavelength image of the frame are those of the
+        pixel flat, this reproduces :attr:`pixelflat_spec_illum`.
+
+        Parameters
+        ----------
+        slits : :class:`~pypeit.slittrace.SlitTraceSet`
+            Definition of the slit edges.
+        waveimg : `numpy.ndarray`_
+            The wavelength of each pixel of the frame, evaluated at its spatial
+            flexure (see :func:`~pypeit.wavecalib.WaveCalib.build_waveimg`),
+            with shape (nspec, nspat).
+        spat_flexure : `numpy.ndarray`_, optional
+            The spatial flexure of the frame, with shape (nslits, 2), where the
+            first column is the shift of the left edge of each slit and the
+            second column is the shift of the right edge.  If None, no flexure
+            is assumed.
+        initial : :obj:`bool`, optional
+            Use the initial slit edges (instead of the tweaked edges), as used
+            to measure the relative spectral illumination.
+
+        Returns
+        -------
+        `numpy.ndarray`_
+            The relative spectral illumination of each pixel, with the same
+            shape as ``waveimg``.  Pixels that are not on a slit are set to 1.
+
+        Raises
+        ------
+        PypeItError
+            Raised if the curves of the relative spectral illumination are not
+            available, or if their number of slits does not match ``slits``.
+        """
+        if self.pixelflat_spec_illum_scale is None:
+            raise PypeItError('The curves of the relative spectral illumination are not '
+                              'available.  Regenerate the Flat calibration file.')
+        if self.pixelflat_spec_illum_scale.shape[1] != slits.nslits:
+            raise PypeItError(
+                'The relative spectral illumination curves are defined for '
+                f'{self.pixelflat_spec_illum_scale.shape[1]} slits, not {slits.nslits}.'
+            )
+        slitid_img = slits.slit_img(pad=0, initial=initial, spat_flexure=spat_flexure)
+        return spec_illum_image(
+            waveimg, slitid_img, slits.spat_id, self.pixelflat_spec_illum_wave,
+            self.pixelflat_spec_illum_scale
+        )
+
     def correction_images(self, slits):
         """
         Reconstruct the flat-field correction images present in this
@@ -841,6 +924,11 @@ class FlatField:
         list_of_spat_bsplines (list):
         spec_illum (`numpy.ndarray`_):
             Image of the relative spectral illumination for a multislit spectrograph
+        spec_illum_wave (`numpy.ndarray`_):
+            Wavelength grid of the curves of the relative spectral illumination
+        spec_illum_scale (`numpy.ndarray`_):
+            Curves of the relative spectral illumination of each slit; see
+            :func:`illum_profile_spectral`
 
     """
     def __init__(self, rawflatimg, spectrograph, flatpar, slits, wavetilts=None, wv_calib=None,
@@ -877,6 +965,8 @@ class FlatField:
         self.edge_tweak = None
         self.spat_illum_only = spat_illum_only
         self.spec_illum = None      # Relative spectral illumination image
+        self.spec_illum_wave = None     # Wavelength grid of its curves
+        self.spec_illum_scale = None    # Its curves for each slit
         self.waveimg = None
         self.slitless = slitless    # is this a slitless flat?
 
@@ -1006,6 +1096,8 @@ class FlatField:
                           pixelflat_spat_bsplines=np.asarray(self.list_of_spat_bsplines),
                           pixelflat_finecorr=np.asarray(self.list_of_finecorr_fits),
                           pixelflat_bpm=bpmflats, pixelflat_spec_illum=self.spec_illum,
+                          pixelflat_spec_illum_wave=self.spec_illum_wave,
+                          pixelflat_spec_illum_scale=self.spec_illum_scale,
                           pixelflat_waveimg=self.waveimg,
                           pixelflat_spat_flexure=self.spat_flexure,
                           pixelflat_edge_tweak=self.edge_tweak,
@@ -1755,7 +1847,8 @@ class FlatField:
 
         # Calculate the relative spectral illumination, if requested
         if self.flatpar['slit_illum_relative']:
-            self.spec_illum = self.spectral_illumination(twod_gpm_out, debug=debug)
+            self.spec_illum, self.spec_illum_wave, self.spec_illum_scale \
+                = self.spectral_illumination(twod_gpm_out, debug=debug)
 
     def spatial_fit(self, norm_spec, spat_coo, median_slit_width, spat_gpm, gpm, debug=False):
         """
@@ -2004,7 +2097,7 @@ class FlatField:
         # Now fit the spectral profile
         # TODO: Should this be *any* flag, or just BPM?
         gpm = self.rawflatimg.select_flag(flag='BPM', invert=True)
-        scale_model = illum_profile_spectral(rawflat, self.waveimg, self.slits,
+        scale_model, _, _ = illum_profile_spectral(rawflat, self.waveimg, self.slits,
                                              slit_illum_ref_idx=self.flatpar['slit_illum_ref_idx'],
                                              model=None, gpmask=gpm, skymask=None, trim=self.flatpar['slit_trim'],
                                              spat_flexure=self.spat_flexure,
@@ -2051,12 +2144,19 @@ class FlatField:
         -------
         scale_model: `numpy.ndarray`_
             An image containing the appropriate scaling
+        wave : `numpy.ndarray`_
+            The wavelength grid of the curves of the relative spectral
+            illumination, or None if the wavelength image is not available.
+        scale : `numpy.ndarray`_
+            The curves of the relative spectral illumination of each slit, or
+            None if the wavelength image is not available; see
+            :func:`illum_profile_spectral`.
         """
         log.info("Deriving spectral illumination profile")
         # check if the waveimg is available
         if self.waveimg is None:
             log.warning("Cannot perform the spectral illumination without the wavelength image.")
-            return np.ones_like(self.rawflatimg.image)
+            return np.ones_like(self.rawflatimg.image), None, None
         log.info('Performing a joint fit to the flat-field response')
         # Grab some parameters
         trim = self.flatpar['slit_trim']
@@ -2889,7 +2989,17 @@ def illum_profile_spectral(rawimg, waveimg, slits, slit_illum_ref_idx=0, smooth_
     Returns
     -------
     scale_model: `numpy.ndarray`_
-        An image containing the appropriate scaling
+        An image containing the appropriate scaling.  It is constructed from
+        ``wave`` and ``scale`` by :func:`spec_illum_image`.
+    wave : `numpy.ndarray`_
+        The wavelength grid of the relative spectral illumination curves, with
+        shape (nwave,).
+    scale : `numpy.ndarray`_
+        The relative spectral illumination curves of each slit, evaluated on
+        ``wave``, with shape (niter, nslits, nwave), where niter is the number
+        of iterations that were applied.  The relative spectral illumination of
+        a slit is the product of its niter curves, each interpolated linearly
+        in wavelength.  The curves of the reference slit are 1.
     """
     log.info("Performing relative spectral sensitivity correction (reference slit = {0:d})".format(slit_illum_ref_idx))
     if polydeg is not None:
@@ -2903,7 +3013,6 @@ def illum_profile_spectral(rawimg, waveimg, slits, slit_illum_ref_idx=0, smooth_
     # Set up the slits
     slitid_img = slits.slit_img(pad=0, initial=initial, spat_flexure=spat_flexure)
     slitid_img_trim = slits.slit_img(pad=-trim, initial=initial, spat_flexure=spat_flexure)
-    scaleImg = np.ones_like(rawimg)
     modelimg_copy = modelimg.copy()
     # Obtain the minimum and maximum wavelength of all slits
     mnmx_wv = np.zeros((slits.nslits, 2))
@@ -2938,7 +3047,9 @@ def illum_profile_spectral(rawimg, waveimg, slits, slit_illum_ref_idx=0, smooth_
     wave_ref = 0.5 * (wavebins[1:] + wavebins[:-1])
     sn_smooth_npix = wave_ref.size // smooth_npix if (smooth_npix is not None) else wave_ref.size // 10
 
-    # Iterate until convergence
+    # Iterate until convergence.  The relative scale curves of each slit that
+    # are applied in each iteration
+    all_relscale = []
     lo_prev, hi_prev = 1.0E-32, 1.0E32
     for rr in range(maxiter):
         # Perform two iterations:
@@ -2947,6 +3058,7 @@ def illum_profile_spectral(rawimg, waveimg, slits, slit_illum_ref_idx=0, smooth_
         for ii in range(2):
             # Reset the relative scaling for this iteration
             relscl_model = np.ones_like(rawimg)
+            relscale_iter = np.ones((slits.nslits, wave_ref.size))
             # Build the relative illumination, by successively finding the slits closest in wavelength to the reference
             for ss in range(1, slits.spat_id.size):
                 # Calculate the region of overlap
@@ -2978,6 +3090,7 @@ def illum_profile_spectral(rawimg, waveimg, slits, slit_illum_ref_idx=0, smooth_
                 # Calculate a smooth version of the relative response
                 relscale = flat.smooth_scale(arr, wave_ref=wave_ref, polydeg=polydeg, sn_smooth_npix=sn_smooth_npix)
                 # Store the result
+                relscale_iter[wvsrt[ss]] = relscale
                 relscl_model[onslit_b_init] = interpolate.interp1d(wave_ref, relscale, kind='linear', bounds_error=False,
                                                  fill_value="extrapolate")(waveimg[onslit_b_init])
 
@@ -2999,11 +3112,17 @@ def illum_profile_spectral(rawimg, waveimg, slits, slit_illum_ref_idx=0, smooth_
             lo_prev, hi_prev = 1/minv, maxv
         log.info("Iteration {0:d} :: Minimum/Maximum scales = {1:.5f}, {2:.5f}".format(rr + 1, minv, maxv))
         # Store rescaling
-        scaleImg *= relscl_model
+        all_relscale.append(relscale_iter)
         #rawimg_copy /= relscl_model
         modelimg_copy /= relscl_model
         if max(abs(1/minv), abs(maxv)) < 1.005:  # Relative accuracy of 0.5% is sufficient
             break
+    # The relative spectral illumination is the product of the curves of all
+    # iterations.  The image is constructed from the curves, so that the same
+    # curves can be evaluated at the wavelengths of any other frame (see
+    # FlatImages.fit2specillum).
+    all_relscale = np.array(all_relscale).reshape(-1, slits.nslits, wave_ref.size)
+    scaleImg = spec_illum_image(waveimg, slitid_img, slits.spat_id, wave_ref, all_relscale)
     if debug:
         ricp = rawimg.copy()
         for ss in range(slits.spat_id.size):
@@ -3035,7 +3154,52 @@ def illum_profile_spectral(rawimg, waveimg, slits, slit_illum_ref_idx=0, smooth_
         plt.plot(slits.spat_id, scales_avg, 'ro-', label='Mean')
         plt.legend()
         plt.show()
-    return scaleImg
+    return scaleImg, wave_ref, all_relscale
+
+
+def spec_illum_image(waveimg, slitid_img, spat_id, wave, scale):
+    """
+    Construct an image of the relative spectral illumination from its curves.
+
+    The relative spectral illumination of each slit is the product of its
+    curves (see :func:`illum_profile_spectral`), each interpolated linearly in
+    wavelength (and extrapolated linearly beyond the wavelength grid), evaluated
+    at the wavelength of each pixel on the slit.
+
+    Parameters
+    ----------
+    waveimg : `numpy.ndarray`_
+        The wavelength of each pixel, with shape (nspec, nspat).
+    slitid_img : `numpy.ndarray`_
+        The slit spatial ID of each pixel (-1 for pixels that are not on a
+        slit), with the same shape as ``waveimg``; see
+        :func:`~pypeit.slittrace.SlitTraceSet.slit_img`.
+    spat_id : `numpy.ndarray`_
+        The spatial ID of each slit, with shape (nslits,).
+    wave : `numpy.ndarray`_
+        The wavelength grid of the curves, with shape (nwave,).
+    scale : `numpy.ndarray`_
+        The curves of the relative spectral illumination of each slit, with
+        shape (niter, nslits, nwave).
+
+    Returns
+    -------
+    `numpy.ndarray`_
+        The relative spectral illumination of each pixel, with the same shape
+        as ``waveimg``.  Pixels that are not on a slit are set to 1.
+    """
+    scale_img = np.ones(waveimg.shape, dtype=float)
+    for slit_idx, slit_spat in enumerate(spat_id):
+        onslit = slitid_img == slit_spat
+        for ii in range(scale.shape[0]):
+            if np.all(scale[ii, slit_idx] == 1.):
+                # Nothing to apply (e.g., the reference slit)
+                continue
+            scale_img[onslit] *= interpolate.interp1d(
+                wave, scale[ii, slit_idx], kind='linear', bounds_error=False,
+                fill_value='extrapolate'
+            )(waveimg[onslit])
+    return scale_img
 
 
 def merge(init_cls, merge_cls):

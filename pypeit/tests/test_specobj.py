@@ -12,6 +12,7 @@ import numpy as np
 
 from astropy.io import fits
 
+from pypeit import PypeItError
 from pypeit import specobj
 from pypeit.tests.tstutils import data_output_path
 from pypeit import log
@@ -23,6 +24,21 @@ def test_init():
     assert sobj.PYPELINE == 'MultiSlit'
     assert sobj['PYPELINE'] == 'MultiSlit'
     assert sobj.NAME == 'SPAT-----SLIT0000-DET01'
+
+
+def test_update_spec_flexure():
+    # The global and local spectral flexures are stored separately, and both
+    # are added to the total
+    sobj = specobj.SpecObj('MultiSlit', 'DET01', SLITID=0)
+    sobj.update_spec_flexure(0.5, mode='global')
+    sobj.update_spec_flexure(-0.2)
+    assert sobj.SPEC_FLEXURE_GLOBAL == 0.5, 'The global spectral flexure should be stored'
+    assert sobj.SPEC_FLEXURE_LOCAL == -0.2, \
+        'The local spectral flexure should be stored by default'
+    assert np.isclose(sobj.SPEC_FLEXURE_TOTAL, 0.3), \
+        'The total spectral flexure should be the sum of the global and local flexures'
+    with pytest.raises(PypeItError):
+        sobj.update_spec_flexure(0.1, mode='total')
 
 
 def test_assignment():

@@ -1637,22 +1637,6 @@ def facing_edges(left, right, cross=1.):
     return left_nbr, right_nbr
 
 
-REFINE_EDGE_SIG_RANGE = (0.2, 5.0)
-"""Allowed range of the Gaussian width (pixels) of the edge model of :func:`refine_edge`."""
-
-REFINE_EDGE_MAX_GRAD = 0.2
-"""Maximum (absolute) gradient of the slit illumination in the edge model of :func:`refine_edge`."""
-
-REFINE_EDGE_MIN_SIGNIFICANCE = 10.
-"""
-Minimum significance (in standard deviations) of the detection of an edge by
-:func:`refine_edge`; see :func:`_refine_edge_significance`.
-"""
-
-REFINE_EDGE_MAX_ERROR = 0.1
-"""Maximum uncertainty (pixels) of the position of an edge refined by :func:`refine_edge`."""
-
-
 def _refine_edge_failed(reason, l_or_r, return_success):
     """
     Print a warning that an edge cannot be refined, and return the result of
@@ -1791,6 +1775,15 @@ def _refine_edge_merit(par, u, fnorm, wgt, row_wgt, side, search, sep, sep_med, 
     """
     Merit function of the fit of :func:`refine_edge`.
 
+    The parameters are outside their allowed ranges, and ``penalty`` is
+    returned, if the offset of the edge (or of the facing edge of the
+    neighbouring slit) is more than ``search + 0.5`` pixels, if the Gaussian
+    width of the edge is outside 0.2--5 pixels (i.e. from a sharp edge to an
+    edge that is blurred over about a dozen pixels), if the absolute gradient
+    of the slit illumination is more than 0.2 (per pixel, relative to the flux
+    step across the edge), or if the two edges cross (see
+    :func:`_refine_edge_gap_ok`).
+
     Parameters
     ----------
     par : array-like
@@ -1812,11 +1805,14 @@ def _refine_edge_merit(par, u, fnorm, wgt, row_wgt, side, search, sep, sep_med, 
         The weighted residual sum of squares (see :func:`_refine_edge_rss`),
         or ``penalty``.
     """
+    # Allowed range of the Gaussian width (pixels) of the edge, and maximum
+    # absolute gradient of the slit illumination; see the docstring
+    sig_min, sig_max = 0.2, 5.0
+    max_grad = 0.2
     sig = np.exp(par[1])
     cen_nbr = par[3] if sep is not None else 0.
-    if np.abs(par[0]) > search + 0.5 \
-            or not REFINE_EDGE_SIG_RANGE[0] <= sig <= REFINE_EDGE_SIG_RANGE[1] \
-            or np.abs(par[2]) > REFINE_EDGE_MAX_GRAD or np.abs(cen_nbr) > search + 0.5 \
+    if np.abs(par[0]) > search + 0.5 or not sig_min <= sig <= sig_max \
+            or np.abs(par[2]) > max_grad or np.abs(cen_nbr) > search + 0.5 \
             or not _refine_edge_gap_ok(par[0], cen_nbr, side, sep_med):
         return penalty
     return _refine_edge_rss(u, fnorm, wgt, row_wgt, side, par[0], sig, par[2], sep=sep,
@@ -1890,8 +1886,10 @@ def _refine_edge_significance(par, u, fnorm, wgt, row_wgt, side, rss_const, sep=
     return z, np.sqrt(2 * s2 / curv)
 
 
-def refine_edge(trcimg, bpm, edge, l_or_r, min_rows=10, search=2.0, rows=None, max_rows=1000,
-                neighbour=None, return_success=False):
+def refine_edge(
+    trcimg, bpm, edge, l_or_r, min_rows=10, search=2.0, rows=None, max_rows=1000,
+    min_significance=10., max_error=0.1, neighbour=None, return_success=False
+):
     """
     Refine the position of a slit edge.
 
@@ -1900,24 +1898,25 @@ def refine_edge(trcimg, bpm, edge, l_or_r, min_rows=10, search=2.0, rows=None, m
     function (i.e. a step function convolved with a Gaussian, integrated over
     each pixel; see :func:`_edge_model`), multiplied by a linear function to
     allow for a gradient of the slit illumination, with a free amplitude and
-    background for each row, and a common offset, width and gradient for all
-    rows.  The model is fit by least squares to all pixels within a few pixels
-    of the edge (with each row weighted by the square of the flux step across
-    the edge), and the best-fitting offset is the (sub-pixel) shift to apply to
-    the edge.  Because the shape of the edge is modelled, the shift is
-    accurately determined even if the edge is aligned with the detector columns
-    (i.e. if all spectral rows sample the same pixel phases).  The edge is only
-    considered to be detected if, compared to a constant flux in each row, the
-    model is a significant improvement (by more than
-    :data:`REFINE_EDGE_MIN_SIGNIFICANCE` standard deviations), and the
-    uncertainty of the shift is smaller than :data:`REFINE_EDGE_MAX_ERROR`
-    pixels (see :func:`_refine_edge_significance`).  This also allows faint
+    background for each row, and a common offset, width (a Gaussian width of
+    0.2--5 pixels) and gradient (at most 0.2 per pixel, relative to the flux
+    step) for all rows.  The model is fit by least squares to all pixels within
+    a few pixels of the edge (with each row weighted by the square of the flux
+    step across the edge), and the best-fitting offset is the (sub-pixel) shift
+    to apply to the edge.  Because the shape of the edge is modelled, the shift
+    is accurately determined even if the edge is aligned with the detector
+    columns (i.e. if all spectral rows sample the same pixel phases).  The edge
+    is only considered to be detected if, compared to a constant flux in each
+    row, the model is a significant improvement (by more than
+    ``min_significance`` standard deviations), and the uncertainty of the shift
+    is smaller than ``max_error`` pixels (see
+    :func:`_refine_edge_significance`).  This also allows faint
     continuum-illuminated edges to be refined, provided that enough spectral
     rows are used.  Note that the uncertainty is a formal one, which assumes
-    that the model describes the data.  This is not the case for edges that
-    are only illuminated by emission lines that are tilted across the edge
-    (e.g. the sky lines of a science frame, or an arc frame), whose refined
-    position can depend on which spectral rows are used (see ``max_rows``).
+    that the model describes the data.  This is not the case for edges that are
+    only illuminated by emission lines that are tilted across the edge (e.g.
+    the sky lines of a science frame, or an arc frame), whose refined position
+    can depend on which spectral rows are used (see ``max_rows``).
 
     If the facing edge of the neighbouring slit (i.e. the right edge of the
     slit to the left of a left edge, or the left edge of the slit to the right
@@ -1959,6 +1958,14 @@ def refine_edge(trcimg, bpm, edge, l_or_r, min_rows=10, search=2.0, rows=None, m
         time.  For line-dominated images (e.g. arcs), a subset of fewer than
         about 1000 rows can miss the brightest rows of some lines, which makes
         the refined position less reliable.
+    min_significance : float, optional
+        The minimum significance (in standard deviations) of the detection of
+        the edge: the improvement of the fit of the edge model over a constant
+        flux in each row (see :func:`_refine_edge_significance`).  If the edge
+        is detected at a lower significance, it cannot be refined.
+    max_error : float, optional
+        The maximum (formal) uncertainty, in pixels, of the refined position of
+        the edge.  If the uncertainty is larger, the edge cannot be refined.
     neighbour : numpy.ndarray, numpy.ma.MaskedArray, optional
         The spatial positions (one per spectral row, like ``edge``) of the
         facing edge of the neighbouring slit; i.e. the right edge of the slit
@@ -2120,7 +2127,7 @@ def refine_edge(trcimg, bpm, edge, l_or_r, min_rows=10, search=2.0, rows=None, m
     # Check the edge was detected, and the fit is reasonable
     signif, err = _refine_edge_significance(res.x, u, fnorm, wgt, row_wgt, side, rss_const,
                                             sep=sep)
-    detected = signif > REFINE_EDGE_MIN_SIGNIFICANCE and err < REFINE_EDGE_MAX_ERROR
+    detected = signif > min_significance and err < max_error
     if not np.isfinite(shift) or np.abs(shift) > search or amp.size == 0 or np.median(amp) <= 0 \
             or not detected:
         return _refine_edge_failed(f'Refining the {l_or_r} edge failed (best-fitting shift = '

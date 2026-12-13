@@ -21,6 +21,23 @@ Breaking Changes
   the slit edges of the pixel and illumination flats
   (``pixelflat_edge_tweak`` and ``illumflat_edge_tweak``).  Processed files
   from previous versions should be regenerated.
+  calibration frames (``Flat``; datamodel version 1.2.2) now also store their
+  spatial flexure.  The flat-field calibration frames also store the curves of
+  the relative spectral illumination of each slit, as a function of wavelength
+  (``pixelflat_spec_illum_wave`` and ``pixelflat_spec_illum_scale``).
+  Processed files from previous versions should be regenerated.
+- ``pypeit_coadd_datacube``: a dedicated sky frame (``skysub_frame``) or
+  relative scale-correction frame (``scale_corr``) whose slit edges, including
+  the spatial flexure, differ from those of the science frame by more than the
+  new ``spat_flexure_tol`` parameter (0.2 pixels by default) now raises an
+  error, because its image is applied to the science frame pixel by pixel.
+  The error gives the spatial flexure of both frames and the value of
+  ``spat_flexure_tol`` that accepts the difference.  Coadd3d files that use
+  such frames may need to set ``spat_flexure_tol`` in the ``[reduce][[cube]]``
+  block.  Also, the grating correction (``grating_corr``) now raises an error
+  for a Flat calibration file without the wavelength image of the pixel flat
+  (i.e., written by a previous version of PypeIt), which must be regenerated.
+  See :ref:`coadd3d_spatflex`.
 - The spectral-flexure keywords of the ``spec1d`` files
   (:class:`~pypeit.specobj.SpecObj`, datamodel version 1.1.15) have been
   renamed: ``FLEX_SHIFT_GLOBAL``, ``FLEX_SHIFT_LOCAL`` and ``FLEX_SHIFT_TOTAL``
@@ -88,6 +105,13 @@ Functionality/Performance Improvements and Additions
 - The spatial flexure of each input frame is recorded in the header of the
   datacubes constructed by ``pypeit_coadd_datacube`` (``SPATFnnn`` keywords);
   see :ref:`coadd3d_spatflex`.
+- Added the ``spat_flexure_tol`` parameter (``[reduce][[cube]]``) of
+  ``pypeit_coadd_datacube``: the largest difference (in pixels) between the
+  slit edges of a science frame and those of its dedicated sky frame
+  (``skysub_frame``) or relative scale-correction frame (``scale_corr``),
+  which are applied pixel by pixel.  A larger difference raises an error, and
+  a smaller (nonzero) difference prints a warning; see
+  :ref:`coadd3d_spatflex`.
 - Added the ``refine_edges`` slit-edge tracing parameter, which shifts each
   traced slit edge to the position of the steepest flux gradient (the traced
   edges are a fraction of a pixel to about a pixel outside it), accounting for
@@ -356,7 +380,11 @@ Bug Fixes
 - The relative spectral illumination correction (``use_specillum``) is now
   applied at the spatial flexure of each flat-fielded frame.  It was applied
   at the spatial flexure of the pixel flat, which gave the wrong correction
-  near the slit edges when the two flexures differed.
+  near the slit edges when the two flexures differed.  The relative spectral
+  illumination of each slit is now stored in the Flat calibration file as a
+  function of wavelength, and it is evaluated at the wavelength image of each
+  frame, constructed at the spatial flexure of the frame from the wavelength
+  tilts and solution (see :func:`~pypeit.flatfield.FlatImages.fit2specillum`).
 - Fix the flat-field model of slits (or echelle orders) whose edges are closer
   than about the ``slit_illum_pad`` padding of :ref:`flatfieldpar` to the edges
   of the neighbouring slit.  Where the padded footprints of two slits overlap,
@@ -381,14 +409,14 @@ Bug Fixes
   many closely packed slits and echelle orders by 1--3 pixels, so it changes
   the reductions of most multi-slit and echelle data (e.g., the objects found
   near the slit edges, and the size of the ``pypeit_coadd_2dspec`` images).
-- ``pypeit_coadd_datacube``: dedicated sky frames (``skysub_frame``) and
-  relative scale-correction frames (``scale_corr``) are now remapped to the
-  slits of each science frame, accounting for the spatial flexure of both
-  frames; they were applied pixel by pixel.  The grating correction
-  (``grating_corr``) is now calculated using the spatial flexure and
-  wavelength image of the pixel flat, so it no longer depends on which
-  science frame first used the Flat calibration file.  See
-  :ref:`coadd3d_spatflex`.
+- ``pypeit_coadd_datacube``: the spatial flexure of dedicated sky frames
+  (``skysub_frame``) and relative scale-correction frames (``scale_corr``) is
+  now checked against that of each science frame (see the new
+  ``spat_flexure_tol`` parameter); they were applied pixel by pixel without
+  any check.  The grating correction (``grating_corr``) is now calculated
+  using the spatial flexure and wavelength image of the pixel flat, so it no
+  longer depends on which science frame first used the Flat calibration file.
+  See :ref:`coadd3d_spatflex`.
 - The spatial flexure is now measured relative to the unpadded traced slit
   edges.  For spectrographs that pad the slit edges (the ``pad`` parameter of
   :ref:`edgetracepar`; e.g., APF/Levy and ARC/ARCES), the cross-correlation
