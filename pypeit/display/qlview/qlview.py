@@ -201,6 +201,8 @@ class QLView(GingaPlugin.LocalPlugin):
         self.qlview_spectrographs = spectrograph_support.supported_spectrographs()
         self.spectrograph = None
         self.columns: Dict[str, list] = {}
+        # The "Detect AB Pair" button; set by QLViewUI.build
+        self.detect_ab_btn = None
         self._set_spectrograph(spectrograph_support.DEFAULT_SPECTROGRAPH)
 
         self.file_backend: FileBrowserBackend = LocalFileBrowserBackend()
@@ -285,7 +287,8 @@ class QLView(GingaPlugin.LocalPlugin):
     def _set_spectrograph(self, name: str) -> None:
         """Make *name* the active spectrograph and update the column definitions.
 
-        Does not touch the GUI; see :meth:`_rebuild_treeview_columns`.
+        The tree views are not rebuilt; see :meth:`_rebuild_treeview_columns`.
+        The "Detect AB Pair" button is updated; see :meth:`_update_ab_controls`.
 
         Parameters
         ----------
@@ -295,6 +298,45 @@ class QLView(GingaPlugin.LocalPlugin):
         self.spectrograph = spectrograph_support.load_qlview_spectrograph(name)
         self.columns = {mode: spectrograph_support.build_columns(self.spectrograph, mode)
                         for mode in ["raw", "reduced"]}
+        self._update_ab_controls()
+
+    def _can_detect_ab_pair(self) -> bool:
+        """
+        Check whether B frames can be found automatically for the active
+        spectrograph.
+
+        :meth:`_suggest_ab_partner` matches frames by dither position, so the
+        spectrograph must define the ``dithpos`` metadata.
+
+        Returns
+        -------
+        bool
+            True if the active spectrograph defines ``dithpos``.
+        """
+        return 'dithpos' in self.spectrograph.meta
+
+    def _update_ab_controls(self) -> None:
+        """
+        Enable the "Detect AB Pair" button only if the active spectrograph
+        records dither positions; see :meth:`_can_detect_ab_pair`.
+
+        The B-frame entry and its "Clear" button stay enabled, so that a B
+        frame can still be entered by hand (e.g. for DEIMOS or LRIS).  Does
+        nothing before the GUI is built.
+        """
+        if self.detect_ab_btn is None:
+            return
+        enabled = self._can_detect_ab_pair()
+        self.detect_ab_btn.set_enabled(enabled)
+        if enabled:
+            self.detect_ab_btn.set_tooltip(
+                "Scan the raw directory for the best-matching B-position frame"
+            )
+        else:
+            self.detect_ab_btn.set_tooltip(
+                f"{spectrograph_support.label(self.spectrograph)} headers do not record a "
+                "dither position; enter the B frame path directly"
+            )
 
     def _compute_name_col_indices(self) -> None:
         """Recompute the name-column indices for the current instrument's column defs.
@@ -347,6 +389,7 @@ class QLView(GingaPlugin.LocalPlugin):
                 f"build_gui failed; plugin will be non-functional: {exc}", exc_info=True
             )
             raise
+        self._update_ab_controls()
         self.gui_up = True
 
     # --- Callbacks ---
@@ -1350,6 +1393,8 @@ class QLView(GingaPlugin.LocalPlugin):
             "vbox": vbox,
             "status": "running",
             "remove": _remove,
+            "slit_key": slit_key,
+            "raw_path": raw_path,
         }
 
         def _show_spec1d(w):
@@ -1813,7 +1858,18 @@ class QLView(GingaPlugin.LocalPlugin):
         self.state.ab_partner_filepath = None
 
     def detect_ab_pair_cb(self, w) -> None:
-        """Button callback: search for a matching B frame in a background thread."""
+        """Button callback: search for a matching B frame in a background thread.
+
+        Does nothing if the active spectrograph does not record dither
+        positions (the button is then disabled; see :meth:`_update_ab_controls`),
+        e.g. when called through the remote-control shell.
+        """
+        if not self._can_detect_ab_pair():
+            self.logger.info(
+                f"{spectrograph_support.label(self.spectrograph)} does not record dither "
+                "positions; enter the B frame path directly."
+            )
+            return
         raw_path = self.state.raw_filepath or self.raw_text_entry.get_text().strip()
         if not raw_path or not os.path.isfile(raw_path):
             self.b_frame_entry.set_text("No raw file selected")
@@ -2164,6 +2220,8 @@ class QLView(GingaPlugin.LocalPlugin):
             self.logger.warning("slit_canvas not initialised; cannot display slit overlay.")
             return
         self.slit_canvas.delete_all_objects()
+        # The previously selected slit belongs to the old overlay
+        self.state.active_slit_key = None
         show_labels = self.show_labels_box.get_state()
         slit_polys = self.overlay.build(slitsets, self.slit_canvas,
                                         slit_names=slit_names, show_labels=show_labels)
@@ -2176,6 +2234,13 @@ class QLView(GingaPlugin.LocalPlugin):
             display = f"{slit_key} ({slit_names[slit_key]})" if slit_key in slit_names else slit_key
             self.slit_list_box.append_text(display)
             self._slit_combo_keys.append(slit_key)
+
+        # A single slit (e.g. a long slit) is selected as if the user had
+        # picked it.  Setting the index does not fire the combo box's
+        # "activated" callback, so call it directly.
+        if len(self._slit_combo_keys) == 1:
+            self.slit_list_box.set_index(0)
+            self.slit_list_box_cb(self.slit_list_box, None)
 
         # Snapshot the calibration configuration so we can detect setup changes
         # when the user selects a different raw file.
@@ -2753,6 +2818,63 @@ class QLView(GingaPlugin.LocalPlugin):
                 self.slit_list_box.clear()
                 self._slit_combo_keys = []
                 self._rendered_cal_config = {}
+
+    # --- Status ---
+
+    def status(self) -> Dict[str, object]:
+        """
+        Report the state of the viewer.
+
+        Intended for tests and remote control: the result contains only
+        JSON-serializable values (``str``, ``bool``, ``list``, ``dict``, and
+        None), so it can be returned through the Ginga remote-control shell,
+        e.g. ``shell.call_local_plugin_method('QuickLook', 'QLView', 'status',
+        [], {})``.  Nothing is changed.  Must be called on the GUI thread, as
+        the remote-control shell does.
+
+        Returns
+        -------
+        dict
+            With the following keys:
+
+            - ``instrument``: PypeIt name of the active spectrograph.
+            - ``raw_file``: path of the displayed raw file, or None.  (While
+              browsing, the viewer's raw path can be a directory, which is
+              not reported.)
+            - ``b_frame``: path of the B frame, or None.
+            - ``detect_ab_enabled``: whether "Detect AB Pair" is available.
+            - ``calib_set``: the selected calibration-set directory (e.g.
+              ``.../shane_kast_blue_A``), or None.
+            - ``redux_path``: the reduction output directory.
+            - ``slits``: the slit keys in the slit list (e.g. ``["S175"]``).
+            - ``selected_slit``: the selected slit key, or None.
+            - ``reductions``: a dict keyed by reduction ID, each with the
+              ``status`` (``"running"``, ``"done"`` or ``"failed"``), the
+              status ``text``, the ``slit`` key, the ``raw_file``, and the
+              ``spec1d_path`` and ``coadd_path`` (None until found).
+        """
+        calib_dirs = self._current_calib_dirs()
+        raw_file = self.state.raw_filepath
+        if raw_file is not None and not Path(raw_file).is_file():
+            raw_file = None
+        reductions = {}
+        for redux_id, control in self.reduction_control_elements.items():
+            reductions[redux_id] = {
+                'status': control['status'], 'text': control['label'].get_text(),
+                'slit': control['slit_key'], 'raw_file': control['raw_path'],
+                'spec1d_path': control['spec1d_path'], 'coadd_path': control['coadd_path']
+            }
+        return {
+            'instrument': self.spectrograph.name,
+            'raw_file': raw_file,
+            'b_frame': self.state.ab_partner_filepath,
+            'detect_ab_enabled': self._can_detect_ab_pair(),
+            'calib_set': None if calib_dirs is None else str(calib_dirs[0]),
+            'redux_path': self.state.redux_path,
+            'slits': list(self._slit_combo_keys),
+            'selected_slit': self.state.active_slit_key,
+            'reductions': reductions,
+        }
 
     # --- Ginga plugin lifecycle ---
 

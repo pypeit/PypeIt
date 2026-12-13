@@ -79,8 +79,11 @@ The following describes a typical workflow for using the GUI.
    cancel. If you are observing using a dither pattern, the GUI can process
    AB frame pairs. Select "Detect AB Pair" to attempt to automatically pick an
    appropriate pair frame, or manually enter the path to the frame into the "B
-   frame (optional)" entry; "Clear" empties it. With a B frame set, check
-   "CoAdd2D" to also coadd the A and B frames in 2D.
+   frame (optional)" entry; "Clear" empties it. "Detect AB Pair" is only
+   available for instruments whose headers record the dither position
+   (currently MOSFIRE); for the others it is greyed out, and a B frame can
+   still be entered by hand. With a B frame set, check "CoAdd2D" to also coadd
+   the A and B frames in 2D.
 #. Pick your calibrations. If PypeIt was able to detect a matching configuration
    amongst the calibrations in the directory you selected, it will pre-select it for
    you. Otherwise, select the setup folder for your configuration (e.g.,
@@ -110,8 +113,10 @@ The following describes a typical workflow for using the GUI.
 
 #. Select the slit you would like to process either by clicking directly on it,
    or selecting it from the drop-down menu next to "Reduce Slit." The selected
-   slit is drawn in blue. Use "Display Slits" to show or hide the slit outlines,
-   and "Show Labels" to show or hide the slit labels.
+   slit is drawn in blue. If there is only one slit (e.g. a long slit, as for
+   Shane/Kast), it is selected when the slits are rendered. Use "Display
+   Slits" to show or hide the slit outlines, and "Show Labels" to show or hide
+   the slit labels.
 #. Pick an option for object extraction. You can either specify an SNR threshold
    for PypeIt to use to automatically detect objects, or manually select an object.
    If you select "Set Manual Extraction," you can click directly on the raw image
@@ -290,8 +295,8 @@ The following instruments are currently supported:
 - Keck/LRIS red camera with the Mark4 detector, in use since May 2021
   (``keck_lris_red_mark4``).  Data taken with the earlier LRIS red detectors
   and the LRIS blue camera are not supported.  LRIS headers do not record a
-  dither pattern, so "Detect AB Pair" does not find B frames for LRIS; enter
-  the B frame path directly instead.  The image type shown in the file
+  dither pattern, so "Detect AB Pair" is not available for LRIS; enter the B
+  frame path directly instead.  The image type shown in the file
   browser is inferred from the lamp and trapdoor status, so standard stars
   are shown as science frames.
 - Keck/MOSFIRE (``keck_mosfire``)
@@ -385,7 +390,13 @@ responsibility:
     methods, and coordinates the other components.  Inherits from
     ``ginga.GingaPlugin.LocalPlugin`` and therefore follows the Ginga
     plugin lifecycle: ``build_gui`` → ``start`` → [user interaction] →
-    ``stop`` / ``close``.
+    ``stop`` / ``close``.  Its ``status()`` method reports the viewer's
+    state (instrument, raw file, calibration set, slits and selected slit,
+    and each reduction's status and output) as JSON-serializable values.  It
+    is meant for tests and remote control through the Ginga remote-control
+    shell, e.g. ``shell.call_local_plugin_method('QuickLook', 'QLView',
+    'status', [], {})``; note that the shell returns None as
+    ``"#UNDEFINED"``.
 
 ``QLViewState`` (``pypeit/display/qlview/state.py``)
     A lightweight dataclass that groups the current viewer state:

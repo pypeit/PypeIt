@@ -23,6 +23,12 @@ Dependency Changes
 Functionality/Performance Improvements and Additions
 ----------------------------------------------------
 
+- Quicklook viewer (``pypeit_qlview``): if the rendered calibrations have a
+  single slit (e.g. a long slit), it is now selected automatically.  "Detect
+  AB Pair" is now greyed out for instruments whose headers do not record the
+  dither position (all supported instruments except MOSFIRE); B frames can
+  still be entered by hand.  Added ``QLView.status()``, which reports the
+  viewer's state for tests and remote control.
 - For fixed-format echelle spectrographs that do not provide archived order
   widths, ``[calibrations][[slitedges]] add_missed_orders`` now predicts the
   width of each missed order from a fit to the widths of the matched orders.
@@ -72,6 +78,8 @@ Script Changes
 Testing
 -------
 
+- Added unit tests of the quicklook viewer's AB-pair controls, automatic
+  slit selection, and status report.
 - Added unit tests of the quicklook-viewer hooks for Shane/Kast, of the
   instrument identification from raw headers, and of the instrument check made
   when a raw file is opened in the viewer.
