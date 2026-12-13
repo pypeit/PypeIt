@@ -560,20 +560,27 @@ class SpecObj(datamodel.DataContainer):
         twave = flexure.spec_flexure_interp(spec_flexure, sky_spec.wave)
         new_sky = onespec.OneSpec(twave, None, sky_spec.flux)
         # Save - since spectral flexure may have been applied/calculated twice, this needs to be additive
-        self.update_spec_flexure(spec_flexure, flex_type='local')
+        self.update_spec_flexure(spec_flexure, mode='local')
         # Return
         return new_sky
 
-    def update_spec_flexure(self, spec_flexure, flex_type='local'):
-        """Store the total spectral flexure shift in pixels
+    def update_spec_flexure(self, spec_flexure, mode='local'):
+        """
+        Store a spectral flexure, and update the total spectral flexure.
 
         Args:
             spec_flexure (float):
                 additive spectral flexure in pixels
+            mode (:obj:`str`, optional):
+                The spectral flexure to store: ``'global'`` (the flexure of the
+                slit, ``SPEC_FLEXURE_GLOBAL``) or ``'local'`` (the flexure
+                measured for this object, ``SPEC_FLEXURE_LOCAL``).  The
+                spectral flexure is added to ``SPEC_FLEXURE_TOTAL`` in
+                both cases.
         """
-        if flex_type == 'global':
+        if mode == 'global':
             self.SPEC_FLEXURE_GLOBAL = spec_flexure
-        elif flex_type == 'local':
+        elif mode == 'local':
             self.SPEC_FLEXURE_LOCAL = spec_flexure
         else:
             raise PypeItError("Spectral flexure type must be 'global' or 'local' only")

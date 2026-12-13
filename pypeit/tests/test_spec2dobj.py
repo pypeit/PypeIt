@@ -35,9 +35,9 @@ def init_dict():
     slits = slittrace.SlitTraceSet(left, right, 'MultiSlit',
                                    nspat=1000, PYP_SPEC='dummy')
     # Construct table of spectral flexure
-    spec_flex_table = Table()
-    spec_flex_table['spat_id'] = slits.spat_id
-    spec_flex_table['sci_spec_flexure'] = np.zeros(left.shape[1])
+    spec_flexure_table = Table()
+    spec_flexure_table['spat_id'] = slits.spat_id
+    spec_flexure_table['sci_spec_flexure'] = np.zeros(left.shape[1])
     spat_flexure = np.full((nslits, 2), 3.5)
     #
     return dict(sciimg = sciimg,
@@ -55,7 +55,7 @@ def init_dict():
                 tilts=np.ones_like(sciimg).astype(float),
                 #tilts=wavetilts.WaveTilts(**test_wavetilts.instant_dict),
                 sci_spat_flexure=spat_flexure,
-                sci_spec_flexure=spec_flex_table,
+                sci_spec_flexure=spec_flexure_table,
                 vel_type='HELIOCENTRIC',
                 vel_corr=1.0+1.0e-5)
 

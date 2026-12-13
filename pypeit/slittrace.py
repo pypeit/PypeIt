@@ -946,7 +946,9 @@ class SlitTraceSet(calibframe.CalibFrame):
         Return a fiducial coordinate for each slit.
 
         This is a simple wrapper for :func:`select_edges` and
-        :func:`slit_spat_pos`.
+        :func:`slit_spat_pos`.  If ``spat_flexure`` is provided, the
+        coordinates are those of the slits on a frame with this spatial
+        flexure; otherwise, they are those of the traced slits.
 
         Args:
             initial (:obj:`bool`, optional):
@@ -979,7 +981,15 @@ class SlitTraceSet(calibframe.CalibFrame):
             `numpy.ndarray`_: Vector with the list of floating point
             spatial coordinates.
         """
-        # TODO -- Confirm it makes sense to pass in spatial flexure
+        # Passing the spatial flexure makes sense, and is consistent with the
+        # other methods that take it (e.g. select_edges and slit_img): the
+        # result is the fiducial position of each slit on a frame with that
+        # spatial flexure (the center of a slit moves by the mean flexure of
+        # its two edges).  Provide the flexure of a frame to locate the slits
+        # on that frame (e.g. the echelle orders of a science frame), and use
+        # the default (None) for a coordinate that identifies a slit
+        # independently of the frame (like spat_id, which is defined by the
+        # traced slit edges, without any flexure).
         left, right, _ = self.select_edges(initial=initial, spat_flexure=spat_flexure, pad=pad)
         return SlitTraceSet.slit_spat_pos(left, right, self.nspat)
 

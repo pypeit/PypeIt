@@ -1657,9 +1657,15 @@ def generate_mask(pypeline, skyreg, slits, slits_left, slits_right, spat_flexure
             spec_min = np.append(spec_min, slits.specmin[sl])
             spec_max = np.append(spec_max, slits.specmax[sl])
             # Determine the spatial flexure at the edge of the sky regions -- linearly interpolate from the left edge
-            flex_left = this_spat_flexure_left + this_spat_flexure_diff * wl[rr]/(resolution-1.0)
-            flex_right = this_spat_flexure_left + this_spat_flexure_diff * wr[rr]/(resolution-1.0)
-            skyreg_spat_flexure = np.append(skyreg_spat_flexure, np.array([[flex_left, flex_right]]), axis=0)
+            left_spat_flexure = (
+                this_spat_flexure_left + this_spat_flexure_diff * wl[rr]/(resolution-1.0)
+            )
+            right_spat_flexure = (
+                this_spat_flexure_left + this_spat_flexure_diff * wr[rr]/(resolution-1.0)
+            )
+            skyreg_spat_flexure = np.append(
+                skyreg_spat_flexure, np.array([[left_spat_flexure, right_spat_flexure]]), axis=0
+            )
 
     # Check if no regions were added
     if left_edg.shape[1] == 0:
