@@ -46,19 +46,16 @@ raw frames in ``/data/kast/20150520``:
 
 .. code-block:: console
 
-    cd /data/kast/20150520
-    pypeit_ql shane_kast_blue --raw_path . --raw_files b*.fits.gz --calibs_only \
+    pypeit_ql shane_kast_blue --raw_path /data/kast/20150520 --calibs_only \
         --redux_path /data/kast/calibs
 
-``pypeit_ql`` types the frames, groups them by instrument configuration, and
-processes the bias, arc, and flat frames into
-``/data/kast/calibs/shane_kast_blue_A/Calibrations``; science and standard
+``pypeit_ql`` reads all the raw frames in ``--raw_path``, types them, groups
+them by instrument configuration, and processes the bias, arc, and flat frames
+into ``/data/kast/calibs/shane_kast_blue_A/Calibrations``; science and standard
 frames are not processed.  For the 25 frames of the Kast blue 600/4310 example
 in the PypeIt development suite, this takes about 15 seconds.  Then point the
 "Reduced Calibrations" table at ``/data/kast/calibs``.  Note that:
 
-- ``--raw_path`` must be given, even when running in the directory with the
-  raw frames.
 - If the science or standard frames come from more than one configuration,
   ``pypeit_ql`` stops with an error; list only the calibration frames with
   ``--raw_files`` instead.

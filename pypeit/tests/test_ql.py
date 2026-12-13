@@ -1,4 +1,6 @@
 
+from pathlib import Path
+
 from IPython import embed
 
 from pypeit.metadata import PypeItMetaData
@@ -57,3 +59,18 @@ def test_merge():
 
 
 
+
+
+def test_get_files(tmp_path):
+    # Raw files with different extensions, and a file that is not a raw file
+    for name in ['b1.fits', 'b2.fits.gz', 'notes.txt']:
+        (tmp_path / name).write_text('')
+    files = ql.get_files(None, str(tmp_path), extension=['.fits', '.fits.gz'])
+    assert [Path(f).name for f in files] == ['b1.fits', 'b2.fits.gz'], \
+            'Without a list of files, all files with an allowed extension should be used'
+    files = ql.get_files(None, str(tmp_path))
+    assert [Path(f).name for f in files] == ['b1.fits'], \
+            'By default, only .fits files should be used'
+    files = ql.get_files(['b2.fits.gz', 'missing.fits'], str(tmp_path))
+    assert [Path(f).name for f in files] == ['b2.fits.gz'], \
+            'Listed files should be used, whatever their extension, if they exist'

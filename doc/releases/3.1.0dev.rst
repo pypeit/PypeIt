@@ -111,6 +111,11 @@ Under-the-hood Improvements
 Bug Fixes
 ---------
 
+- ``pypeit_ql``: without ``--raw_files``, the raw files are now found using the
+  spectrograph's allowed extensions, so compressed files (e.g. ``.fits.gz``)
+  are included.  Previously only ``.fits`` files were found, and the script
+  stopped with "No files to read!" for, e.g., Shane/Kast data.
+
 - Quicklook viewer: config files with template keys containing ``strftime``
   codes (e.g. ``raw_path_template = /data/%Y/%m/%d``), as documented, are now
   read.  Previously the viewer failed to start with an interpolation error.
