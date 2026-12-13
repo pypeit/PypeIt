@@ -160,9 +160,12 @@ All of these **must** subclass from
 """
 
 
-def buildimage_fromlist(spectrograph, det, frame_par, file_list, bias=None, bpm=None, dark=None,
-                        scattlight=None, flatimages=None, maxiters=5, ignore_saturation=True,
-                        slits=None, mosaic=None, manual_spat_flexure=None, calib_dir=None, setup=None, calib_id=None):
+def buildimage_fromlist(
+    spectrograph, det, frame_par, file_list, bias=None, bpm=None, dark=None, scattlight=None,
+    flatimages=None, maxiters=5, ignore_saturation=True, slits=None, mosaic=None,
+    manual_spat_flexure=None, wavetilts=None, wv_calib=None, calib_dir=None, setup=None,
+    calib_id=None
+):
     """
     Perform basic image processing on a list of images and combine the results. All
     core processing steps for each image are handled by :class:`~pypeit.images.rawimage.RawImage` and
@@ -227,6 +230,13 @@ def buildimage_fromlist(spectrograph, det, frame_par, file_list, bias=None, bpm=
         manual_spat_flexure (:obj:`list`, `numpy.ndarray`_, optional):
             A list of the spatial flexures for each image in file_list.  This is only
             used to manually correct the slit traces for spatial flexure of each image.
+        wavetilts (:class:`~pypeit.wavetilts.WaveTilts`, optional):
+            The wavelength tilts.  Used with ``wv_calib`` to evaluate the
+            relative spectral illumination at the spatial flexure of each
+            image; passed directly to
+            :func:`~pypeit.images.rawimage.RawImage.process` for all images.
+        wv_calib (:class:`~pypeit.wavecalib.WaveCalib`, optional):
+            The wavelength solution; see ``wavetilts``.
         calib_dir (:obj:`str`, `Path`_, optional):
             The directory for processed calibration files.  Required for
             elements of :attr:`frame_image_classes`, ignored otherwise.
@@ -252,7 +262,10 @@ def buildimage_fromlist(spectrograph, det, frame_par, file_list, bias=None, bpm=
         # NOTE: This should not be necessary because FrameGroupPar explicitly
         # requires frametype to be valid
         raise PypeItError(f'{frame_par["frametype"]} is not a valid PypeIt frame type.')
-    manual_spatflex = manual_spat_flexure if manual_spat_flexure is not None else [np.ma.masked]*len(file_list)
+    # If None, no manual spatial flexure is set for any of the images (masked)
+    _manual_spat_flexure = (
+        [np.ma.masked]*len(file_list) if manual_spat_flexure is None else manual_spat_flexure
+    )
 
     # Should the detectors be reformatted into a single image mosaic?
     if mosaic is None:
@@ -265,9 +278,11 @@ def buildimage_fromlist(spectrograph, det, frame_par, file_list, bias=None, bpm=
         rawImage = rawimage.RawImage(ifile, spectrograph, det)
         # Process
         rawImage_list.append(rawImage.process(
-            frame_par['process'], scattlight=scattlight, bias=bias,
-            bpm=bpm, dark=dark, flatimages=flatimages, slits=slits, mosaic=mosaic,
-            manual_spat_flexure=manual_spatflex[ii]))
+            frame_par['process'], scattlight=scattlight, bias=bias, bpm=bpm, dark=dark,
+            flatimages=flatimages, slits=slits, mosaic=mosaic,
+            manual_spat_flexure=_manual_spat_flexure[ii], wavetilts=wavetilts,
+            wv_calib=wv_calib
+        ))
 
     # Do it
     combineImage = combineimage.CombineImage(rawImage_list, frame_par['process'])

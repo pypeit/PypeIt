@@ -358,6 +358,9 @@ def process_one_det(spectrograph, fitstbl, par, frames:list,
         flatimages=caliBrate.flatimages,
         slits=caliBrate.slits,  # For flexure correction
         manual_spat_flexure=fitstbl.get_shifts(frames),
+        # For the relative spectral illumination at the spatial flexure of
+        # each frame
+        wavetilts=caliBrate.wavetilts, wv_calib=caliBrate.wv_calib,
         ignore_saturation=False)
 
     # get no bkg subtracted sciImg to generate a global sky model without bkg subtraction.
@@ -381,6 +384,8 @@ def process_one_det(spectrograph, fitstbl, par, frames:list,
                                                 flatimages=caliBrate.flatimages,
                                                 slits=caliBrate.slits,
                                                 manual_spat_flexure=fitstbl.get_shifts(bg_frames),
+                                                wavetilts=caliBrate.wavetilts,
+                                                wv_calib=caliBrate.wv_calib,
                                                 ignore_saturation=False)
 
         # NOTE: If the spatial flexure exists for sciImg, the subtraction
@@ -907,7 +912,7 @@ def extract_det(spectrograph, fitstbl, par,
         skymodel, bkg_redux_skymodel, objmodel, ivarmodel, outmask, sobjs, waveImg,\
             tilts, slits = exTract.run()
         slitgpm = np.logical_not(exTract.extract_bpm)
-        slitshift = exTract.spec_flexure
+        spec_flexure = exTract.spec_flexure
     else:
         log.info(f"Extraction skipped for {basename} on det={det}")
         # Since the extraction was not performed, fill the arrays with the best available information
@@ -919,12 +924,14 @@ def extract_det(spectrograph, fitstbl, par,
             sciImg.fullmask, \
             sobjs_obj
         slitgpm = (slits.mask == 0)
-        slitshift = sciImg.spec_flexure
+        spec_flexure = sciImg.spec_flexure
         # get spatial flexure, slitmask, and tilts (same as in extract)
         _spat_flexure = np.zeros((slits.nslits, 2)) if sciImg.spat_flexure is None else sciImg.spat_flexure
         slitmask = slits.slit_img(spat_flexure=_spat_flexure, exclude_flag=slits.bitmask.exclude_for_reducing)
         tilts = caliBrate.wavetilts.fit2tiltimg(slitmask, spat_flexure=sciImg.spat_flexure)
-        waveImg = caliBrate.wv_calib.build_waveimg(tilts, slits, spat_flexure=_spat_flexure, spec_flexure=slitshift)
+        waveImg = caliBrate.wv_calib.build_waveimg(
+            tilts, slits, spat_flexure=_spat_flexure, spec_flexure=spec_flexure
+        )
 
     # Apply a reference frame correction to each object and the waveimg
     vel_corr, waveImg = refframe_correct(spectrograph, par, slits, 
@@ -940,9 +947,9 @@ def extract_det(spectrograph, fitstbl, par,
         sobj.WAVE_RMS =caliBrate.wv_calib.wv_fits[iwv].rms
 
     # Construct table of spectral flexure
-    spec_flex_table = Table()
-    spec_flex_table['spat_id'] = slits.spat_id
-    spec_flex_table['sci_spec_flexure'] = slitshift
+    spec_flexure_table = Table()
+    spec_flexure_table['spat_id'] = slits.spat_id
+    spec_flexure_table['sci_spec_flexure'] = spec_flexure
 
     # Construct the Spec2DObj
     spec2DObj = spec2dobj.Spec2DObj(sciimg=sciImg.image,
@@ -956,7 +963,7 @@ def extract_det(spectrograph, fitstbl, par,
                                     bpmmask=outmask,
                                     detector=sciImg.detector,
                                     sci_spat_flexure=sciImg.spat_flexure,
-                                    sci_spec_flexure=spec_flex_table,
+                                    sci_spec_flexure=spec_flexure_table,
                                     vel_corr=vel_corr,
                                     vel_type=par['calibrations']['wavelengths']['refframe'],
                                     tilts=tilts,

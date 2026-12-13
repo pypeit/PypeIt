@@ -107,6 +107,26 @@ def test_refine_edge():
         'A bpm of None should be the same as all good pixels'
 
 
+def test_refine_edge_detection_thresholds():
+    # A caller can change the thresholds for an edge to count as detected
+    nspec, nspat = 200, 60
+    edge = np.linspace(20., 25., nspec)
+    img = _edge_image(edge + 0.4, nspec=nspec, nspat=nspat)
+    shift, refined = trace.refine_edge(img, None, edge, 'left', return_success=True)
+    assert refined and np.isclose(shift, 0.4, atol=0.15), \
+        'The edge should be refined with the default thresholds'
+    shift, refined = trace.refine_edge(
+        img, None, edge, 'left', min_significance=1e12, return_success=True
+    )
+    assert not refined and shift == 0., \
+        'The edge should not be refined if it is less significant than min_significance'
+    shift, refined = trace.refine_edge(
+        img, None, edge, 'left', max_error=1e-8, return_success=True
+    )
+    assert not refined and shift == 0., \
+        'The edge should not be refined if its uncertainty is larger than max_error'
+
+
 def test_refine_edge_detector_boundary():
     nspec, nspat = 200, 60
     bpm = np.zeros((nspec, nspat), dtype=bool)

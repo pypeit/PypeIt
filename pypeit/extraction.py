@@ -255,7 +255,7 @@ class Extract:
 
         # Now apply a global flexure correction to each slit provided it's not a standard star
         if self.par['flexure']['spec_method'] != 'skip' and not self.std_redux:
-            # Update slitshift values
+            # Update the spectral flexure of each slit
             self.spec_flexure_correct(mode='global')
             # Apply?
             for iobj in range(self.sobjs_obj.nobj):
@@ -263,7 +263,7 @@ class Extract:
                 if self.sobjs_obj[iobj].sign < 0 and not self.return_negative:
                     continue
                 islit = self.slits.spatid_to_zero(self.sobjs_obj[iobj].SLITID)
-                self.sobjs_obj[iobj].update_spec_flexure(self.spec_flexure[islit], flex_type='global')
+                self.sobjs_obj[iobj].update_spec_flexure(self.spec_flexure[islit], mode='global')
 
         # Remove objects rejected for one or another reasons (we don't want to extract those)
         remove_idx = []

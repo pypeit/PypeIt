@@ -451,19 +451,27 @@ of each frame is accounted for, and no additional input is required:
       frames is not determined by default, in which case it is assumed to be
       zero.
 
-    - A dedicated sky frame (``skysub_frame``; see :ref:`coadd3d_skysub`) or
-      relative scale-correction frame (``scale_corr``) can have a different
-      spatial flexure from the science frame.  Its sky (or relative scale)
-      image is therefore remapped to the slits of the science frame: each pixel
-      of the science frame is assigned the value at the same fractional position
-      across the slit in the sky (or scale-correction) frame.  This requires
-      the two frames to have the same number of slits; otherwise, the image is
-      applied pixel by pixel, and a warning is printed.
+    - The sky (or relative scale) image of a dedicated sky frame
+      (``skysub_frame``; see :ref:`coadd3d_skysub`) or relative
+      scale-correction frame (``scale_corr``) is applied to the science frame
+      pixel by pixel; it is not resampled.  This is only correct if the slit
+      edges of the two frames, including their spatial flexure, are at the
+      same position.  If they differ by more than ``spat_flexure_tol`` pixels
+      (0.2 by default; see :ref:`cubepar`), an error is raised that gives the
+      spatial flexure of both frames.  To accept the difference, increase
+      ``spat_flexure_tol`` in the ``[reduce][[cube]]`` block of the coadd3d
+      file, or use the sky model (or relative scale) of each science frame
+      (``skysub_frame = image`` or ``scale_corr = image``).  If they differ by
+      less than the tolerance, a warning gives the largest difference.  If the
+      two frames do not have the same number of slits, their spatial flexures
+      cannot be compared, and a warning is printed.
 
     - The grating correction (see :ref:`coadd3d_gratcorr`) is calculated using
       the spatial flexure and wavelength image of the pixel flat, so the
       correction derived from each Flat calibration file does not depend on
-      the science frame.
+      the science frame.  Flat calibration files without the wavelength image
+      of the pixel flat (written by previous versions of PypeIt) must be
+      regenerated.
 
 The spatial flexure of each input frame is recorded in the header of the
 datacube, using the ``SPATFnnn`` keywords, where ``nnn`` is the (1-based) index

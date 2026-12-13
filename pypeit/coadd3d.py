@@ -17,7 +17,7 @@ from pypeit import log
 from pypeit import PypeItError, PypeItDataModelError
 from pypeit import alignframe, datamodel, flatfield, io, sensfunc, spec2dobj, utils
 from pypeit.core.flexure import calculate_image_phase
-from pypeit.core import datacube, extract, flexure, flux_calib, parse, combine
+from pypeit.core import datacube, extract, flux_calib, parse, combine
 from pypeit.spectrographs.util import load_spectrograph
 from pypeit.manual_extract import ManualCubeExtractionObj
 
@@ -748,7 +748,7 @@ class CoAdd3D:
         self.scalecorr_default = "none"
         self.relScaleImgDef = np.array([1])
         # The slits and spatial flexure of the default scale correction frame
-        self.relScaleSlitsDef, self.relScaleSpatFlexDef = None, None
+        self.relScaleSlitsDef, self.relScaleSpatFlexureDef = None, None
         self.set_default_scalecorr()
 
         # Load the default sky frame to be used for sky subtraction
@@ -756,7 +756,7 @@ class CoAdd3D:
         # This is the default behaviour (i.e. to use the "image" for the sky subtraction)
         self.skyImgDef, self.skySclDef = None, None
         # The slits and spatial flexure of the default sky frame
-        self.skySlitsDef, self.skySpatFlexDef = None, None
+        self.skySlitsDef, self.skySpatFlexureDef = None, None
         self.set_default_skysub()
 
     @staticmethod
@@ -947,49 +947,88 @@ class CoAdd3D:
                 else:
                     self.relScaleImgDef = spec2DObj.scaleimg
                     self.relScaleSlitsDef = spec2DObj.slits
-                    self.relScaleSpatFlexDef = spec2DObj.sci_spat_flexure
+                    self.relScaleSpatFlexureDef = spec2DObj.sci_spat_flexure
                     self.scalecorr_default = self.cubepar['scale_corr']
 
-    def remap_frame_image(self, img, spec2DObj, src_slits, src_spat_flexure, label):
+    def check_spat_flexure(self, spec2DObj, src_slits, src_spat_flexure, label, src_file, option):
         """
-        Remap an image derived from another frame (e.g. a sky frame) to the
-        slits of a science frame, accounting for the spatial flexure of both
-        frames.
+        Check that an image from another frame can be applied to a science
+        frame pixel by pixel.
 
-        See :func:`~pypeit.core.flexure.spat_flexure_remap`.
+        The sky image of a dedicated sky frame (``skysub_frame``) and the
+        relative scale image of a scale-correction frame (``scale_corr``) are
+        applied to the science frame pixel by pixel, without resampling.  This
+        is only valid if the slit edges of the two frames, shifted by their
+        spatial flexure, are at the same position.  The largest difference
+        between the slit edges of the two frames, rounded to 0.001 pixels, is
+        therefore compared to the ``spat_flexure_tol`` parameter: if it is
+        larger, an error is raised; if it is not zero, a warning is printed.
 
-        Args:
-            img (`numpy.ndarray`_):
-                The image to remap, derived from another frame.  If this is
-                not a 2D image (e.g. a single value that is applied to all
-                pixels), it is returned unchanged.
-            spec2DObj (:class:`~pypeit.spec2dobj.Spec2DObj`):
-                2D PypeIt spectra object of the science frame.
-            src_slits (:class:`~pypeit.slittrace.SlitTraceSet`):
-                The slits of the frame from which ``img`` was derived.
-            src_spat_flexure (`numpy.ndarray`_):
-                The spatial flexure of the frame from which ``img`` was
-                derived, with shape (nslits, 2).  Can be None, if no spatial
-                flexure was determined.
-            label (:obj:`str`):
-                A description of the image, used in the log messages.
+        Parameters
+        ----------
+        spec2DObj : :class:`~pypeit.spec2dobj.Spec2DObj`
+            2D PypeIt spectra object of the science frame.
+        src_slits : :class:`~pypeit.slittrace.SlitTraceSet`
+            The slits of the other frame.
+        src_spat_flexure : `numpy.ndarray`_
+            The spatial flexure of the other frame, with shape (nslits, 2).  Can
+            be None, if no spatial flexure was determined.
+        label : :obj:`str`
+            A description of the other frame (e.g., ``'sky'``), used in the log
+            messages.
+        src_file : :obj:`str`
+            The spec2d file of the other frame, used in the log messages.
+        option : :obj:`str`
+            The ``coadd3d`` option that selected the other frame
+            (``'skysub_frame'`` or ``'scale_corr'``), used in the log messages.
 
-        Returns:
-            `numpy.ndarray`_: The remapped image.
+        Raises
+        ------
+        PypeItError
+            Raised if the slit edges of the two frames differ by more than
+            ``spat_flexure_tol`` pixels.
         """
-        if img.ndim != 2:
-            return img
         slits = spec2DObj.slits
-        if src_slits is None or src_slits.nslits != slits.nslits \
-                or (src_slits.nspec, src_slits.nspat) != (slits.nspec, slits.nspat) \
-                or img.shape != (slits.nspec, slits.nspat):
-            log.warning(f'The slits of the {label} frame do not match the slits of the science '
-                        'frame.  The difference in spatial flexure between the two frames '
-                        'cannot be accounted for.')
-            return img
-        return flexure.spat_flexure_remap(img, slits, spat_flexure=spec2DObj.sci_spat_flexure,
-                                          src_slits=src_slits, src_spat_flexure=src_spat_flexure,
-                                          initial=self.initial_slits)
+        if (
+            src_slits.nslits != slits.nslits
+            or (src_slits.nspec, src_slits.nspat) != (slits.nspec, slits.nspat)
+        ):
+            log.warning(f'The slits of the {label} frame ({src_file}) do not match the slits of '
+                        'the science frame, so their spatial flexures cannot be compared.  The '
+                        f'{label} frame is applied to the science frame pixel by pixel.')
+            return
+        left, right, _ = slits.select_edges(
+            initial=self.initial_slits, spat_flexure=spec2DObj.sci_spat_flexure
+        )
+        src_left, src_right, _ = src_slits.select_edges(
+            initial=self.initial_slits, spat_flexure=src_spat_flexure
+        )
+        # The largest difference, rounded to the precision of the messages
+        # (so that the tolerance given in the error message accepts it)
+        max_diff = np.round(
+            max(np.max(np.abs(src_left - left)), np.max(np.abs(src_right - right))), 3
+        )
+        if max_diff == 0:
+            return
+        tol = self.cubepar['spat_flexure_tol']
+        msg = (f'The {label} frame ({src_file}) is applied to the science frame pixel by pixel, '
+               'but their slit edges differ by up to '
+               f'{max_diff:.3f} pixels.  The spatial flexure of the science frame is '
+               f'{_spat_flexure_range(spec2DObj.sci_spat_flexure)}, and that of the {label} '
+               f'frame is {_spat_flexure_range(src_spat_flexure)}.')
+        if max_diff > tol:
+            raise PypeItError(
+                f'{msg}  This exceeds the tolerance of {tol} pixels set by the '
+                '"spat_flexure_tol" parameter, so near the slit edges, the pixels of the '
+                f'{label} frame would be applied to the wrong pixels of the science frame.  To '
+                'accept this difference, set\n'
+                '    [reduce]\n'
+                '        [[cube]]\n'
+                f'            spat_flexure_tol = {max_diff:.3f}\n'
+                f'in your coadd3d file, or use the science frame itself ({option} = image).'
+            )
+        log.warning(f'{msg}  This is within the tolerance of {tol} pixels set by the '
+                    '"spat_flexure_tol" parameter.')
 
     def get_current_scalecorr(self, spec2DObj, scalecorr=None):
         """
@@ -1018,15 +1057,16 @@ class CoAdd3D:
             mode to be used (see scalecorr description) and relScaleImg is a
             `numpy.ndarray`_ (2D, same shape as science frame) containing the
             relative spectral scaling to apply to the science frame.  If the
-            relative scaling is derived from a different frame, it is remapped
-            to the slits of the science frame, accounting for the spatial
-            flexure of both frames (see :func:`remap_frame_image`).
+            relative scaling is derived from a different frame, it is applied
+            pixel by pixel, provided that the spatial flexure of the two frames
+            is the same, to within the ``spat_flexure_tol`` parameter (see
+            :func:`check_spat_flexure`).
         """
         this_scalecorr = self.scalecorr_default
         relScaleImg = self.relScaleImgDef.copy()
         # The slits and spatial flexure of the frame used for the scale
-        # correction (None if no remapping is needed)
-        src_slits, src_spat_flexure = self.relScaleSlitsDef, self.relScaleSpatFlexDef
+        # correction (None if the science frame itself is used)
+        src_slits, src_spat_flexure = self.relScaleSlitsDef, self.relScaleSpatFlexureDef
         if scalecorr is not None:
             if scalecorr.lower() == 'default':
                 if self.scalecorr_default == "image":
@@ -1067,9 +1107,11 @@ class CoAdd3D:
                 + this_scalecorr
             )
         if src_slits is not None:
-            # Account for the spatial flexure of both frames
-            relScaleImg = self.remap_frame_image(relScaleImg, spec2DObj, src_slits, src_spat_flexure,
-                                                 'scale correction')
+            # Check the spatial flexure of both frames
+            self.check_spat_flexure(
+                spec2DObj, src_slits, src_spat_flexure, 'scale correction', this_scalecorr,
+                'scale_corr'
+            )
         # Return the scaling correction for this frame
         return this_scalecorr, relScaleImg
 
@@ -1102,7 +1144,7 @@ class CoAdd3D:
                 # self.skyImgDef = spec2DObj.skymodel/skysub_exptime  # Sky counts/second
                 self.skySclDef = spec2DObj.scaleimg
                 self.skySlitsDef = spec2DObj.slits
-                self.skySpatFlexDef = spec2DObj.sci_spat_flexure
+                self.skySpatFlexureDef = spec2DObj.sci_spat_flexure
 
     def get_current_skysub(self, spec2DObj, exptime, opts_skysub=None):
         """
@@ -1133,12 +1175,13 @@ class CoAdd3D:
             `numpy.ndarray`_ (2D, same shape as science frame) containing the
             relative spectral scaling that has been applied to the returned sky
             frame.  If the sky frame is a different frame, the returned images
-            are remapped to the slits of the science frame, accounting for the
-            spatial flexure of both frames (see :func:`remap_frame_image`).
+            are applied pixel by pixel, provided that the spatial flexure of
+            the two frames is the same, to within the ``spat_flexure_tol``
+            parameter (see :func:`check_spat_flexure`).
         """
         this_skysub = self.skysub_default
-        # The slits and spatial flexure of the sky frame (None if no remapping
-        # is needed)
+        # The slits and spatial flexure of the sky frame (None if the science
+        # frame itself is used)
         src_slits, src_spat_flexure = None, None
         if self.skysub_default == "image":
             skyImg = spec2DObj.skymodel
@@ -1146,7 +1189,7 @@ class CoAdd3D:
         else:
             skyImg = self.skyImgDef.copy() * exptime
             skyScl = self.skySclDef.copy()
-            src_slits, src_spat_flexure = self.skySlitsDef, self.skySpatFlexDef
+            src_slits, src_spat_flexure = self.skySlitsDef, self.skySpatFlexureDef
         # See if there's any changes from the default behaviour
         if opts_skysub is not None:
             if opts_skysub.lower() == 'default':
@@ -1158,7 +1201,7 @@ class CoAdd3D:
                 else:
                     skyImg = self.skyImgDef.copy() * exptime
                     skyScl = self.skySclDef.copy()
-                    src_slits, src_spat_flexure = self.skySlitsDef, self.skySpatFlexDef
+                    src_slits, src_spat_flexure = self.skySlitsDef, self.skySpatFlexureDef
                     this_skysub = self.skysub_default  # Use the global value for sky subtraction
             elif opts_skysub.lower() == 'image':
                 skyImg = spec2DObj.skymodel
@@ -1190,13 +1233,14 @@ class CoAdd3D:
         else:
             log.info("Using the following frame for sky subtraction:\n" + this_skysub)
         if src_slits is not None:
-            # Account for the spatial flexure of both frames
-            skyImg = self.remap_frame_image(skyImg, spec2DObj, src_slits, src_spat_flexure, 'sky')
-            skyScl = self.remap_frame_image(skyScl, spec2DObj, src_slits, src_spat_flexure, 'sky')
+            # Check the spatial flexure of both frames
+            self.check_spat_flexure(
+                spec2DObj, src_slits, src_spat_flexure, 'sky', this_skysub, 'skysub_frame'
+            )
         # Return the skysub params for this frame
         return this_skysub, skyImg, skyScl
 
-    def add_grating_corr(self, flatfile, waveimg, slits, initial=True, spat_flexure=None):
+    def add_grating_corr(self, flatfile, slits, initial=True):
         """
         Calculate the relative spectral sensitivity correction due to grating
         shifts with the input frames.
@@ -1211,23 +1255,17 @@ class CoAdd3D:
         flatfile : :obj:`str`
             Unique path of a flatfield frame used to calculate the relative
             spectral sensitivity of the corresponding science frame.
-        waveimg : `numpy.ndarray`_
-            2D image (same shape as the science frame) indicating the wavelength
-            of each detector pixel.  This is only used if the flatfield frame
-            does not contain a wavelength image, in which case it is remapped
-            to the spatial flexure of the pixel flat.
         slits : :class:`~pypeit.slittrace.SlitTraceSet`
             Class containing information about the slits
         initial : bool, optional
             If True, the initial slits will be used.
-        spat_flexure: `numpy.ndarray`_, optional
-            The spatial flexure of the science frame (corresponding to
-            ``waveimg``).  This is only used to remap ``waveimg`` to the
-            spatial flexure of the pixel flat (see ``waveimg``).  The shape of
-            the array should be (nslits, 2), where the first column is the shift
-            of the left edge of each slit and the second column is the shift of
-            the right edge of each slit.
 
+        Raises
+        ------
+        PypeItError
+            Raised if the flatfield frame does not contain the wavelength image
+            of the pixel flat (i.e., it was written by an older version of
+            PypeIt).
         """
         # Check if the Flat file exists
         if not Path(flatfile).is_file():
@@ -1242,19 +1280,12 @@ class CoAdd3D:
             flat_spat_flexure = flatimages.pixelflat_spat_flexure
             flat_waveimg = flatimages.pixelflat_waveimg
             if flat_waveimg is None:
-                log.warning(f"The flatfield frame {flatfile} does not contain a wavelength image. "
-                            "The wavelength image of the science frame will be used for the "
-                            "grating correction.")
-                # Evaluate the wavelength image of the science frame at the
-                # spatial flexure of the pixel flat, and only keep the pixels
-                # on the slits of the pixel flat.
-                flat_waveimg = flexure.spat_flexure_remap(waveimg, slits,
-                                                          spat_flexure=flat_spat_flexure,
-                                                          src_spat_flexure=spat_flexure,
-                                                          initial=initial)
-                flat_slitimg = slits.slit_img(pad=0, initial=initial,
-                                              spat_flexure=flat_spat_flexure)
-                flat_waveimg[flat_slitimg == -1] = 0.0
+                raise PypeItError(
+                    f'The flatfield frame {flatfile} does not contain the wavelength image of the '
+                    'pixel flat, which is needed for the grating correction.  It was probably '
+                    'written by an older version of PypeIt: regenerate it by reducing the data '
+                    'with the current version.'
+                )
             total_illum = flatimages.fit2illumflat(slits, finecorr=False, frametype='illum',
                                                    spat_flexure=flat_spat_flexure) * \
                           flatimages.fit2illumflat(slits, finecorr=True, frametype='illum',
@@ -1262,11 +1293,13 @@ class CoAdd3D:
             flatframe = flatimages.pixelflat_raw / total_illum
             if flatimages.pixelflat_spec_illum is None:
                 # Calculate the relative scale
-                scale_model = flatfield.illum_profile_spectral(flatframe, flat_waveimg, slits,
-                                                               slit_illum_ref_idx=self.flatpar['slit_illum_ref_idx'],
-                                                               model=None, trim=self.flatpar['slit_trim'],
-                                                               initial=initial, spat_flexure=flat_spat_flexure,
-                                                               smooth_npix=self.flatpar['slit_illum_smooth_npix'])
+                scale_model, _, _ = flatfield.illum_profile_spectral(
+                    flatframe, flat_waveimg, slits,
+                    slit_illum_ref_idx=self.flatpar['slit_illum_ref_idx'], model=None,
+                    trim=self.flatpar['slit_trim'], initial=initial,
+                    spat_flexure=flat_spat_flexure,
+                    smooth_npix=self.flatpar['slit_illum_smooth_npix']
+                )
             else:
                 log.info("Using relative spectral illumination from FlatImages")
                 scale_model = flatimages.pixelflat_spec_illum
@@ -1539,7 +1572,7 @@ class SlicerIFUCoAdd3D(CoAdd3D):
             # TODO: Include a flexure correction from the sky frame? Note, you
             # cannot use the waveimg from a sky frame, since the heliocentric
             # correction may have been applied to the sky frame. Need to
-            # recalculate waveimg using the slitshifts from a skyimage, and then
+            # recalculate waveimg using the spectral flexure of a sky image, and then
             # apply the vel_corr from the science image.
 
             wnonzero = (waveimg != 0.0)
@@ -1699,7 +1732,7 @@ class SlicerIFUCoAdd3D(CoAdd3D):
             if self.grating_corr[ff] is not None:
                 # Setup the grating correction
                 flatfile = self.grating_corr[ff]
-                self.add_grating_corr(flatfile, waveimg, slits, initial=initial, spat_flexure=spat_flexure)
+                self.add_grating_corr(flatfile, slits, initial=initial)
                 # Calculate the grating correction
                 gratcorr_sort = datacube.correct_grating_shift(
                     wave_sort, self.flat_splines[flatfile + "_wave"], self.flat_splines[flatfile],
@@ -2243,3 +2276,26 @@ class SlicerIFUCoAdd3D(CoAdd3D):
         # Do we need to generate individual datacubes or a single combined datacube on a single WCS?
         if self._save_separate or self.combine:
             self.make_datacubes()
+
+
+def _spat_flexure_range(spat_flexure):
+    """
+    Describe the spatial flexure of a frame, for the log messages.
+
+    Parameters
+    ----------
+    spat_flexure : `numpy.ndarray`_
+        The spatial flexure of the slit edges of the frame, with shape
+        (nslits, 2).  None means that the spatial flexure was not determined
+        (i.e., it is zero).
+
+    Returns
+    -------
+    :obj:`str`
+        The spatial flexure, or its range if it is not the same for all slit
+        edges.
+    """
+    if spat_flexure is None:
+        return 'not determined (i.e., 0 pixels)'
+    lo, hi = np.min(spat_flexure), np.max(spat_flexure)
+    return f'{lo:.3f} pixels' if lo == hi else f'{lo:.3f} to {hi:.3f} pixels'
