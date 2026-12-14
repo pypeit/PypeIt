@@ -35,6 +35,10 @@ Functionality/Performance Improvements and Additions
   dither position (all supported instruments except MOSFIRE); B frames can
   still be entered by hand.  Added ``QLView.status()``, which reports the
   viewer's state for tests and remote control.
+- Quicklook viewer: each finished reduction has a new "Show 2D" button (and
+  "Show CoAdd2D 2D" for CoAdd2D runs), which displays the ``spec2d`` file in
+  the same Ginga window with ``pypeit_show_2dspec``, leaving the QuickLook
+  and Spec1D channels in place.
 - Quicklook viewer: the font size of the text drawn on the image (slit labels,
   wavelength RMS lines, and object names) can now be set with
   ``label_fontsize`` in the config file or "Label Font Size (pt)" in the
@@ -82,6 +86,8 @@ Instrument-specific Updates
 Script Changes
 --------------
 
+- ``pypeit_show_2dspec`` has a new ``--port`` option, to display in a Ginga
+  viewer whose remote-control port is not the default.
 - ``pypeit_qlview`` has a new ``--config`` option, to start the quicklook
   viewer with a config file other than ``~/.pypeit/quicklook.cfg``.  "Save
   Default Config" then writes to that file.

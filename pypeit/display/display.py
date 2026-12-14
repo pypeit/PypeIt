@@ -27,7 +27,7 @@ from pypeit import PypeItError
 from pypeit import io
 from pypeit import utils
 
-def connect_to_ginga(host='localhost', port=grc.default_rc_port,
+def connect_to_ginga(host='localhost', port=None,
                      raise_err=False, allow_new=False, disable_plugins=None):
     """
     Connect to a RC Ginga.
@@ -36,7 +36,8 @@ def connect_to_ginga(host='localhost', port=grc.default_rc_port,
         host (:obj:`str`, optional):
             Host name.
         port (:obj:`int`, optional):
-            Probably should remain at Ginga default
+            Remote-control port of the Ginga viewer.  If None, Ginga's
+            default port is used (``ginga.util.grc.default_rc_port``).
         raise_err (:obj:`bool`, optional):
             Raise an error if no connection is made, otherwise just
             raise a warning and continue
@@ -52,6 +53,8 @@ def connect_to_ginga(host='localhost', port=grc.default_rc_port,
     Returns:
         `ginga.RemoteClient`_: connection to ginga viewer.
     """
+    if port is None:
+        port = grc.default_rc_port
     # Start
     viewer = grc.RemoteClient(host, port)
     # Test
@@ -98,7 +101,7 @@ def connect_to_ginga(host='localhost', port=grc.default_rc_port,
 
 
 def show_image(inp, chname='Image', waveimg=None, rms_img=None, mask=None, exten=0, cuts=None,
-               clear=False, wcs_match=False):
+               clear=False, wcs_match=False, port=None):
     """
     Display an image using Ginga.
 
@@ -137,6 +140,9 @@ def show_image(inp, chname='Image', waveimg=None, rms_img=None, mask=None, exten
         wcs_match(:obj:`bool`, optional):
             Use this as a reference image for the WCS and match all
             image in other channels to it.
+        port (:obj:`int`, optional):
+            Remote-control port of the Ginga viewer; see
+            :func:`connect_to_ginga`.  If None, Ginga's default port is used.
 
     Returns:
         :obj:`tuple`: The ginga remote client object and the channel object with
@@ -151,13 +157,13 @@ def show_image(inp, chname='Image', waveimg=None, rms_img=None, mask=None, exten
         raise ValueError('Input cuts must only have two elements, the lower and upper cut.')
 
     # Instantiate viewer
-    viewer = connect_to_ginga()
+    viewer = connect_to_ginga(port=port)
     # Read or set the image data.  This will fail if the input is a
     # string and astropy.io.fits cannot read the image.
     img = io.fits_open(inp)[exten].data if isinstance(inp, str) else inp
 
     if clear:
-        clear_all()
+        clear_all(port=port)
 
     sh = viewer.shell()
     sh.get_channel_on_demand(chname)
@@ -554,7 +560,7 @@ def clear_canvas(cname):
     canvas.clear()
 
 
-def clear_all(allow_new=False):
+def clear_all(allow_new=False, port=None):
     """
     Clear all of the ginga canvasses.
 
@@ -562,8 +568,11 @@ def clear_all(allow_new=False):
         allow_new (:obj:`bool`, optional):
             Allow a subprocess to be called to execute a new ginga viewer if one
             is not already running.  See :func:`connect_to_ginga`.
+        port (:obj:`int`, optional):
+            Remote-control port of the Ginga viewer; see
+            :func:`connect_to_ginga`.  If None, Ginga's default port is used.
     """
-    viewer = connect_to_ginga(allow_new=allow_new)
+    viewer = connect_to_ginga(allow_new=allow_new, port=port)
     shell = viewer.shell()
     chnames = shell.get_channel_names()
     for ch in chnames:

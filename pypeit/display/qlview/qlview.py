@@ -121,6 +121,9 @@ import configparser
 import datetime
 import glob
 import os
+import shutil
+import subprocess
+import sys
 import threading
 import time
 from pathlib import Path
@@ -132,6 +135,7 @@ from ginga import GingaPlugin
 from ginga.AstroImage import AstroImage
 from ginga.canvas.types.layer import DrawingCanvas
 from ginga.qtw.QtHelp import QtCore, QtGui
+from ginga.util import grc
 
 from pypeit import PypeItDataModelError, PypeItError, __version__ as pypeit_version
 from pypeit.slittrace import SlitTraceSet
@@ -260,6 +264,11 @@ class QLView(GingaPlugin.LocalPlugin):
         self._trace_paths: Dict[str, Dict[int, dict]] = {}
         self._trace_timers: Dict[str, object] = {}
         self._trace_last_exten: Dict[str, Optional[int]] = {}
+
+        # Running "Show 2D" displays (pypeit_show_2dspec processes), keyed by
+        # the reduction ID, with "_coadd2d" appended for the coadded spec2d;
+        # see show_spec2d_cb
+        self._spec2d_procs: Dict[str, dict] = {}
 
         # Configuration dict read from the currently rendered calibration dir.
         # Keys are PypeIt configuration_key names (e.g. "filter1", "decker");
@@ -1094,7 +1103,8 @@ class QLView(GingaPlugin.LocalPlugin):
         # timer.
         coadd2d = self.coadd2d_box.get_state()
         self._make_reduction_row(
-            redux_id, slit_key, raw_path, now.strftime("%H:%M:%S"), coadd2d=coadd2d
+            redux_id, slit_key, raw_path, now.strftime("%H:%M:%S"), coadd2d=coadd2d,
+            det_label=det_label, run_dir=run_dir
         )
         self._register_reduction_timer(
             redux_id, raw_path, run_dir, slit_key, log_path, coadd2d=coadd2d
@@ -1269,6 +1279,10 @@ class QLView(GingaPlugin.LocalPlugin):
                 self._set_reduction_status(timer_key, "done", f"Reduced {slit_key}")
                 control["coadd_path"] = coadd_path
                 control["btn_coadd2d"].set_enabled(True)
+                coadd_spec2d = self.file_backend.glob(run_dir, "*/science_coadd/spec2d*.fits*")
+                if coadd_spec2d:
+                    control["coadd_spec2d_path"] = coadd_spec2d[0]
+                    control["btn_coadd2d_2d"].set_enabled(True)
                 _stop_timer()
             else:
                 self.logger.info(
@@ -1291,6 +1305,11 @@ class QLView(GingaPlugin.LocalPlugin):
                 control["spec1d_path"] = spec1d_path
                 control["button"].set_enabled(True)
                 control["btn_traces"].set_enabled(True)
+                # The spec2d is written with the spec1d
+                spec2d_files = self.file_backend.glob(run_dir, "*/Science/spec2d*.fits*")
+                if spec2d_files:
+                    control["spec2d_path"] = spec2d_files[0]
+                    control["btn_2d"].set_enabled(True)
                 if coadd2d:
                     self._set_reduction_status(timer_key, "running", f"Coadd2D {slit_key}...")
                     if timer is not None:
@@ -1318,13 +1337,14 @@ class QLView(GingaPlugin.LocalPlugin):
 
     def _make_reduction_row(
         self, redux_id: str, slit_key: str, raw_path: str, start_time: str,
-        coadd2d: bool = False,
+        coadd2d: bool = False, det_label: str = "", run_dir: str = "",
     ) -> None:
         """Add a status row for one reduction to the top of the reductions list.
 
-        Displays the source filename, start time, a status label, a Show
-        button (initially disabled), an optional Show CoAdd2D button (when
-        coadd2d=True), and a Remove button.
+        Displays the source filename, start time, a status label, the Show
+        Traces, Show 2D, and Show buttons (initially disabled), the optional
+        Show CoAdd2D 2D and Show CoAdd2D buttons (when coadd2d=True), and a
+        Remove button.
 
         Parameters
         ----------
@@ -1337,7 +1357,13 @@ class QLView(GingaPlugin.LocalPlugin):
         start_time : str
             Start time to display.
         coadd2d : bool, optional
-            Whether to add a Show CoAdd2D button.
+            Whether to add the Show CoAdd2D 2D and Show CoAdd2D buttons.
+        det_label : str, optional
+            Detector or mosaic of the reduced slit (e.g. ``"DET01"``), passed
+            to ``pypeit_show_2dspec --det`` by "Show 2D".
+        run_dir : str, optional
+            The reduction's output directory, where the "Show 2D" logs are
+            written.
         """
         from ginga.gw import Widgets as GWidgets
 
@@ -1350,21 +1376,33 @@ class QLView(GingaPlugin.LocalPlugin):
         hbox_info.add_widget(GWidgets.Label(f"{filename}  |  started {start_time}"), stretch=1)
         vbox.add_widget(hbox_info, stretch=0)
 
-        # Bottom line: status label, Show Traces, Show, [Show CoAdd2D], Remove
+        # Bottom line: status label, Show Traces, Show 2D, Show,
+        # [Show CoAdd2D 2D, Show CoAdd2D], Remove
         hbox_controls = GWidgets.HBox()
         label = GWidgets.Label(f"Reducing {slit_key}...")
         btn_traces = GWidgets.Button("Show Traces")
         btn_traces.set_enabled(False)
+        btn_2d = GWidgets.Button("Show 2D")
+        btn_2d.set_enabled(False)
+        btn_2d.set_tooltip("Show the 2D reduction (spec2d) with pypeit_show_2dspec")
         btn_show = GWidgets.Button("Show")
         btn_show.set_enabled(False)
         btn_remove = GWidgets.Button("Remove")
 
         hbox_controls.add_widget(label, stretch=1)
         hbox_controls.add_widget(btn_traces, stretch=0)
+        hbox_controls.add_widget(btn_2d, stretch=0)
         hbox_controls.add_widget(btn_show, stretch=0)
 
         btn_coadd2d = None
+        btn_coadd2d_2d = None
         if coadd2d:
+            btn_coadd2d_2d = GWidgets.Button("Show CoAdd2D 2D")
+            btn_coadd2d_2d.set_enabled(False)
+            btn_coadd2d_2d.set_tooltip(
+                "Show the coadded 2D reduction (spec2d) with pypeit_show_2dspec"
+            )
+            hbox_controls.add_widget(btn_coadd2d_2d, stretch=0)
             btn_coadd2d = GWidgets.Button("Show CoAdd2D")
             btn_coadd2d.set_enabled(False)
             hbox_controls.add_widget(btn_coadd2d, stretch=0)
@@ -1416,9 +1454,15 @@ class QLView(GingaPlugin.LocalPlugin):
             "button": btn_show,
             "btn_traces": btn_traces,
             "btn_coadd2d": btn_coadd2d,
+            "btn_2d": btn_2d,
+            "btn_coadd2d_2d": btn_coadd2d_2d,
             "spec1d_found": False,
             "spec1d_path": None,
             "coadd_path": None,
+            "spec2d_path": None,
+            "coadd_spec2d_path": None,
+            "det_label": det_label,
+            "run_dir": run_dir,
             "vbox": vbox,
             "status": "running",
             "remove": _remove,
@@ -1440,6 +1484,13 @@ class QLView(GingaPlugin.LocalPlugin):
 
         btn_show.add_callback("activated", _show_spec1d)
         btn_traces.add_callback("activated", _show_traces)
+        btn_2d.add_callback(
+            "activated", lambda w: self.show_spec2d_cb(w, redux_id=redux_id, coadd=False)
+        )
+        if btn_coadd2d_2d is not None:
+            btn_coadd2d_2d.add_callback(
+                "activated", lambda w: self.show_spec2d_cb(w, redux_id=redux_id, coadd=True)
+            )
 
         if btn_coadd2d is not None:
             def _show_coadd2d(w):
@@ -1527,6 +1578,156 @@ class QLView(GingaPlugin.LocalPlugin):
         ch_name = f"Spec1D_{name}" if name else "Spec1D"
         self.fv.load_file(path, chname=ch_name)
         self.fv.start_local_plugin(ch_name, "Spec1dView")
+
+    def _rc_port(self) -> int:
+        """
+        Return the remote-control port of this Ginga viewer.
+
+        Read from the RC global plugin; if it is not loaded, Ginga's default
+        port (``grc.default_rc_port``, which Ginga sets from ``--rcport``) is
+        returned.
+        """
+        try:
+            return int(self.fv.gpmon.get_plugin("RC").port)
+        except Exception as exc:
+            self.logger.debug(f"Could not read the RC plugin port: {exc}")
+            return int(grc.default_rc_port)
+
+    @staticmethod
+    def spec2d_channel_names(det_label: str) -> List[str]:
+        """
+        Names of the channels ``pypeit_show_2dspec`` makes for one detector,
+        without a ``--prefix``.
+
+        Parameters
+        ----------
+        det_label : str
+            Detector or mosaic name, e.g. ``"DET01"``.
+
+        Returns
+        -------
+        list
+            E.g. ``["sciimg-DET01", "skysub-DET01", "sky_resid-DET01",
+            "resid-DET01"]``.
+        """
+        return [f"{name}-{det_label}" for name in ("sciimg", "skysub", "sky_resid", "resid")]
+
+    def show_spec2d_cb(self, w, *, redux_id: str, coadd: bool = False) -> None:
+        """
+        Button callback: show a reduction's spec2d with ``pypeit_show_2dspec``.
+
+        Runs ``pypeit_show_2dspec <spec2d> --no_clear --det <det> --port
+        <port>`` in a subprocess, without waiting for it, so that the images
+        (science, sky-subtracted, and residuals, with the slit edges and
+        object traces) appear in this Ginga window, through its
+        remote-control port.  The QuickLook and Spec1D channels are not
+        touched (``--no_clear``).
+
+        The 2D channels have no prefix, so each display replaces the last.
+        Because the script adds its slit and trace overlays without clearing
+        the channel canvases, any existing 2D channels of the detector (see
+        :meth:`spec2d_channel_names`) are deleted first, and the script
+        recreates them.
+
+        The script's output is written to ``show_2dspec.log`` (or
+        ``show_2dspec_coadd2d.log``) in the reduction directory.  The button
+        is disabled while the script runs; a failure is logged and shown in
+        the reduction's status text (see :meth:`_check_spec2d_display`).
+
+        Parameters
+        ----------
+        w : ginga widget
+            The button that fired the callback.
+        redux_id : str
+            Reduction ID.
+        coadd : bool, optional
+            Show the CoAdd2D spec2d instead of the spec2d of the frame.
+        """
+        control = self.reduction_control_elements.get(redux_id)
+        if control is None:
+            return
+        key = f"{redux_id}_coadd2d" if coadd else redux_id
+        if key in self._spec2d_procs:
+            self.logger.info(f"The 2D display of {key} is still starting.")
+            return
+        path = control["coadd_spec2d_path" if coadd else "spec2d_path"]
+        if path is None or not os.path.isfile(path):
+            self.logger.error(f"No spec2d file available to show for {key}.")
+            return
+        button = control["btn_coadd2d_2d" if coadd else "btn_2d"]
+        det_label = control["det_label"]
+
+        # Remove the previous 2D display, so that its overlays are not drawn
+        # under the new ones
+        existing = {name.lower(): name for name in self.fv.get_channel_names()}
+        for name in self.spec2d_channel_names(det_label):
+            if name.lower() in existing:
+                self.fv.delete_channel(existing[name.lower()])
+
+        script = Path(sys.executable).parent / "pypeit_show_2dspec"
+        if not script.is_file():
+            found = shutil.which("pypeit_show_2dspec")
+            script = None if found is None else Path(found)
+        if script is None:
+            self.logger.error("Could not find the pypeit_show_2dspec script.")
+            return
+        cmd = [
+            str(script), str(path), "--no_clear", "--det", det_label, "--port",
+            str(self._rc_port()), "--log_file", "None"
+        ]
+        run_dir = Path(control["run_dir"] or Path(path).parent)
+        log_path = run_dir / ("show_2dspec_coadd2d.log" if coadd else "show_2dspec.log")
+        self.logger.info("Showing the 2D reduction: {0}".format(" ".join(cmd)))
+        log_file = open(log_path, "w")
+        try:
+            proc = subprocess.Popen(
+                cmd, stdout=log_file, stderr=subprocess.STDOUT, cwd=str(run_dir)
+            )
+        except OSError as exc:
+            log_file.close()
+            self.logger.error(f"Could not run pypeit_show_2dspec: {exc}")
+            return
+        button.set_enabled(False)
+        timer = self.fitsimage.make_timer()
+        self._spec2d_procs[key] = dict(
+            proc=proc, log_file=log_file, log_path=log_path, button=button, timer=timer,
+            redux_id=redux_id
+        )
+        timer.add_callback("expired", lambda t: self._check_spec2d_display(key))
+        timer.set(1.0)
+
+    def _check_spec2d_display(self, key: str) -> None:
+        """
+        Timer callback: check whether a "Show 2D" display has finished.
+
+        While ``pypeit_show_2dspec`` runs, the timer is restarted.  When it
+        exits, its log is closed and the button re-enabled; a non-zero exit
+        status is logged as an error naming the log, and the reduction's
+        status text is set to "2D display failed".
+
+        Parameters
+        ----------
+        key : str
+            Key in ``self._spec2d_procs``.
+        """
+        item = self._spec2d_procs.get(key)
+        if item is None:
+            return
+        returncode = item["proc"].poll()
+        if returncode is None:
+            item["timer"].set(1.0)
+            return
+        self._spec2d_procs.pop(key)
+        item["log_file"].close()
+        item["button"].set_enabled(True)
+        if returncode != 0:
+            self.logger.error(
+                f"pypeit_show_2dspec failed for {key} (exit status {returncode}); "
+                f"see {item['log_path']}"
+            )
+            control = self.reduction_control_elements.get(item["redux_id"])
+            if control is not None:
+                control["label"].set_text("2D display failed")
 
     def show_traces_cb(
         self, w, *, redux_id: str, slit_key: str, spec1d_path: str,
@@ -2959,7 +3160,9 @@ class QLView(GingaPlugin.LocalPlugin):
             reductions[redux_id] = {
                 'status': control['status'], 'text': control['label'].get_text(),
                 'slit': control['slit_key'], 'raw_file': control['raw_path'],
-                'spec1d_path': control['spec1d_path'], 'coadd_path': control['coadd_path']
+                'spec1d_path': control['spec1d_path'], 'coadd_path': control['coadd_path'],
+                'spec2d_path': control['spec2d_path'],
+                'coadd_spec2d_path': control['coadd_spec2d_path']
             }
         return {
             'instrument': self.spectrograph.name,
@@ -3148,6 +3351,11 @@ class QLView(GingaPlugin.LocalPlugin):
         for timer in self._trace_timers.values():
             timer.cancel()
         self._trace_timers.clear()
+        # Running 2D displays finish on their own; only stop watching them
+        for item in self._spec2d_procs.values():
+            item["timer"].cancel()
+            item["log_file"].close()
+        self._spec2d_procs.clear()
         if self.slit_canvas is not None:
             try:
                 self.fitsimage.get_canvas().delete_object(self.slit_canvas)

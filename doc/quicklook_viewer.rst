@@ -194,15 +194,16 @@ The following describes a typical workflow for using the GUI.
       :alt: A reduction in progress in the reductions list
       :width: 40%
 
-      A reduction in progress.  The "Show Traces" and "Show" buttons are disabled
-      until the reduction finishes.
+      A reduction in progress.  The "Show Traces", "Show 2D" (not in this
+      figure), and "Show" buttons are disabled until the reduction finishes.
 
 #. Wait for the entry's status to change from "Reducing" to "Reduced" and its
    "Show" button to become enabled, indicating the reduction is complete. Press
-   the button to see the 1D spectra extracted. If "CoAdd2D" was checked, the
-   entry also has a "Show CoAdd2D" button for the coadded spectra. If the
-   reduction fails or runs longer than the reduction timeout, the entry is
-   marked as failed.
+   the button to see the 1D spectra extracted. Press "Show 2D" to see the 2D
+   reduction (see :ref:`qlview-show2d`). If "CoAdd2D" was checked, the entry
+   also has "Show CoAdd2D 2D" and "Show CoAdd2D" buttons for the coadded
+   results. If the reduction fails or runs longer than the reduction timeout,
+   the entry is marked as failed.
 
    .. figure:: figures/qlview_figures/qlview_reduced_buttons.png
       :alt: A completed reduction in the reductions list
@@ -249,6 +250,50 @@ The following describes a typical workflow for using the GUI.
       the frame that was reduced; open the matching raw frame first.
 #. When ready for the next file or slit to reduce, repeat these steps (using the
    same window).
+
+.. _qlview-show2d:
+
+Viewing the 2D Reduction
+------------------------
+
+"Show 2D" displays the reduction's ``spec2d`` file in the same Ginga window,
+exactly as :ref:`pypeit_show_2dspec` does: the science image, the
+sky-subtracted image, and the sky and full-model residuals, in the channels
+``sciimg-DET01``, ``skysub-DET01``, ``sky_resid-DET01``, and ``resid-DET01``
+(for a mosaic, ``MSC01``, etc.), with the slit edges and the object traces.
+The whole detector is shown, not only the reduced slit, and the images appear
+after a few seconds.  "Show CoAdd2D 2D" does the same for the coadded
+``spec2d`` file.
+
+The viewer runs
+
+.. code-block:: console
+
+    pypeit_show_2dspec <spec2d file> --no_clear --det DET01 --port <port>
+
+where ``<port>`` is the viewer's own remote-control port.  The script's output
+is written to ``show_2dspec.log`` (or ``show_2dspec_coadd2d.log``) in the
+reduction's directory; if the display fails, the entry's status reads "2D
+display failed" and the log says why.  Each display replaces the previous one:
+the four 2D channels of the detector are deleted first and recreated by the
+script.  The QuickLook and Spec1D channels are not touched.
+
+You can also run the script yourself on any ``spec2d`` file while the viewer
+is open:
+
+.. code-block:: console
+
+    pypeit_show_2dspec <spec2d file> --no_clear
+
+.. warning::
+   Without ``--no_clear``, ``pypeit_show_2dspec`` deletes **every** channel
+   in the Ginga window before drawing, including the QuickLook channel with
+   the viewer's panel and any Spec1D channels.  Restart the viewer with
+   ``pypeit_qlview`` if that happens.
+
+With the (experimental) remote backend, "Show", "Show 2D", and their CoAdd2D
+counterparts read the output files on the machine running the viewer, so the
+reduction directory must be on a shared file system.
 
 
 Launching the Viewer
@@ -548,7 +593,14 @@ Data Flow
    argument list and calls ``ReductionBackend.submit`` on a daemon thread.
    A Ginga timer (``_register_reduction_timer``) polls for output files
    every ``reduction_cadence`` seconds on the GUI thread, enabling and
-   wiring the "Show" button when the ``spec1d`` file appears.
+   wiring the "Show" button when the ``spec1d`` file appears, and the "Show
+   2D" button when the ``spec2d`` file appears.
+
+#. **2D display** — ``show_spec2d_cb`` deletes the detector's existing 2D
+   channels and runs ``pypeit_show_2dspec --no_clear --det <det> --port
+   <port>`` with ``subprocess.Popen``; a timer (``_check_spec2d_display``)
+   watches the process and reports a non-zero exit.  The port is read from
+   the RC plugin (``_rc_port``).
 
 #. **Trace overlay** — once reduction is complete, ``show_traces_cb``
    loads the ``SpecObjs`` from the ``spec1d`` file on a background thread

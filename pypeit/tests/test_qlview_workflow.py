@@ -1,7 +1,7 @@
 """
 Tests of the quicklook viewer's workflow logic: the AB-pair controls, the
 automatic selection of a single slit, the status report, the config file
-(``pypeit_qlview --config``), and the label font size.
+(``pypeit_qlview --config``), the label font size, and the "Show 2D" buttons.
 
 The plugin needs a running Ginga viewer, so these tests bind the QLView
 methods under test to small stand-in plugins.
@@ -252,11 +252,12 @@ def test_status_reports_state(qtbot, tmp_path):
         'DET01_175_120000': {
             'status': 'done', 'text': 'Done', 'slit': 'S175', 'raw_file': '/raw/b27.fits.gz',
             'spec1d_path': '/redux/DET01_175_120000/Science/spec1d_b27.fits',
-            'coadd_path': None
+            'coadd_path': None, 'spec2d_path': None, 'coadd_spec2d_path': None
         },
         'DET01_175_120500': {
             'status': 'running', 'text': 'Reducing S175...', 'slit': 'S175',
-            'raw_file': '/raw/b28.fits.gz', 'spec1d_path': None, 'coadd_path': None
+            'raw_file': '/raw/b28.fits.gz', 'spec1d_path': None, 'coadd_path': None,
+            'spec2d_path': None, 'coadd_spec2d_path': None
         }
     }, 'Each reduction should be reported with its status and output'
 
@@ -520,3 +521,226 @@ def test_set_label_fontsize_resizes_labels():
 
     assert not plugin.set_label_fontsize('tiny'), 'An invalid size should be rejected'
     assert plugin._rms_labels[0].fontsize == 16., 'An invalid size should not change the labels'
+
+
+# ---------------------------------------------------------------------------
+# "Show 2D"
+# ---------------------------------------------------------------------------
+
+class _Timer:
+    """Stand-in for a Ginga timer; the test fires it by hand."""
+    def __init__(self):
+        self.callbacks, self.delay, self.cancelled = [], None, False
+    def add_callback(self, name, cb): self.callbacks.append(cb)
+    def set(self, delay): self.delay = delay
+    def cancel(self): self.cancelled = True
+    def fire(self):
+        self.delay = None
+        for cb in self.callbacks:
+            cb(self)
+
+
+class _Viewer:
+    """Stand-in for the reference viewer: channels and the RC plugin port."""
+    def __init__(self, channels, port=12345):
+        self.channels, self.deleted = list(channels), []
+        rc = SimpleNamespace(port=port)
+        self.gpmon = SimpleNamespace(get_plugin=lambda name: rc)
+    def get_channel_names(self): return list(self.channels)
+    def delete_channel(self, chname):
+        self.deleted.append(chname)
+        self.channels.remove(chname)
+
+
+class _Proc:
+    """Stand-in for a subprocess.Popen object with a scripted exit status."""
+    def __init__(self, returncodes):
+        self.returncodes = list(returncodes)
+    def poll(self):
+        return self.returncodes.pop(0) if len(self.returncodes) > 1 else self.returncodes[0]
+
+
+def _spec2d_plugin(qtbot, monkeypatch, channels, returncodes=(0,)):
+    """
+    The status stand-in plugin plus the "Show 2D" logic.  ``subprocess.Popen``
+    is replaced; the commands run are recorded in ``plugin.popen``.
+    """
+    qlview = pytest.importorskip('pypeit.display.qlview.qlview')
+    from pypeit.display.qlview.backends import LocalFileBrowserBackend
+    Q = qlview.QLView
+    plugin = _status_plugin(qtbot)
+    for name in ['show_spec2d_cb', '_check_spec2d_display', '_rc_port',
+                 '_check_reduction_complete']:
+        setattr(type(plugin), name, getattr(Q, name))
+    type(plugin).spec2d_channel_names = staticmethod(Q.spec2d_channel_names)
+    plugin.fv = _Viewer(channels)
+    plugin.timers = []
+    def _make_timer():
+        plugin.timers.append(_Timer())
+        return plugin.timers[-1]
+    plugin.fitsimage = SimpleNamespace(make_timer=_make_timer)
+    plugin._spec2d_procs = {}
+    plugin.file_backend = LocalFileBrowserBackend()
+    plugin.reduction_timers, plugin.reduction_start_times = {}, {}
+    plugin.reduction_timeout, plugin.reduction_cadence = 300., 5.
+    plugin.popen = []
+    def _popen(cmd, stdout=None, stderr=None, cwd=None):
+        plugin.popen.append(dict(cmd=cmd, cwd=cwd, log=stdout.name))
+        return _Proc(returncodes)
+    monkeypatch.setattr(qlview.subprocess, 'Popen', _popen)
+    return plugin
+
+
+def _reduction(plugin, tmp_path, coadd2d=False):
+    """Make a finished reduction row with a spec1d and spec2d on disk."""
+    run_dir = tmp_path / 'DET01_175_120000'
+    science = run_dir / 'b27' / 'Science'
+    science.mkdir(parents=True)
+    (science / 'spec1d_b27.fits').write_text('')
+    (science / 'spec2d_b27.fits').write_text('')
+    if coadd2d:
+        coadd = run_dir / 'b27' / 'science_coadd'
+        coadd.mkdir()
+        (coadd / 'spec1d_b27_coadd.fits').write_text('')
+        (coadd / 'spec2d_b27_coadd.fits').write_text('')
+    plugin._make_reduction_row(
+        run_dir.name, 'S175', '/raw/b27.fits.gz', '12:00:00', coadd2d=coadd2d,
+        det_label='DET01', run_dir=str(run_dir)
+    )
+    return run_dir
+
+
+def test_show_2d_enabled_with_spec2d(qtbot, monkeypatch, tmp_path):
+    plugin = _spec2d_plugin(qtbot, monkeypatch, [])
+    run_dir = _reduction(plugin, tmp_path, coadd2d=True)
+    control = plugin.reduction_control_elements[run_dir.name]
+    assert not control['btn_2d'].get_widget().isEnabled() \
+            and not control['btn_coadd2d_2d'].get_widget().isEnabled(), \
+            'The 2D buttons should be disabled until the reduction finishes'
+
+    log_path = str(run_dir / 'DET01_175.log')
+    # Phase 1 finds the spec1d and spec2d; phase 2 the coadded files
+    for _ in range(2):
+        plugin._check_reduction_complete(run_dir.name, str(run_dir), 'S175', log_path,
+                                         coadd2d=True)
+    assert control['btn_2d'].get_widget().isEnabled() \
+            and control['btn_coadd2d_2d'].get_widget().isEnabled(), \
+            'The 2D buttons should be enabled once their spec2d files exist'
+    status = plugin.status()['reductions'][run_dir.name]
+    assert status['spec2d_path'] == str(run_dir / 'b27' / 'Science' / 'spec2d_b27.fits') \
+            and status['coadd_spec2d_path'] \
+                == str(run_dir / 'b27' / 'science_coadd' / 'spec2d_b27_coadd.fits'), \
+            'The status should report both spec2d files'
+
+
+def test_show_2d_command(qtbot, monkeypatch, tmp_path):
+    channels = ['QuickLook', 'Spec1D_DET01_175_120000', 'sciimg-DET01', 'resid-DET01',
+                'sciimg-DET02']
+    plugin = _spec2d_plugin(qtbot, monkeypatch, channels)
+    run_dir = _reduction(plugin, tmp_path)
+    control = plugin.reduction_control_elements[run_dir.name]
+    control['spec2d_path'] = str(run_dir / 'b27' / 'Science' / 'spec2d_b27.fits')
+    control['btn_2d'].set_enabled(True)
+
+    plugin.show_spec2d_cb(None, redux_id=run_dir.name)
+    assert plugin.fv.deleted == ['sciimg-DET01', 'resid-DET01'], \
+            'Only the existing 2D channels of the detector should be deleted first'
+    assert len(plugin.popen) == 1, 'pypeit_show_2dspec should be run once'
+    cmd = plugin.popen[0]['cmd']
+    assert Path(cmd[0]).name == 'pypeit_show_2dspec' \
+            and cmd[1:] == [control['spec2d_path'], '--no_clear', '--det', 'DET01', '--port',
+                            '12345', '--log_file', 'None'], \
+            'The script should show the whole detector in this viewer, without clearing ' \
+            'its channels'
+    assert plugin.popen[0]['cwd'] == str(run_dir) \
+            and plugin.popen[0]['log'] == str(run_dir / 'show_2dspec.log'), \
+            'The script should run in the reduction directory and log there'
+    assert not control['btn_2d'].get_widget().isEnabled(), \
+            'The button should be disabled while the script runs'
+
+    plugin.show_spec2d_cb(None, redux_id=run_dir.name)
+    assert len(plugin.popen) == 1, 'A second press while the script runs should do nothing'
+
+
+@pytest.mark.parametrize('returncodes, failed', [((None, 0), False), ((None, 1), True)])
+def test_show_2d_exit(qtbot, monkeypatch, tmp_path, returncodes, failed):
+    plugin = _spec2d_plugin(qtbot, monkeypatch, [], returncodes=returncodes)
+    run_dir = _reduction(plugin, tmp_path)
+    control = plugin.reduction_control_elements[run_dir.name]
+    control['spec2d_path'] = str(run_dir / 'b27' / 'Science' / 'spec2d_b27.fits')
+    plugin._set_reduction_status(run_dir.name, 'done', 'Reduced S175')
+
+    plugin.show_spec2d_cb(None, redux_id=run_dir.name)
+    timer = plugin.timers[-1]
+    timer.fire()
+    assert timer.delay is not None and run_dir.name in plugin._spec2d_procs, \
+            'The display should be watched while the script runs'
+    timer.fire()
+    assert run_dir.name not in plugin._spec2d_procs, 'A finished display should be forgotten'
+    assert control['btn_2d'].get_widget().isEnabled(), \
+            'The button should be enabled again when the script exits'
+    expected = '2D display failed' if failed else 'Reduced S175'
+    assert control['label'].get_text() == expected, \
+            'A failed display should be shown in the status text, and a good one not'
+
+
+def test_show_2d_coadd(qtbot, monkeypatch, tmp_path):
+    plugin = _spec2d_plugin(qtbot, monkeypatch, [])
+    run_dir = _reduction(plugin, tmp_path, coadd2d=True)
+    control = plugin.reduction_control_elements[run_dir.name]
+    control['coadd_spec2d_path'] = str(run_dir / 'b27' / 'science_coadd' / 'spec2d_b27_coadd.fits')
+    plugin.show_spec2d_cb(None, redux_id=run_dir.name, coadd=True)
+    assert plugin.popen[0]['cmd'][1] == control['coadd_spec2d_path'] \
+            and plugin.popen[0]['log'] == str(run_dir / 'show_2dspec_coadd2d.log'), \
+            'Show CoAdd2D 2D should show the coadded spec2d, with its own log'
+    assert f'{run_dir.name}_coadd2d' in plugin._spec2d_procs, \
+            'The coadded display should be watched separately'
+
+
+def test_show_2d_missing_file(qtbot, monkeypatch, tmp_path):
+    plugin = _spec2d_plugin(qtbot, monkeypatch, ['sciimg-DET01'])
+    run_dir = _reduction(plugin, tmp_path)
+    plugin.reduction_control_elements[run_dir.name]['spec2d_path'] = str(tmp_path / 'no.fits')
+    plugin.show_spec2d_cb(None, redux_id=run_dir.name)
+    assert plugin.popen == [] and plugin.fv.deleted == [], \
+            'Nothing should be run or deleted if the spec2d file is missing'
+
+
+def test_show_2dspec_port(monkeypatch):
+    from pypeit.display import display
+    from pypeit.scripts.show_2dspec import Show2DSpec
+    args = Show2DSpec.get_parser().parse_args(['spec2d.fits', '--port', '9123'])
+    assert args.port == 9123, 'pypeit_show_2dspec should accept --port'
+    assert Show2DSpec.get_parser().parse_args(['spec2d.fits']).port is None, \
+            'The port should default to Ginga\'s default (None)'
+
+    class _Stop(Exception):
+        pass
+    ports = []
+    def _connect(port=None, **kwargs):
+        ports.append(port)
+        raise _Stop
+    monkeypatch.setattr(display, 'connect_to_ginga', _connect)
+    with pytest.raises(_Stop):
+        display.show_image(np.zeros((2, 2)), port=9123)
+    assert ports == [9123], 'show_image should connect to the requested port'
+
+
+def test_connect_to_ginga_default_port(monkeypatch):
+    from pypeit.display import display
+    from ginga.util import grc
+
+    class _Stop(Exception):
+        pass
+    ports = []
+    def _client(host, port):
+        ports.append(port)
+        raise _Stop
+    monkeypatch.setattr(display.grc, 'RemoteClient', _client)
+    monkeypatch.setattr(grc, 'default_rc_port', 9555)
+    for port in [None, 9123]:
+        with pytest.raises(_Stop):
+            display.connect_to_ginga(port=port)
+    assert ports == [9555, 9123], \
+            'connect_to_ginga should use Ginga\'s default port, read when called, if no ' \
+            'port is given'
