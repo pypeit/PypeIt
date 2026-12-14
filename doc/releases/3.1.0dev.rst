@@ -249,6 +249,27 @@ Instrument-specific Updates
   pointings below the horizon (e.g., calibrations taken with the telescope
   parked).  The exposure start is taken from ``DATE-OBS``, which matches the
   shutter opening and the ``LST`` card, rather than ``MJD-OBS``.
+- GTC/MAAT: ``pypeit_setup`` now identifies MAAT frames by their observing
+  mode (``OBSMODE``), and selects the calibrations of each setup:
+
+  - ``arc,tilt``: the most recent arc of each lamp.
+  - ``pixelflat``: the internal lamp flats with the exposure time of the most
+    recent one.
+  - ``illumflat``: the dome flats, selected in the same way.
+  - ``trace``: a single twilight flat, or the dome flats if there are none.
+
+  Biases are typed whatever their mask.  All other frames taken through the
+  MAAT mask, including standard stars and sky frames, are typed ``science``,
+  whatever their exposure time.  Frames taken with other masks or in
+  ``OsirisDark`` mode are not typed.  See :doc:`../spectrographs/gtc_osiris`.
+- GTC/OSIRIS+: The parallactic angle is now also computed (at the exposure
+  midpoint) for ``gtc_osiris_plus``.  For both ``gtc_osiris_plus`` and
+  ``gtc_maat``, the ``PARANGLE`` card of a spec2d header is never read; this
+  card is 0 in spec2d files written by earlier versions.  Arcs and flats are
+  now identified by an ``OBJECT`` card that contains ``ArcLamp`` or
+  ``SpectralFlat`` (e.g. ``ICMSpectralFlat``), rather than one that starts with
+  ``ArcLamp`` or equals ``SpectralFlat``.  These frames, and frames whose
+  ``OBJECT`` contains ``Bias``, are not typed as ``science`` or ``standard``.
 - Keck/LRIS: the traced slit edges of long-slit observations are now refined
   to the steepest flux gradient (``refine_edges = True``), since the spatial
   flexure of such frames (with one slit edge on each detector) is measured
@@ -319,6 +340,13 @@ Under-the-hood Improvements
 Bug Fixes
 ---------
 
+- ``pypeit_setup``: Frames assigned only the ``standard`` type no longer lose
+  it (and are left untyped) when another frame, assigned both the ``science``
+  and ``standard`` types, is found to be a standard star.  Only the frames
+  assigned both types are now resolved (see
+  :func:`~pypeit.spectrographs.spectrograph.Spectrograph.vet_assigned_ftypes`).
+  For example, short GTC/OSIRIS+ acquisition images of a standard star were
+  left untyped.
 - MMT/Binospec IFU: Fixed the spatial scale of the fiber positions, which was 3
   times too large.  This changes the dimensions and WCS of all Binospec IFU
   datacubes, the fiber coordinates used by ``pypeit_binospec_ifu_extract``, and

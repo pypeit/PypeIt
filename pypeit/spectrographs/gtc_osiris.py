@@ -170,6 +170,9 @@ class GTCOSIRISPlusSpectrograph(spectrograph.Spectrograph):
         self.meta['dichroic'] = dict(ext=0, card='FILTER1')
         self.meta['instrument'] = dict(ext=0, card='INSTRUME')
         self.meta['slitwid'] = dict(card=None, compound=True)
+        # The raw headers do not record the parallactic angle; it is computed
+        # (see compound_meta)
+        self.meta['parangle'] = dict(card=None, compound=True, required=False)
 
     def compound_meta(self, headarr, meta_key):
         """
@@ -211,18 +214,12 @@ class GTCOSIRISPlusSpectrograph(spectrograph.Spectrograph):
                 log.info("The default relative humidity will be assumed: 20 %")
                 return 20.0
         elif meta_key == 'parangle':
-            try:
-                para = headarr[0]['PARANGLE']
-                parb = self.compute_parangle(headarr, obstime=Time(headarr[0]['DATE-OBS']))
-                print(para, parb, (para-parb), (para-parb)*180/np.pi, (para-parb)/parb)
-                return headarr[0]['PARANGLE']  # Must be expressed in radians
-            except KeyError:
-                # The OSIRIS headers do not record the parallactic angle, so
-                # compute it (in radians) at the midpoint of the exposure.
-                # The exposure start is taken from DATE-OBS, which matches the
-                # shutter opening (OPENTIME) and the LST card; MJD-OBS is
-                # ~36 s later than both.
-                return self.compute_parangle(headarr, obstime=Time(headarr[0]['DATE-OBS']))
+            # The raw OSIRIS headers do not record the parallactic angle, so
+            # compute it (in radians) at the midpoint of the exposure.  The
+            # exposure start is taken from DATE-OBS, which matches the shutter
+            # opening (OPENTIME) and the LST card; MJD-OBS is ~36 s later than
+            # both.
+            return self.compute_parangle(headarr, obstime=Time(headarr[0]['DATE-OBS']))
         elif meta_key == 'obstime':
             return Time(headarr[0]['DATE-OBS'])
         elif meta_key == 'gain':
@@ -302,17 +299,18 @@ class GTCOSIRISPlusSpectrograph(spectrograph.Spectrograph):
             exposures in ``fitstbl`` that are ``ftype`` type frames.
         """
         good_exp = framematch.check_frame_exptime(fitstbl['exptime'], exprng)
+        target = np.char.lower(fitstbl['target'])
+        is_arc = np.char.find(target, 'arclamp') != -1
+        is_flat = np.char.find(target, 'spectralflat') != -1
         if ftype in ['science', 'standard']:
-            return good_exp & \
-                   (np.logical_not(np.core.defchararray.find(np.char.lower(fitstbl['target']),'arclamp')!=-1)) & \
-                   (np.logical_not(np.core.defchararray.find(np.char.lower(fitstbl['target']),'spectralflat')!=-1)) & \
-                   (np.logical_not(np.core.defchararray.find(np.char.lower(fitstbl['target']),'bias')!=-1))
+            is_bias = np.char.find(target, 'bias') != -1
+            return good_exp & np.logical_not(is_arc | is_flat | is_bias)
         if ftype in ['arc', 'tilt']:
-            return good_exp & (np.core.defchararray.find(np.char.lower(fitstbl['target']),'arclamp')!=-1)
+            return good_exp & is_arc
         if ftype in ['pixelflat', 'trace', 'illumflat']:
-            return good_exp & (np.core.defchararray.find(np.char.lower(fitstbl['target']),'spectralflat')!=-1)
+            return good_exp & is_flat
         if ftype == 'bias':
-            return good_exp & (np.char.lower(fitstbl['target']) == 'bias')
+            return good_exp & (target == 'bias')
 
         log.debug('Cannot determine if frames are of type {0}.'.format(ftype))
         return np.zeros(len(fitstbl), dtype=bool)
@@ -593,6 +591,30 @@ class GTCOSIRISPlusSpectrograph(spectrograph.Spectrograph):
         return wave, counts, counts_ivar, gpm, log10_blaze_function_out
 
 
+def _most_recent_per_group(indx, mjd, group):
+    """
+    Select the most recent frame of each group of frames.
+
+    Args:
+        indx (`numpy.ndarray`_):
+            Indices of the frames to select from.
+        mjd (`numpy.ndarray`_):
+            MJD of the start of each frame (all frames, not only those
+            selected by ``indx``).
+        group (`numpy.ndarray`_):
+            The group to which each frame belongs (all frames, not only those
+            selected by ``indx``); e.g., the name of the arc lamp.
+
+    Returns:
+        `numpy.ndarray`_: Indices of the most recent frame of each group.
+    """
+    # Sort from the most to the least recent frame, so that the first frame of
+    # each group is the most recent one
+    srt = indx[np.argsort(mjd[indx], kind='stable')[::-1]]
+    _, first = np.unique(group[srt], return_index=True)
+    return srt[first]
+
+
 class GTCMAATSpectrograph(GTCOSIRISPlusSpectrograph):
     pypeline = 'SlicerIFU'
     name = 'gtc_maat'
@@ -607,7 +629,6 @@ class GTCMAATSpectrograph(GTCOSIRISPlusSpectrograph):
         self.meta['pressure'] = dict(card=None, compound=True, required=False)
         self.meta['temperature'] = dict(card=None, compound=True, required=False)
         self.meta['humidity'] = dict(card=None, compound=True, required=False)
-        self.meta['parangle'] = dict(card=None, compound=True, required=False)
 
     def compound_meta(self, headarr, meta_key):
         """
@@ -648,6 +669,9 @@ class GTCMAATSpectrograph(GTCOSIRISPlusSpectrograph):
         par['scienceframe']['process']['spat_flexure_method'] = "skip"  # don't correct for spatial flexure - varying spatial illumination profile could throw this correction off. Also, there's no way to do astrometric correction if we can't correct for spatial flexure of the contbars frames
         par['scienceframe']['process']['use_biasimage'] = False
         par['scienceframe']['process']['use_darkimage'] = False
+        # Science frames are identified by their observing mode, whatever
+        # their exposure time; see check_frame_type
+        par['scienceframe']['exprng'] = [None, None]
 
         # Perform some illumination corrections.
         par['calibrations']['flatfield']['slit_illum_finecorr'] = True
@@ -714,6 +738,153 @@ class GTCMAATSpectrograph(GTCOSIRISPlusSpectrograph):
         par['sensfunc']['UVIS']['extinct_correct'] = False  # This must be False - the extinction correction is performed when making the datacube
 
         return par
+
+    def check_frame_type(self, ftype, fitstbl, exprng=None):
+        """
+        Check for frames of the provided type.
+
+        MAAT frames are identified by their observing mode (the ``OBSMODE``
+        card, held by the ``idname`` metadata):
+
+            - ``bias``: as for OSIRIS+ (``OBJECT`` is ``Bias``), whatever the
+              mask, because biases are matched to the other frames by their
+              binning.
+            - ``arc``, ``tilt``: ``OsirisCalibrationLamp`` frames.
+            - ``pixelflat``: ``OsirisSpectralFlat`` frames (internal lamp
+              flats) with ``OBJECT`` set to ``SpectralFlat``.  Acquisition
+              images are sometimes taken in this mode with the lamps off.
+            - ``illumflat``: ``OsirisDomeFlat`` frames.
+            - ``trace``: ``OsirisSkyFlat`` (twilight) and ``OsirisDomeFlat``
+              frames.
+            - ``science``: all other frames, including standard stars and
+              dedicated sky frames, whatever their exposure time.
+
+        All frames other than biases must have been taken through the MAAT
+        mask (``MASKNAME``).  Frames taken in ``OsirisDark`` mode, which is
+        also used for manual test exposures, are never typed, and ``standard``
+        frames are never assigned.  :func:`vet_assigned_ftypes` then selects
+        the calibration frames to use for each configuration.
+
+        Args:
+            ftype (:obj:`str`):
+                Type of frame to check. Must be a valid frame type; see
+                frame-type :ref:`frame_type_defs`.
+            fitstbl (`astropy.table.Table`_):
+                The table with the metadata for one or more frames to check.
+            exprng (:obj:`list`, optional):
+                Range in the allowed exposure time for a frame of type
+                ``ftype``. See
+                :func:`pypeit.core.framematch.check_frame_exptime`.
+
+        Returns:
+            `numpy.ndarray`_: Boolean array with the flags selecting the
+            exposures in ``fitstbl`` that are ``ftype`` type frames.
+        """
+        if ftype == 'bias':
+            return super().check_frame_type(ftype, fitstbl, exprng=exprng)
+        good_exp = (
+            framematch.check_frame_exptime(fitstbl['exptime'], exprng)
+            & (fitstbl['decker'] == 'MAAT')
+        )
+        mode = fitstbl['idname']
+        if ftype in ['arc', 'tilt']:
+            return good_exp & (mode == 'OsirisCalibrationLamp')
+        if ftype == 'pixelflat':
+            is_flat = np.char.find(np.char.lower(fitstbl['target']), 'spectralflat') != -1
+            return good_exp & (mode == 'OsirisSpectralFlat') & is_flat
+        if ftype == 'illumflat':
+            return good_exp & (mode == 'OsirisDomeFlat')
+        if ftype == 'trace':
+            return good_exp & np.isin(mode, ['OsirisSkyFlat', 'OsirisDomeFlat'])
+        if ftype == 'science':
+            calib_modes = [
+                'OsirisBias', 'OsirisDark', 'OsirisCalibrationLamp', 'OsirisSpectralFlat',
+                'OsirisDomeFlat', 'OsirisSkyFlat'
+            ]
+            return good_exp & np.logical_not(np.isin(mode, calib_modes))
+
+        log.debug(f'Cannot determine if frames are of type {ftype}.')
+        return np.zeros(len(fitstbl), dtype=bool)
+
+    def vet_assigned_ftypes(self, type_bits, fitstbl):
+        """
+        Select the calibration frames to use for each MAAT configuration.
+
+        NOTE: this function should only be called when running
+        ``pypeit_setup``, in order to not overwrite any user-provided frame
+        types.
+
+        The frames typed by :func:`check_frame_type` are vetted separately for
+        each instrument configuration (see :func:`configuration_keys`):
+
+            - ``arc``, ``tilt``: one frame per arc-lamp composition (the
+              ``OBJECT`` card; e.g. ``ArcLamp_Ne``), the most recent one,
+              because a repeated arc is normally a retake.
+            - ``pixelflat``, ``illumflat``: the frames with the same exposure
+              time as the most recent frame of that type.  Frames with
+              different exposure times are combined without scaling, and a
+              sequence repeated with another exposure time is normally a
+              retake (e.g. of saturated or faint frames) or follows a test
+              sequence.
+            - ``trace``: a single twilight flat, the one with the longest
+              exposure time (the earliest of these, if there are several).  If
+              there are no twilight flats, the ``illumflat`` frames are used.
+
+        Args:
+            type_bits (`numpy.ndarray`_):
+                Array with the frame types assigned to each frame.  It is
+                modified in place.
+            fitstbl (:class:`~pypeit.metadata.PypeItMetaData`):
+                The class holding the metadata for all the frames.
+
+        Returns:
+            `numpy.ndarray`_: The updated frame types.
+        """
+        type_bits = super().vet_assigned_ftypes(type_bits, fitstbl)
+        bitmask = fitstbl.type_bitmask
+        mjd = np.asarray(fitstbl['mjd'], dtype=float)
+        exptime = np.asarray(fitstbl['exptime'], dtype=float)
+        target = np.asarray(fitstbl['target']).astype(str)
+        mode = np.asarray(fitstbl['idname']).astype(str)
+        # The configurations are only assigned after the frames are typed, so
+        # group the frames by the values of the configuration keys
+        config = np.array([
+            '|'.join(values) for values in
+            zip(*[np.asarray(fitstbl[key]).astype(str) for key in self.configuration_keys()])
+        ])
+        is_arc = (
+            bitmask.flagged(type_bits, flag='arc') | bitmask.flagged(type_bits, flag='tilt')
+        )
+        for setup in np.unique(config):
+            in_setup = config == setup
+
+            # Arcs: the most recent frame of each lamp composition
+            arcs = np.where(in_setup & is_arc)[0]
+            keep = _most_recent_per_group(arcs, mjd, target)
+            drop = np.setdiff1d(arcs, keep)
+            type_bits[drop] = bitmask.turn_off(type_bits[drop], flag=['arc', 'tilt'])
+
+            # Flats: the frames with the exposure time of the most recent frame
+            for ftype in ['pixelflat', 'illumflat']:
+                flats = np.where(in_setup & bitmask.flagged(type_bits, flag=ftype))[0]
+                if len(flats) == 0:
+                    continue
+                latest = flats[np.argmax(mjd[flats])]
+                drop = flats[np.logical_not(np.isclose(exptime[flats], exptime[latest]))]
+                type_bits[drop] = bitmask.turn_off(type_bits[drop], flag=ftype)
+
+            # Trace: a single twilight flat, or the illumination flats
+            traces = np.where(in_setup & bitmask.flagged(type_bits, flag='trace'))[0]
+            sky = traces[mode[traces] == 'OsirisSkyFlat']
+            if len(sky) > 0:
+                longest = sky[exptime[sky] == np.max(exptime[sky])]
+                keep = longest[[np.argmin(mjd[longest])]]
+            else:
+                keep = traces[bitmask.flagged(type_bits[traces], flag='illumflat')]
+            drop = np.setdiff1d(traces, keep)
+            type_bits[drop] = bitmask.turn_off(type_bits[drop], flag='trace')
+
+        return type_bits
 
     def get_wcs(self, hdr, slits, platescale, wave0, dwv, spatial_scale=None):
         """

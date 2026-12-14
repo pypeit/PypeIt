@@ -2326,16 +2326,13 @@ class Spectrograph:
                         standard.get_archive_standard(ra, dec, tol=10., check=True)
                     )
 
+            # Of the frames assigned both types, turn off the science flag for those that are
+            # found to be standard stars, and the standard flag for the others.  Frames assigned
+            # only one of the two types are left unchanged.
             foundstd = indx & is_std
-            # turn off the science flag for frames that are found to be standard stars and
-            # turn off the standard flag for frames that are not
-            if np.any(foundstd):
-                type_bits[foundstd] = fitstbl.type_bitmask.turn_off(type_bits[foundstd], flag='science')
-                type_bits[np.logical_not(foundstd)] = \
-                    fitstbl.type_bitmask.turn_off(type_bits[np.logical_not(foundstd)], flag='standard')
-            else:
-                # if no standard stars are found, turn off the standard flag for all frames
-                type_bits[indx] = fitstbl.type_bitmask.turn_off(type_bits[indx], flag='standard')
+            notstd = indx & np.logical_not(is_std)
+            type_bits[foundstd] = fitstbl.type_bitmask.turn_off(type_bits[foundstd], flag='science')
+            type_bits[notstd] = fitstbl.type_bitmask.turn_off(type_bits[notstd], flag='standard')
 
         return type_bits
 

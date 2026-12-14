@@ -121,6 +121,25 @@ def test_gtc_maat_parangle():
                                exptime=hdr['EXPTIME']), abs=1e-12)
 
 
+def test_gtc_parangle_card_ignored():
+    # Header cards from a GTC/MAAT frame (0006652087, 2026-10-28)
+    hdr = fits.Header()
+    hdr['RA'] = '21:51:15.193'
+    hdr['DEC'] = '28:50:04.634'
+    hdr['DATE-OBS'] = '2026-10-28T21:15:03.011'
+    hdr['MJD-OBS'] = 61341.8858732278
+    hdr['EXPTIME'] = 100.
+    q = load_spectrograph('gtc_maat').get_meta_value([hdr], 'parangle')
+    # The raw headers have no PARANGLE card; it is only found in spec2d
+    # headers, where it was written by PypeIt (as 0 by older versions).  Both
+    # OSIRIS+ and MAAT always compute the angle.
+    hdr['PARANGLE'] = 0.
+    for name in ['gtc_maat', 'gtc_osiris_plus']:
+        spec = load_spectrograph(name)
+        assert spec.get_meta_value([hdr], 'parangle') == pytest.approx(q, abs=1e-12), \
+            f'{name} should compute the parallactic angle, not read the PARANGLE card'
+
+
 def test_gtc_maat_airmass():
     # Header cards from a GTC/MAAT frame (0006652087, 2026-10-28)
     hdr = fits.Header()

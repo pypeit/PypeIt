@@ -58,3 +58,62 @@ parameter to ~4.0
 .. TODO: May want to test this again once the new overlap parameter in the
 .. EdgeTracePar is available.
 
+Parallactic angle
++++++++++++++++++
+
+The OSIRIS+ headers do not record the parallactic angle, so ``gtc_osiris_plus``
+and ``gtc_maat`` compute it at the midpoint of each exposure, from the
+``RA``, ``DEC``, ``DATE-OBS`` and ``EXPTIME`` cards.  ``DATE-OBS`` matches the
+opening of the shutter; ``MJD-OBS`` is about 36 seconds later.  The angle at
+the start of the exposure agrees with the one implied by the rotator cards
+(``ROTANG`` and ``IPA``) to better than 0.1 degrees.  For long exposures, the
+angle at the midpoint can differ from the start value by several degrees.
+
+``gtc_maat`` uses this angle to correct the differential atmospheric
+refraction when building datacubes.  The ``PARANGLE`` card of the spec2d
+headers is not read back (it was 0 in spec2d files written by earlier
+versions of PypeIt); the angle is always recomputed from the header.
+
+GTC/MAAT
+========
+
+MAAT is the image-slicer IFU of GTC/OSIRIS+.  Use ``spectrograph =
+gtc_maat``.
+
+Frame typing
+++++++++++++
+
+:ref:`pypeit_setup` identifies MAAT frames by their observing mode (the
+``OBSMODE`` card, listed as ``idname`` in the :ref:`pypeit_file`).  It then
+selects the calibrations to use for each setup:
+
+- ``bias``: the bias frames, whatever the mask.  These are optional, because
+  the bias level is well measured by the overscan.
+- ``arc,tilt``: one ``OsirisCalibrationLamp`` frame for each lamp (the
+  ``OBJECT`` card; e.g. ``ArcLamp_Ne``), the most recent one.  A repeated arc
+  is normally a retake.
+- ``pixelflat``: the internal lamp flats (``OsirisSpectralFlat``), which pass
+  through MAAT and have the most counts.  Only the frames with the same
+  exposure time as the most recent one are used.  Flats with different
+  exposure times are combined without scaling, and a sequence repeated with
+  another exposure time is normally a retake (e.g. of saturated frames), or
+  follows a test sequence.
+- ``illumflat``: the dome flats (``OsirisDomeFlat``), selected in the same way.
+- ``trace``: a single twilight flat (``OsirisSkyFlat``), the one with the
+  longest exposure time (the earliest of these, if several have the same
+  exposure time).  If a setup has no twilight flats, the dome flats are used.
+- ``science``: all other frames, including standard stars and dedicated sky
+  frames, whatever their exposure time.  No frame is typed ``standard``.
+
+All frames other than biases must have been taken through the MAAT mask
+(``MASKNAME = MAAT``).  Two kinds of frame are not typed, and are commented
+out in the :ref:`pypeit_file`:
+
+- frames taken in ``OsirisDark`` mode, which is also used for manual test
+  exposures;
+- frames taken with any other mask, e.g. throughput measurements through a
+  long slit.
+
+Check the selected frames before running the reduction.  In particular, the
+twilight flat should be bright but not saturated.
+
