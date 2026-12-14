@@ -124,7 +124,7 @@ import os
 import threading
 import time
 from pathlib import Path
-from typing import Dict, Optional, Tuple
+from typing import Dict, List, Optional, Tuple
 
 import numpy as np
 from astropy.io import fits
@@ -238,6 +238,13 @@ class QLView(GingaPlugin.LocalPlugin):
         self.reduction_start_times: Dict[str, float] = {}
         self.reduction_timeout: float = 300.0  # 5 minutes
         self.reduction_cadence: float = 5.0
+        # Font size, in points, of the text drawn on the image (slit labels
+        # and wavelength-RMS lines; the object-trace names are 2 pt smaller).
+        # See set_label_fontsize.
+        self.label_fontsize: float = 10.
+        # The wavelength-RMS text objects on the slit canvas, kept so that
+        # their font size can be changed
+        self._rms_labels: List[object] = []
         # Per-reduction state, keyed by the reduction ID (the name of its
         # output directory; see reduce_slit_cb).
         self.reduction_control_elements: Dict[str, dict] = {}
@@ -406,8 +413,8 @@ class QLView(GingaPlugin.LocalPlugin):
         loaded by :meth:`load_config` (e.g. with ``pypeit_qlview --config``).
 
         Serialises the active raw path, reduced calibrations path, redux
-        output path, file-filter flags, and reduction timeout to a
-        :mod:`configparser` INI file.  Template keys (``*_path_template``)
+        output path, file-filter flags, reduction timeout, and label font
+        size to a :mod:`configparser` INI file.  Template keys (``*_path_template``)
         are intentionally omitted so that the saved file always uses plain
         absolute paths; template expansion occurs only when reading the file
         at startup.
@@ -442,6 +449,7 @@ class QLView(GingaPlugin.LocalPlugin):
             "reduced_show_nonfits": str(self.reduced_filter_nonfits),
             "reduced_show_dirs": str(self.reduced_filter_dirs),
             "reduction_timeout": str(self.reduction_timeout),
+            "label_fontsize": str(self.label_fontsize),
         }
         config_file.parent.mkdir(parents=True, exist_ok=True)
         with open(config_file, "w") as f:
@@ -500,6 +508,15 @@ class QLView(GingaPlugin.LocalPlugin):
         reduction_form.addRow("Reduction Timeout (s):", timeout_edit)
         reduction_group.setLayout(reduction_form)
         outer.addWidget(reduction_group)
+
+        # ── Display ──────────────────────────────────────────────────────────
+        display_group = QtGui.QGroupBox("Display")
+        display_form = QtGui.QFormLayout()
+        fontsize_edit = QtGui.QLineEdit(str(self.label_fontsize))
+        fontsize_edit.setPlaceholderText("Size of the slit, RMS, and trace labels")
+        display_form.addRow("Label Font Size (pt):", fontsize_edit)
+        display_group.setLayout(display_form)
+        outer.addWidget(display_group)
 
         # ── File Filters ──────────────────────────────────────────────────────
         filters_group = QtGui.QGroupBox("File Filters")
@@ -609,6 +626,9 @@ class QLView(GingaPlugin.LocalPlugin):
                 f"Invalid timeout value {timeout_edit.text()!r}; "
                 f"keeping current value of {self.reduction_timeout}s"
             )
+
+        # ── Apply display settings ───────────────────────────────────────────
+        self.set_label_fontsize(fontsize_edit.text())
 
         # ── Apply file filters ────────────────────────────────────────────────
         self.raw_filter_fits = raw_fits_cb.isChecked()
@@ -1605,7 +1625,8 @@ class QLView(GingaPlugin.LocalPlugin):
             name = sobj.NAME or str(i)
             lbl = self.dc.Text(
                 float(trace[mid]) + x_offset, float(mid), name,
-                color="orange", fontsize=8, rot_deg=90,
+                color="orange", fontsize=self._trace_fontsize(self.label_fontsize),
+                rot_deg=90,
             )
             canvas.add(lbl, redraw=False)
             paths[i] = {"path": path, "label": lbl}
@@ -1654,6 +1675,66 @@ class QLView(GingaPlugin.LocalPlugin):
         timer = self._trace_timers.get(redux_id)
         if timer is not None:
             timer.set(0.5)
+
+    @staticmethod
+    def _trace_fontsize(label_fontsize: float) -> float:
+        """
+        Font size of the object-trace names: 2 pt smaller than the other
+        labels, and at least 6 pt.
+        """
+        return max(6., label_fontsize - 2.)
+
+    def set_label_fontsize(self, value, source: Optional[str] = None) -> bool:
+        """
+        Set the font size of the text drawn on the image.
+
+        The size applies to the slit labels and the wavelength-RMS lines; the
+        object-trace names are 2 pt smaller (at least 6 pt).  Labels already
+        drawn are resized, and new labels use the new size.  Called by
+        :meth:`load_config` (``label_fontsize`` key) and by the Settings
+        dialog.
+
+        Parameters
+        ----------
+        value : float or str
+            The new size, in points.  A string is converted to a float.
+        source : str, optional
+            Where *value* came from (e.g. the config file), for the warning
+            issued if it is invalid.
+
+        Returns
+        -------
+        bool
+            True if the size was set; False if *value* is not a positive
+            number, in which case a warning is logged and the current size is
+            kept.
+        """
+        try:
+            fontsize = float(value)
+        except (TypeError, ValueError):
+            fontsize = None
+        if fontsize is None or not np.isfinite(fontsize) or fontsize <= 0:
+            where = "" if source is None else f" in {source}"
+            self.logger.warning(
+                f"Invalid label font size {value!r}{where}; "
+                f"keeping current value of {self.label_fontsize} pt"
+            )
+            return False
+        self.label_fontsize = fontsize
+
+        # Resize the labels already drawn
+        if self.slit_canvas is not None:
+            for txt in self._rms_labels:
+                txt.fontsize = fontsize
+            self.overlay.set_fontsize(fontsize, self.slit_canvas)
+        trace_fontsize = self._trace_fontsize(fontsize)
+        for redux_id, paths in self._trace_paths.items():
+            for item in paths.values():
+                item["label"].fontsize = trace_fontsize
+            canvas = self._trace_canvases.get(redux_id)
+            if canvas is not None:
+                canvas.update_canvas(whence=3)
+        return True
 
     def show_labels_box_cb(self, w, val):
         """Checkbox callback: toggle slit-label text visibility on the canvas.
@@ -2229,11 +2310,14 @@ class QLView(GingaPlugin.LocalPlugin):
             self.logger.warning("slit_canvas not initialised; cannot display slit overlay.")
             return
         self.slit_canvas.delete_all_objects()
+        self._rms_labels = []
         # The previously selected slit belongs to the old overlay
         self.state.active_slit_key = None
         show_labels = self.show_labels_box.get_state()
-        slit_polys = self.overlay.build(slitsets, self.slit_canvas,
-                                        slit_names=slit_names, show_labels=show_labels)
+        slit_polys = self.overlay.build(
+            slitsets, self.slit_canvas, slit_names=slit_names, show_labels=show_labels,
+            fontsize=self.label_fontsize
+        )
         self.state.slit_polys = slit_polys
         self.logger.info(f"Built {len(slit_polys)} slit polygons.")
 
@@ -2384,7 +2468,9 @@ class QLView(GingaPlugin.LocalPlugin):
             nspec = waveimg.shape[0]
             # Place labels in the top-left corner of the image, stacked vertically
             x_pos = 5.0
-            line_height = max(12.0, nspec * 0.012)
+            # Scaled with the font size, so that larger labels do not overlap
+            # at the default zoom
+            line_height = max(12.0, nspec * 0.012) * self.label_fontsize / 10.
             y_start = line_height
             for i, (spat_id, rms) in enumerate(rms_data):
                 rms_str = f"{rms:.3f}" if rms is not None else "N/A"
@@ -2392,9 +2478,10 @@ class QLView(GingaPlugin.LocalPlugin):
                 y_pos = y_start + i * line_height
                 txt = self.dc.Text(
                     x_pos, y_pos, label,
-                    color="cyan", fontsize=10,
+                    color="cyan", fontsize=self.label_fontsize,
                 )
                 self.slit_canvas.add(txt, redraw=False)
+                self._rms_labels.append(txt)
             self.slit_canvas.update_canvas(whence=3)
 
     def raw_button_cb(self, w):
@@ -2822,6 +2909,7 @@ class QLView(GingaPlugin.LocalPlugin):
                 )
                 if self.slit_canvas is not None:
                     self.slit_canvas.delete_all_objects()
+                self._rms_labels = []
                 self.state.slittracesets = None
                 self.state.slit_polys = {}
                 self.slit_list_box.clear()
@@ -2921,8 +3009,9 @@ class QLView(GingaPlugin.LocalPlugin):
         """Read a config file and apply its paths and settings.
 
         Seeds the raw-data path, reduced-calibrations path, reduction output
-        path, file-filter flags, and reduction timeout, then browses both
-        file trees to the new paths.  Template keys (``raw_path_template``,
+        path, file-filter flags, reduction timeout, and label font size (see
+        :meth:`set_label_fontsize`), then browses both file trees to the new
+        paths.  Template keys (``raw_path_template``,
         ``reduced_path_template``, ``redux_path_template``) take precedence
         over their plain counterparts and support ``strftime``-style format
         codes, expanded via :meth:`_expand_path`.  If the file does not exist,
@@ -2997,6 +3086,8 @@ class QLView(GingaPlugin.LocalPlugin):
                     f"Invalid reduction_timeout {raw_val!r} in {config_file}; "
                     f"keeping current value of {self.reduction_timeout}s"
                 )
+            if "label_fontsize" in defaults:
+                self.set_label_fontsize(defaults["label_fontsize"], source=str(config_file))
             self.logger.info(f"Loaded config from {config_file}")
 
         self.state.redux_path = redux_path

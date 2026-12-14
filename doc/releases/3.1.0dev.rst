@@ -35,6 +35,10 @@ Functionality/Performance Improvements and Additions
   dither position (all supported instruments except MOSFIRE); B frames can
   still be entered by hand.  Added ``QLView.status()``, which reports the
   viewer's state for tests and remote control.
+- Quicklook viewer: the font size of the text drawn on the image (slit labels,
+  wavelength RMS lines, and object names) can now be set with
+  ``label_fontsize`` in the config file or "Label Font Size (pt)" in the
+  Settings dialog.
 - For fixed-format echelle spectrographs that do not provide archived order
   widths, ``[calibrations][[slitedges]] add_missed_orders`` now predicts the
   width of each missed order from a fit to the widths of the matched orders.

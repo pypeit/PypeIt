@@ -875,6 +875,7 @@ def test_save_default_config(tmp_path, monkeypatch):
         raw_filter_fits = raw_filter_dirs = reduced_filter_dirs = True
         raw_filter_nonfits = reduced_filter_fits = reduced_filter_nonfits = False
         reduction_timeout = 600.0
+        label_fontsize = 12.
         def __init__(self):
             # The active config file, set in QLView.__init__
             self.config_file = qlview.CONFIG_FILE
@@ -888,3 +889,4 @@ def test_save_default_config(tmp_path, monkeypatch):
     assert config['DEFAULT']['redux_path'] == '/data/redux'
     assert config['DEFAULT']['raw_path'] == '/data/raw'
     assert config['DEFAULT']['reduced_path'] == '/data/reduced'
+    assert config['DEFAULT']['label_fontsize'] == '12.0', 'The label font size should be saved'

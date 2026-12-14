@@ -1,7 +1,7 @@
 """
 Tests of the quicklook viewer's workflow logic: the AB-pair controls, the
-automatic selection of a single slit, the status report, and the config file
-(``pypeit_qlview --config``).
+automatic selection of a single slit, the status report, the config file
+(``pypeit_qlview --config``), and the label font size.
 
 The plugin needs a running Ginga viewer, so these tests bind the QLView
 methods under test to small stand-in plugins.
@@ -11,11 +11,13 @@ import os
 os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
 
 import configparser
+from types import SimpleNamespace
 import json
 import logging
 from pathlib import Path
 
 import ginga.toolkit
+import numpy as np
 import pytest
 
 # Choose the Ginga GUI toolkit before importing the viewer's widgets; see
@@ -109,7 +111,7 @@ class _Overlay:
     """Stand-in for SlitOverlay that records the highlighted slits."""
     def __init__(self, keys):
         self.keys, self.active = keys, []
-    def build(self, slitsets, canvas, slit_names=None, show_labels=False):
+    def build(self, slitsets, canvas, slit_names=None, show_labels=False, fontsize=10.):
         return {key: object() for key in self.keys}
     def activate(self, key, canvas): self.active.append(key)
     def deactivate(self, key, canvas): self.active.remove(key)
@@ -146,6 +148,8 @@ def _render_plugin(qtbot, monkeypatch, slit_keys):
             qtbot.addWidget(self.slit_list_box.get_widget())
             self._slit_combo_keys = []
             self._rendered_cal_config = {}
+            self.label_fontsize = 10.
+            self._rms_labels = []
         def _current_calib_dirs(self): return ('/cal/shane_kast_blue_A',
                                                '/cal/shane_kast_blue_A/Calibrations')
         def open_slits_files(self, path): return {'01': object()}
@@ -269,9 +273,14 @@ def _config_plugin():
     class _Plugin:
         load_config = Q.load_config
         create_config_cb = Q.create_config_cb
+        set_label_fontsize = Q.set_label_fontsize
+        _trace_fontsize = staticmethod(Q._trace_fontsize)
         _expand_path = staticmethod(Q._expand_path)
         logger = _LOGGER
         def __init__(self):
+            self.label_fontsize = 10.
+            self.slit_canvas = None
+            self._rms_labels, self._trace_paths, self._trace_canvases = [], {}, {}
             self.state = QLViewState()
             self.config_file = qlview.CONFIG_FILE
             self.raw_text_entry, self.reduced_text_entry = _Widget(), _Widget()
@@ -401,3 +410,113 @@ def test_launch_qlview_config(monkeypatch, config, expected):
     display.launch_qlview(config=config)
     assert shell.calls == expected, \
             'The config file should be loaded after the plugin has started'
+
+
+# --- Label font size ---
+
+def test_load_config_label_fontsize(tmp_path):
+    config_file = tmp_path / 'kast.cfg'
+    _write_config(config_file, raw_path=str(tmp_path), reduced_path=str(tmp_path),
+                  label_fontsize='14')
+    plugin = _config_plugin()
+    plugin.load_config(str(config_file))
+    assert plugin.label_fontsize == 14., 'The label font size should be read'
+
+    _write_config(config_file, raw_path=str(tmp_path), reduced_path=str(tmp_path))
+    plugin.load_config(str(config_file))
+    assert plugin.label_fontsize == 14., 'A missing label_fontsize should keep the current size'
+
+
+@pytest.mark.parametrize('value', ['big', '0', '-3', 'nan', ''])
+def test_load_config_label_fontsize_invalid(tmp_path, caplog, value):
+    config_file = tmp_path / 'kast.cfg'
+    _write_config(config_file, raw_path=str(tmp_path), reduced_path=str(tmp_path),
+                  label_fontsize=value)
+    plugin = _config_plugin()
+    with caplog.at_level(logging.WARNING):
+        plugin.load_config(str(config_file))
+    assert plugin.label_fontsize == 10., f'An invalid size ({value!r}) should be ignored'
+    assert 'Invalid label font size' in caplog.text and str(config_file) in caplog.text, \
+            'An invalid size should be reported with the config file'
+
+
+def test_save_label_fontsize(tmp_path):
+    config_file = tmp_path / 'kast.cfg'
+    _write_config(config_file, raw_path=str(tmp_path), reduced_path=str(tmp_path))
+    plugin = _config_plugin()
+    plugin.load_config(str(config_file))
+    assert plugin.set_label_fontsize('12.5'), 'A valid size should be accepted'
+    plugin.create_config_cb(None)
+    config = configparser.ConfigParser(interpolation=None)
+    config.read(config_file)
+    assert config['DEFAULT']['label_fontsize'] == '12.5', \
+            '"Save Default Config" should write the label font size'
+
+
+class _TextCanvas:
+    """A stand-in canvas that records what is added and redrawn."""
+    def __init__(self):
+        self.objects, self.redraws = [], 0
+    def add(self, obj, redraw=True):
+        self.objects.append(obj)
+    def has_object(self, obj):
+        return any(o is obj for o in self.objects)
+    def delete_object(self, obj, redraw=True):
+        self.objects = [o for o in self.objects if o is not obj]
+    def update_canvas(self, whence=0):
+        self.redraws += 1
+
+
+def _slittrace(spat_ids, nspec=100):
+    """A stand-in SlitTraceSet with vertical slits 20 pixels wide."""
+    left = np.tile(np.array(spat_ids, dtype=float) - 10., (nspec, 1))
+    return SimpleNamespace(
+        spat_id=np.array(spat_ids), left_init=left, right_init=left + 20., nspec=nspec,
+        nspat=max(spat_ids) + 20
+    )
+
+
+def test_slit_overlay_fontsize():
+    from pypeit.display.qlview.slit_overlay import SlitOverlay
+    canvas = _TextCanvas()
+    overlay = SlitOverlay(None)
+    overlay.build({'01': _slittrace([50, 120])}, canvas, show_labels=False, fontsize=14.)
+    assert sorted(overlay.slit_labels) == ['S120', 'S50'], 'Each slit should get a label'
+    assert all(label.fontsize == 14. for label in overlay.slit_labels.values()), \
+            'The slit labels should use the requested size'
+
+    overlay.set_fontsize(18., canvas)
+    assert all(label.fontsize == 18. for label in overlay.slit_labels.values()), \
+            'set_fontsize should resize the labels, including hidden ones'
+    assert canvas.redraws > 0, 'set_fontsize should redraw the canvas'
+
+
+def test_trace_fontsize():
+    qlview = pytest.importorskip('pypeit.display.qlview.qlview')
+    assert qlview.QLView._trace_fontsize(10.) == 8., \
+            'The trace names should be 2 pt smaller than the other labels'
+    assert qlview.QLView._trace_fontsize(7.) == 6., 'The trace names should be at least 6 pt'
+
+
+def test_set_label_fontsize_resizes_labels():
+    from ginga.canvas.types.basic import Text
+    from pypeit.display.qlview.slit_overlay import SlitOverlay
+    plugin = _config_plugin()
+    plugin.slit_canvas = _TextCanvas()
+    plugin.overlay = SlitOverlay(None)
+    plugin.overlay.build({'01': _slittrace([50])}, plugin.slit_canvas, show_labels=True)
+    plugin._rms_labels = [Text(5., 12., 'RMS', fontsize=10.)]
+    trace_canvas = _TextCanvas()
+    plugin._trace_canvases = {'run1': trace_canvas}
+    plugin._trace_paths = {'run1': {0: {'path': None, 'label': Text(0., 0., 'obj', fontsize=8.)}}}
+
+    assert plugin.set_label_fontsize(16.), 'A valid size should be accepted'
+    assert plugin.label_fontsize == 16., 'The new size should be kept for new labels'
+    assert plugin.overlay.slit_labels['S50'].fontsize == 16., 'The slit label should be resized'
+    assert plugin._rms_labels[0].fontsize == 16., 'The RMS line should be resized'
+    assert plugin._trace_paths['run1'][0]['label'].fontsize == 14., \
+            'The trace name should be resized to 2 pt smaller'
+    assert trace_canvas.redraws > 0, 'The trace canvas should be redrawn'
+
+    assert not plugin.set_label_fontsize('tiny'), 'An invalid size should be rejected'
+    assert plugin._rms_labels[0].fontsize == 16., 'An invalid size should not change the labels'

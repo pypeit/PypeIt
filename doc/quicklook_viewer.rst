@@ -275,7 +275,8 @@ information, which can be stored in a file for the next time that the GUI is run
 Primarily, it tells the GUI where the default locations for the raw data
 (``raw_path``), calibrations (``reduced_path``), and extracted products
 (``redux_path``) should be.  It also stores the file filters for the "Raw Data"
-and "Reduced Calibrations" tables and the reduction timeout.  The backend and
+and "Reduced Calibrations" tables, the reduction timeout, and the font size of
+the labels drawn on the image (``label_fontsize``, in points).  The backend and
 poll cadence are set in the Settings dialog only, and are not saved.
 
 This file is stored in ``~/.pypeit/quicklook.cfg``, unless another file is
@@ -294,6 +295,7 @@ given with ``pypeit_qlview --config <file>``.  It looks like this:
     reduced_show_nonfits = False
     reduced_show_dirs = True
     reduction_timeout = 600.0
+    label_fontsize = 10.0
 
 To create a config file, open the GUI and click "Save Default Config." This will
 take the current status of the GUI and populate the configuration keys to match.
@@ -389,12 +391,26 @@ Poll Cadence (s)
 Reduction Timeout (s)
     How long, in seconds, a reduction may run before it is marked as failed.
 
+Label Font Size (pt)
+    The font size, in points, of the text drawn on the image: the slit
+    labels and the wavelength RMS lines (default: 10).  The object names
+    drawn by "Show Traces" are 2 points smaller, and at least 6 points.
+    Labels already on the image are resized when you click "OK".  The size
+    does not change when you zoom, so large sizes can run off the image when
+    zoomed out.
+
 File Filters
     Whether FITS files, non-FITS files, and directories are listed in the
     "Raw Data" and "Reduced Calibrations" tables.
 
-The reduction path, reduction timeout, and file filters can be saved for
-future sessions with "Save Default Config" (see :ref:`qlview-config`).
+The reduction path, reduction timeout, label font size, and file filters can
+be saved for future sessions with "Save Default Config" (see
+:ref:`qlview-config`).
+
+The font of the panel itself (buttons, tables, and status text) follows the
+Qt defaults and is not set by the viewer.  To enlarge the whole window, start
+the viewer with Qt's scale factor, e.g.
+``QT_SCALE_FACTOR=1.25 pypeit_qlview``.
 
 
 .. _qlview-troubleshooting:
