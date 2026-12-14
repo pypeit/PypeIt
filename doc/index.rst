@@ -113,6 +113,7 @@ PypeIt BibTeX Entries
    scripts
    bitmasks
    Quicklook Viewer <quicklook_viewer>
+   Spec1D Viewer <spec1d_viewer>
    Reduction State <state>
    bspline
 

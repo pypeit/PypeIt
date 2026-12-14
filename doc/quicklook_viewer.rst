@@ -67,6 +67,8 @@ types first, use :ref:`pypeit_setup` to write a PypeIt file for the
 calibration frames, edit it, and process it with ``run_pypeit -c`` (see
 :ref:`run-pypeit`).
 
+.. _qlview-workflow:
+
 Typical Workflow
 ================
 
@@ -216,7 +218,9 @@ The following describes a typical workflow for using the GUI.
       extracted from LRIS red slit S1706.
 
 #. In the Spec1D viewer, you can inspect all the object spectra that were
-   extracted. Select objects using the "Extension" drop down. If you swap back to
+   extracted. Select objects using the "Extension" drop down.  (See
+   :doc:`spec1d_viewer` for all of its controls, including the line lists,
+   smoothing, and line fitting.) If you swap back to
    the QUICKLOOK tab and press "Show Traces" in the reduction's entry, the
    locations of each object will be drawn onto the raw image. You can then
    iterate through the Spec1D viewer until you find the object you wish to
