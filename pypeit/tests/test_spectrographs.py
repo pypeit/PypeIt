@@ -407,7 +407,12 @@ def test_jwst_nirspec_dithoff_meta():
 def test_jwst_nirspec_check_import_requirements(monkeypatch):
     from pypeit.spectrographs import jwst_nirspec
     spec = load_spectrograph('jwst_nirspec')
-    spec.check_import_requirements()
+    # stdatamodels is an optional dependency that the test environments do not
+    # necessarily install, so both cases are simulated
+    # stdatamodels installed: no error
+    with monkeypatch.context() as m:
+        m.setattr(jwst_nirspec, 'datamodels', object())
+        spec.check_import_requirements()
     # stdatamodels missing: error
     with monkeypatch.context() as m:
         m.setattr(jwst_nirspec, 'datamodels', None)
