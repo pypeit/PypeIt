@@ -94,7 +94,7 @@ Data flow
    argument list and calls ``ReductionBackend.submit`` on a daemon thread.
    A Ginga timer (``_register_reduction_timer``) polls for output files
    every ``reduction_cadence`` seconds on the GUI thread, enabling and
-   wiring the "Show" button when the ``spec1d`` file appears.
+   wiring the "Show 1D" button when the ``spec1d`` file appears.
 
 6. **Trace overlay** — once reduction is complete, ``show_traces_cb``
    loads the ``SpecObjs`` from the ``spec1d`` file on a background thread
@@ -1210,7 +1210,7 @@ class QLView(GingaPlugin.LocalPlugin):
         - **Phase 2** (coadd2d only) — once ``spec1d_found`` is set, glob
           for ``*/science_coadd/spec1d*.fits*``.
 
-        On success the relevant "Show" / "Show CoAdd2D" button is enabled.
+        On success the relevant "Show 1D" / "Show CoAdd2D" button is enabled.
         On timeout or logged exception the row label is set to an error
         string and the timer is cancelled.
 
@@ -1342,7 +1342,7 @@ class QLView(GingaPlugin.LocalPlugin):
         """Add a status row for one reduction to the top of the reductions list.
 
         Displays the source filename, start time, a status label, the Show
-        Traces, Show 2D, and Show buttons (initially disabled), the optional
+        Traces, Show 2D, and Show 1D buttons (initially disabled), the optional
         Show CoAdd2D 2D and Show CoAdd2D buttons (when coadd2d=True), and a
         Remove button.
 
@@ -1385,7 +1385,7 @@ class QLView(GingaPlugin.LocalPlugin):
         btn_2d = GWidgets.Button("Show 2D")
         btn_2d.set_enabled(False)
         btn_2d.set_tooltip("Show the 2D reduction (spec2d) with pypeit_show_2dspec")
-        btn_show = GWidgets.Button("Show")
+        btn_show = GWidgets.Button("Show 1D")
         btn_show.set_enabled(False)
         btn_remove = GWidgets.Button("Remove")
 
@@ -1555,7 +1555,7 @@ class QLView(GingaPlugin.LocalPlugin):
         immediately starts the ``Spec1dView`` Ginga plugin on that channel so
         the user can inspect extracted spectra interactively.
 
-        Called both by the "Show" button in a reduction status row (regular
+        Called both by the "Show 1D" button in a reduction status row (regular
         spec1d) and by the "Show CoAdd2D" button (coadded spec1d), with the
         *name* suffixed with ``"_coadd2d"`` in the latter case.
 

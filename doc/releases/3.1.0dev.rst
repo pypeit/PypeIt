@@ -38,7 +38,8 @@ Functionality/Performance Improvements and Additions
 - Quicklook viewer: each finished reduction has a new "Show 2D" button (and
   "Show CoAdd2D 2D" for CoAdd2D runs), which displays the ``spec2d`` file in
   the same Ginga window with ``pypeit_show_2dspec``, leaving the QuickLook
-  and Spec1D channels in place.
+  and Spec1D channels in place.  The button that shows the extracted spectra
+  is renamed from "Show" to "Show 1D".
 - Quicklook viewer: the font size of the text drawn on the image (slit labels,
   wavelength RMS lines, and object names) can now be set with
   ``label_fontsize`` in the config file or "Label Font Size (pt)" in the

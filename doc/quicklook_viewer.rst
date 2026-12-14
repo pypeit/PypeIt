@@ -195,10 +195,10 @@ The following describes a typical workflow for using the GUI.
       :width: 40%
 
       A reduction in progress.  The "Show Traces", "Show 2D" (not in this
-      figure), and "Show" buttons are disabled until the reduction finishes.
+      figure), and "Show 1D" buttons are disabled until the reduction finishes.
 
 #. Wait for the entry's status to change from "Reducing" to "Reduced" and its
-   "Show" button to become enabled, indicating the reduction is complete. Press
+   "Show 1D" button to become enabled, indicating the reduction is complete. Press
    the button to see the 1D spectra extracted. Press "Show 2D" to see the 2D
    reduction (see :ref:`qlview-show2d`). If "CoAdd2D" was checked, the entry
    also has "Show CoAdd2D 2D" and "Show CoAdd2D" buttons for the coadded
@@ -209,7 +209,7 @@ The following describes a typical workflow for using the GUI.
       :alt: A completed reduction in the reductions list
       :width: 40%
 
-      A completed reduction, with the "Show Traces" and "Show" buttons enabled.
+      A completed reduction, with the "Show Traces" and "Show 1D" buttons enabled.
 
    .. figure:: figures/qlview_figures/qlview_spec1D_LRISR.png
       :alt: Spec1dView showing an extracted spectrum
@@ -291,7 +291,7 @@ is open:
    the viewer's panel and any Spec1D channels.  Restart the viewer with
    ``pypeit_qlview`` if that happens.
 
-With the (experimental) remote backend, "Show", "Show 2D", and their CoAdd2D
+With the (experimental) remote backend, "Show 1D", "Show 2D", and their CoAdd2D
 counterparts read the output files on the machine running the viewer, so the
 reduction directory must be on a shared file system.
 
@@ -593,7 +593,7 @@ Data Flow
    argument list and calls ``ReductionBackend.submit`` on a daemon thread.
    A Ginga timer (``_register_reduction_timer``) polls for output files
    every ``reduction_cadence`` seconds on the GUI thread, enabling and
-   wiring the "Show" button when the ``spec1d`` file appears, and the "Show
+   wiring the "Show 1D" button when the ``spec1d`` file appears, and the "Show
    2D" button when the ``spec2d`` file appears.
 
 #. **2D display** — ``show_spec2d_cb`` deletes the detector's existing 2D

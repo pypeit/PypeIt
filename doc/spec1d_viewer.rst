@@ -43,7 +43,7 @@ Opening the Viewer
 From the quicklook viewer
 -------------------------
 
-When a quicklook reduction finishes, press the "Show" button in its entry in
+When a quicklook reduction finishes, press the "Show 1D" button in its entry in
 the quicklook viewer's reduction list (see :ref:`qlview-workflow`).  The
 ``spec1d`` file opens in a new channel named ``Spec1D_<reduction>``, with the
 Spec1D viewer started on it.  Each reduction gets its own channel, so several
