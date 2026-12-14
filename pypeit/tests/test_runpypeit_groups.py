@@ -9,20 +9,48 @@ from pypeit import PypeItError, dataPaths
 from pypeit import calibrations
 from pypeit import outputfiles
 from pypeit import pypeit
+from pypeit import qaWriter
 from pypeit.scripts.run_pypeit import RunPypeIt
 from pypeit.metadata import PypeItMetaData
 from pypeit.spectrographs.util import load_spectrograph
 from pypeit.tests import tstutils
 
 
+@pytest.mark.parametrize('calib_only', [True, False])
+@pytest.mark.parametrize('option', ['--calib_groups', '-g'])
 @pytest.mark.parametrize(
     'selection,expected',
-    [('20', [20]), ('8:11', [8, 9, 10]), ('10,8:10,9,13', [8, 9, 10, 13])]
+    [(None, None), ('20', [20]), ('8:11', [8, 9, 10]), ('10,8:10,9,13', [8, 9, 10, 13])]
 )
-def test_calib_groups_argument(selection, expected):
-    args = RunPypeIt.parse_args(['test.pypeit', '-c', '--calib_groups', selection])
-    assert args.calib_groups == expected, \
-        'IDs and half-open ranges should expand into sorted unique group IDs.'
+def test_calib_groups_execution(monkeypatch, calib_only, option, selection, expected):
+    arguments = ['test.pypeit']
+    if calib_only:
+        arguments.append('-c')
+    if selection is not None:
+        arguments.extend([option, selection])
+    args = RunPypeIt.parse_args(arguments)
+    assert args.calib_groups == selection, 'Argument parsing should retain the raw selection.'
+
+    runner = object.__new__(pypeit.PypeIt)
+    calls = []
+    constructor_arguments = {}
+
+    def record_constructor(pypeit_file, **kwargs):
+        constructor_arguments.update(kwargs)
+        return runner
+
+    monkeypatch.setattr(pypeit.PypeIt, 'calib_all', lambda self: calls.append('calib'))
+    monkeypatch.setattr(pypeit.PypeIt, 'reduce_all', lambda self: calls.append('reduce'))
+    monkeypatch.setattr(pypeit.PypeIt, 'build_qa', lambda self: calls.append('qa'))
+    monkeypatch.setattr(pypeit, 'PypeIt', record_constructor)
+    monkeypatch.setattr(RunPypeIt, 'init_log', lambda args: None)
+    monkeypatch.setattr(qaWriter, 'flush', lambda: None)
+
+    assert RunPypeIt.main(args) == 0, 'Both reduction modes should complete successfully.'
+    assert constructor_arguments['calib_groups'] == expected, \
+        'Execution should expand the selection before constructing the pipeline.'
+    assert calls == ['calib' if calib_only else 'reduce', 'qa'], \
+        'Execution should run the requested reduction mode and build QA.'
 
 
 def test_calib_groups_rejects_hyphenated_option():
@@ -33,9 +61,14 @@ def test_calib_groups_rejects_hyphenated_option():
 @pytest.mark.parametrize(
     'selection', ['', '8-10', '10:8', '8:8', '8:', ':10', '8,,10', '-1', 'None', 'all']
 )
-def test_calib_groups_argument_rejects_invalid(selection):
-    with pytest.raises(SystemExit):
-        RunPypeIt.parse_args(['test.pypeit', '--calib_groups', selection])
+def test_calib_groups_execution_rejects_invalid(monkeypatch, selection):
+    args = RunPypeIt.parse_args(['test.pypeit', '--calib_groups', selection])
+    monkeypatch.setattr(
+        pypeit, 'PypeIt',
+        lambda *args, **kwargs: pytest.fail('Invalid selections must fail before pipeline creation.')
+    )
+    with pytest.raises(PypeItError, match='calibration group'):
+        RunPypeIt.main(args)
 
 
 def test_select_calib_groups():

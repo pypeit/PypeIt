@@ -64,7 +64,9 @@ Script Changes
 - Added ``run_pypeit --calib_groups`` to process selected calibration groups
   without editing the input PypeIt file. The option accepts comma-separated IDs
   and half-open ranges such as ``8:11,13`` and applies to calibration-only and
-  full reductions. When selecting groups, calibration checks and automatic
+  full reductions. Selections are expanded and validated before pipeline
+  initialization; invalid selections raise :class:`~pypeit.PypeItError`.
+  When selecting groups, calibration checks and automatic
   standard-star trace selection are restricted to those groups. The existing
   ``std_spec1d`` parameter can supply a previously reduced standard spectrum
   independently of the selection; see :ref:`findobjpar`.
