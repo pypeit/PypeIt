@@ -69,6 +69,9 @@ Testing
 
 - Added a unit test for 1D position matching when the measured positions are
   shifted relative to the nominal positions.
+- Moved the development-suite unit tests that need no development-suite data
+  into PypeIt: the mosaic transform, the detector map and DEIMOS camera
+  distortion, the ``Telluric`` model, and ``pypeit_show_arxiv``.
 
 
 Under-the-hood Improvements
