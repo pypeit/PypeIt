@@ -71,7 +71,8 @@ Testing
   shifted relative to the nominal positions.
 - Moved the development-suite unit tests that need no development-suite data
   into PypeIt: the mosaic transform, the detector map and DEIMOS camera
-  distortion, the ``Telluric`` model, and ``pypeit_show_arxiv``.
+  distortion, the ``Telluric`` model, ``pypeit_show_arxiv``, and the setup GUI's
+  parameter model and log window.
 
 
 Under-the-hood Improvements
