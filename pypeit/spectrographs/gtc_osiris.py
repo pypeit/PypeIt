@@ -212,7 +212,10 @@ class GTCOSIRISPlusSpectrograph(spectrograph.Spectrograph):
                 return 20.0
         elif meta_key == 'parangle':
             try:
-                return headarr[0]['PARANG']  # Must be expressed in radians
+                para = headarr[0]['PARANGLE']
+                parb = self.compute_parangle(headarr, obstime=Time(headarr[0]['DATE-OBS']))
+                print(para, parb, (para-parb), (para-parb)*180/np.pi, (para-parb)/parb)
+                return headarr[0]['PARANGLE']  # Must be expressed in radians
             except KeyError:
                 # The OSIRIS headers do not record the parallactic angle, so
                 # compute it (in radians) at the midpoint of the exposure.
