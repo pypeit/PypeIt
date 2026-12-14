@@ -116,9 +116,9 @@ class GTCOSIRISPlusSpectrograph(spectrograph.Spectrograph):
         par['calibrations']['darkframe']['exprng'] = [999999, None]     # No dark frames
         par['calibrations']['pinholeframe']['exprng'] = [999999, None]  # No pinhole frames
         par['calibrations']['arcframe']['exprng'] = [None, None]  # Long arc exposures
-        par['calibrations']['arcframe']['process']['clip'] = False
         par['calibrations']['standardframe']['exprng'] = [None, 300]
         # Multiple arcs with different lamps, so can't median combine nor clip, also need to remove continuum
+        par['calibrations']['arcframe']['process']['clip'] = False
         par['calibrations']['arcframe']['process']['combine'] = 'mean'
         par['calibrations']['arcframe']['process']['subtract_continuum'] = True
         par['calibrations']['tiltframe']['process']['clip'] = False
@@ -300,13 +300,14 @@ class GTCOSIRISPlusSpectrograph(spectrograph.Spectrograph):
         """
         good_exp = framematch.check_frame_exptime(fitstbl['exptime'], exprng)
         if ftype in ['science', 'standard']:
-            return good_exp & (np.logical_not(np.char.startswith(np.char.lower(fitstbl['target']), 'arclamp'))) & \
-                   (np.char.lower(fitstbl['target']) != 'spectralflat') & \
-                   (np.char.lower(fitstbl['target']) != 'bias')
+            return good_exp & \
+                   (np.logical_not(np.core.defchararray.find(np.char.lower(fitstbl['target']),'arclamp')!=-1)) & \
+                   (np.logical_not(np.core.defchararray.find(np.char.lower(fitstbl['target']),'spectralflat')!=-1)) & \
+                   (np.logical_not(np.core.defchararray.find(np.char.lower(fitstbl['target']),'bias')!=-1))
         if ftype in ['arc', 'tilt']:
-            return good_exp & (np.char.startswith(np.char.lower(fitstbl['target']), 'arclamp'))
+            return good_exp & (np.core.defchararray.find(np.char.lower(fitstbl['target']),'arclamp')!=-1)
         if ftype in ['pixelflat', 'trace', 'illumflat']:
-            return good_exp & (np.char.lower(fitstbl['target']) == 'spectralflat')
+            return good_exp & (np.core.defchararray.find(np.char.lower(fitstbl['target']),'spectralflat')!=-1)
         if ftype == 'bias':
             return good_exp & (np.char.lower(fitstbl['target']) == 'bias')
 
@@ -645,7 +646,6 @@ class GTCMAATSpectrograph(GTCOSIRISPlusSpectrograph):
         par['scienceframe']['process']['use_biasimage'] = False
         par['scienceframe']['process']['use_darkimage'] = False
 
-
         # Perform some illumination corrections.
         par['calibrations']['flatfield']['slit_illum_finecorr'] = True
         par['calibrations']['flatfield']['slit_illum_relative'] = True  # Calculate the relative slit illumination
@@ -711,45 +711,6 @@ class GTCMAATSpectrograph(GTCOSIRISPlusSpectrograph):
         par['sensfunc']['UVIS']['extinct_correct'] = False  # This must be False - the extinction correction is performed when making the datacube
 
         return par
-
-    # TODO :: I think this should be removed, because the base class should be fine.
-    # def check_frame_type(self, ftype, fitstbl, exprng=None):
-    #     """
-    #     Check for frames of the provided type.
-    #
-    #     Args:
-    #         ftype (:obj:`str`):
-    #             Type of frame to check. Must be a valid frame type; see
-    #             frame-type :ref:`frame_type_defs`.
-    #         fitstbl (`astropy.table.Table`_):
-    #             The table with the metadata for one or more frames to check.
-    #         exprng (:obj:`list`, optional):
-    #             Range in the allowed exposure time for a frame of type
-    #             ``ftype``. See
-    #             :func:`pypeit.core.framematch.check_frame_exptime`.
-    #
-    #     Returns:
-    #         `numpy.ndarray`_: Boolean array with the flags selecting the
-    #         exposures in ``fitstbl`` that are ``ftype`` type frames.
-    #     """
-    #     # if ftype in ['pixelflat', 'trace', 'illumflat', 'arc', 'tilt']:
-    #     #     embed()
-    #     #     assert False
-    #
-    #     good_exp = framematch.check_frame_exptime(fitstbl['exptime'], exprng)
-    #     if ftype in ['science', 'standard']:
-    #         return good_exp & (np.logical_not(np.char.startswith(np.char.lower(fitstbl['target']), 'maat_arc'))) & \
-    #                (np.char.lower(fitstbl['target']) != 'maat_flat') & \
-    #                (np.char.lower(fitstbl['target']) != 'bias')
-    #     if ftype in ['arc', 'tilt']:
-    #         return good_exp & (np.char.startswith(np.char.lower(fitstbl['target']), 'maat_arc'))
-    #     if ftype in ['pixelflat', 'trace', 'illumflat']:
-    #         return good_exp & (np.char.lower(fitstbl['target']) == 'maat_flat')
-    #     if ftype == 'bias':
-    #         return good_exp & (np.char.lower(fitstbl['target']) == 'bias')
-    #
-    #     log.debug('Cannot determine if frames are of type {0}.'.format(ftype))
-    #     return np.zeros(len(fitstbl), dtype=bool)
 
     def get_wcs(self, hdr, slits, platescale, wave0, dwv, spatial_scale=None):
         """
