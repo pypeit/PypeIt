@@ -23,6 +23,18 @@ Dependency Changes
 Functionality/Performance Improvements and Additions
 ----------------------------------------------------
 
+- Added the ``optimizer`` parameter to the telluric (``[telluric]``) and
+  ``IR`` sensitivity-function (``[sensfunc][[IR]]``) parameter sets.  The new
+  ``least_squares`` option fits PCA-based telluric models with a staged,
+  bounded, non-linear least-squares optimization that is orders of magnitude
+  faster than the original differential evolution (``diff_evol``).
+- The redshift of the quasar PCA model in ``pypeit_tellfit`` is now shifted by
+  sub-pixel interpolation, instead of by an integer number of pixels with
+  wrap-around at the spectrum edges, producing smoother behavior.
+- The stretch of the telluric model wavelength scale is now applied about the
+  center of the fitted region, instead of its blue end, which decorrelates the
+  fitted shift and stretch.  The default stretch bounds have been narrowed
+  from (0.98, 1.02) to (0.999, 1.001).
 - For fixed-format echelle spectrographs that do not provide archived order
   widths, ``[calibrations][[slitedges]] add_missed_orders`` now predicts the
   width of each missed order from a fit to the widths of the matched orders.
@@ -67,6 +79,8 @@ Script Changes
 Testing
 -------
 
+- Added unit tests of the telluric model fitting routines
+  (``pypeit/tests/test_telluric.py``).
 - Added a unit test for 1D position matching when the measured positions are
   shifted relative to the nominal positions.
 
@@ -84,6 +98,20 @@ Under-the-hood Improvements
 Bug Fixes
 ---------
 
+- Fixed the initialization of the differential evolution population for the
+  ``IR`` sensitivity-function fits, which drew the telluric parameters from the
+  wrong bounds.  Among other problems, this fixed the fitted spectral
+  resolution at the lower bound of its allowed range.
+- The ``tol`` telluric parameter is now passed to the differential evolution
+  optimizer; previously the ``scipy`` default (0.01) was always used.
+- The good-pixel masks returned by the telluric object models no longer depend
+  on the model parameters, which allowed the fit to reduce the loss function by
+  masking pixels (e.g., by driving a ``poly`` object model negative).
+- ``qso_telluric``, ``star_telluric``, and ``poly_telluric`` now pass
+  ``resln_frac_bounds`` (and ``star_telluric`` now passes ``maxiter``) to the
+  telluric fit; previously the user-provided values were ignored.
+- Fixed an off-by-one error in the telluric model evaluation when the fitted
+  region extends to the ends of the telluric model wavelength grid.
 - MMT/Binospec IFU: Fixed the spatial scale of the fiber positions, which was 3
   times too large.  This changes the dimensions and WCS of all Binospec IFU
   datacubes, the fiber coordinates used by ``pypeit_binospec_ifu_extract``, and

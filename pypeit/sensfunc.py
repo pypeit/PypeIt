@@ -1021,6 +1021,7 @@ class IRSensFunc(SensFunc):
                                                    minmax_coeff_bounds=self.par['IR']['minmax_coeff_bounds'],
                                                    tol=self.par['IR']['tol'],
                                                    popsize=self.par['IR']['popsize'],
+                                                   optimizer=self.par['IR']['optimizer'],
                                                    recombination=self.par['IR']['recombination'],
                                                    polish=self.par['IR']['polish'],
                                                    disp=self.par['IR']['disp'], debug=self.debug,

@@ -253,6 +253,28 @@ The default number of PCA vectors used is 5, but ``tell_npca`` can be increased
 up to 10 in case more flexibility is required in the telluric model. Has no
 effect if ``teltype = grid`` is specified.
 
+optimizer
++++++++++
+
+The ``optimizer`` parameter selects the algorithm used to fit the joint object
+and telluric model.  The same parameter is available for the ``IR`` sensitivity
+function algorithm (see :ref:`sensitivity_file`).
+
+- ``least_squares`` (default) uses a staged local optimization: a coarse scan in
+  the wavelength shift of the telluric model, followed by bounded trust-region
+  non-linear least-squares fits (`scipy.optimize.least_squares`_), first with the
+  shift and stretch fixed and then for all parameters jointly.  This typically
+  requires a few hundred model evaluations, so it is orders of magnitude faster
+  than the legacy ``diff_evol`` method. It requires a loss function that varies
+  smoothly with the model parameters, so it is only available for ``teltype = pca``;
+  for ``teltype = grid``, ``diff_evol`` is used instead.
+
+- ``diff_evol``  uses the global differential evolution optimizer
+  `scipy.optimize.differential_evolution`_, controlled by the ``popsize``,
+  ``recombination``, ``tol``, and ``polish`` parameters.  This is robust, but
+  slow; it typically requires tens of thousands of model evaluations per
+  order, which can take minutes per order for high-resolution data.
+
 
 qso model
 ---------
