@@ -52,7 +52,7 @@ def strip_raw_extension(filename, allowed_extensions):
     return root
 
 
-def construct_basename(filename, target, camera, mjd, allowed_extensions):
+def construct_basename(filename, camera, allowed_extensions, target=None, mjd=None, slit=None):
     """Construct the root name primarily for PypeIt file output.
 
     Parameters
@@ -62,17 +62,20 @@ def construct_basename(filename, target, camera, mjd, allowed_extensions):
         ``allowed_extensions`` before constructing the basename.  If no
         extension in ``allowed_extensions`` matches, a warning is issued and the
         full input name is used unmodified.
-    target : str
-        The name of the target/object observed.
     camera : str
         The camera name; see
         :attr:`~pypeit.spectrographs.spectrograph.Spectrograph.camera`.
-    mjd : float
-        The MJD of the observation.
     allowed_extensions : list
         List of recognized raw-file extensions for the relevant spectrograph,
         used to correctly strip the extension from ``filename``; see
         :attr:`~pypeit.spectrographs.spectrograph.Spectrograph.allowed_extensions`.
+    target : str, optional
+        The name of the target/object observed.  Can be None.
+    mjd : float, optional
+        The MJD of the observation.
+    slit : :obj:`str`, optional
+        Slit identifier to be added in the basename for per-slit outputs.  If
+        None, no slit name will be added.
 
     Returns
     -------
@@ -80,15 +83,49 @@ def construct_basename(filename, target, camera, mjd, allowed_extensions):
         The root name for file output.
     """
     root = strip_raw_extension(filename, allowed_extensions)
-    tobs = time.Time(mjd, format='mjd')
-    dtime = datetime.datetime.strptime(tobs.isot, '%Y-%m-%dT%H:%M:%S.%f')
-    dtime = datetime.datetime.strftime(dtime, '%Y%m%dT')
-    tobs = tobs.isot.split('T')[1].replace(':', '')
-    _target = target.replace(' ', '')
-    return f'{root}-{_target}_{camera}_{dtime}{tobs}'
+    if target is None:
+        idstr = f'{camera}'
+    else:
+        idstr = f'{target.replace(" ", "")}_{camera}'
+    if mjd is not None:
+        tobs = time.Time(mjd, format='mjd')
+        dtime = datetime.datetime.strptime(tobs.isot, '%Y-%m-%dT%H:%M:%S.%f')
+        dtime = datetime.datetime.strftime(dtime, '%Y%m%dT')
+        tobs = tobs.isot.split('T')[1].replace(':', '')
+        idstr = f'{idstr}_{dtime}{tobs}'
+    return f'{root}-{idstr}' if slit is None else f'{root}-{idstr}_slit{slit.replace(" ", "")}'
 
 
-def get_std_outfile(fitstbl, par, standard_frames:list):
+def parse_basename_slit(filename, allowed_extensions):
+    """
+    Return the slit name from a per-slit output file name.
+
+    This is the inverse of the slit part of :func:`construct_basename`, which
+    appends ``_slit{slit}`` to the basename of per-slit outputs.
+
+    Parameters
+    ----------
+    filename : str, `Path`_
+        The output file name (e.g., a ``spec2d`` file).
+    allowed_extensions : list
+        Extensions of the output file (e.g., ``['.fits']``), stripped from
+        ``filename`` before reading the slit name; see
+        :func:`strip_raw_extension`.
+
+    Returns
+    -------
+    str
+        The slit name (with spaces removed), or None if the file name does not
+        include one.
+    """
+    stem = strip_raw_extension(filename, allowed_extensions)
+    _, sep, slit = stem.rpartition('_slit')
+    # No "_slit" in the name, or it belongs to an earlier part of the name
+    # (e.g., the target): the slit name is always the last "_"-separated part
+    return None if sep == '' or len(slit) == 0 or '_' in slit else slit
+
+
+def get_std_outfile(fitstbl, par, standard_frames:list, slitname:str=None):
     """
     Return the spec1d file name for a reduced standard to use as a tracing
     crutch.
@@ -107,7 +144,9 @@ def get_std_outfile(fitstbl, par, standard_frames:list):
         standard_frames (:obj:`list`):
             List of frame indices in ``fitstbl`` corresponding to
             standard star frames.
-
+        slitname (:obj:`str`, optional):
+            Name of the slit, if applicable.  Default is None, which means the
+            slit name is not included in the standard star output file name.
     Returns:
         :obj:`str`: Full path to the standard spec1d output file to use.
     """
@@ -131,7 +170,7 @@ def get_std_outfile(fitstbl, par, standard_frames:list):
         else standard_frames[0]
     # Prepare to load up standard?
     if std_frame is not None:
-        std_outfile = spec_output_file(fitstbl, par, std_frame) \
+        std_outfile = spec_output_file(fitstbl, par, std_frame, slitname=slitname) \
                         if isinstance(std_frame, (int,np.integer)) else None
     if std_outfile is not None and not std_outfile.is_file():
         raise PypeItError(f'Could not find standard file: {std_outfile}')
@@ -175,9 +214,9 @@ def science_path(par) -> Path:
     """
     return Path(par['rdx']['redux_path']) / par['rdx']['scidir']
 
-
 def spec_output_file(
-    fitstbl, par, frame:int, twod:bool=False, ext:str='.fits', sci_path:Path=None
+    fitstbl, par, frame:int, twod:bool=False, slitname:str=None, ext:str='.fits',
+    sci_path:Path=None
 ) -> Path:
     """
     Return the path to the spectral output data file.
@@ -191,8 +230,15 @@ def spec_output_file(
             Frame index from :attr:`fitstbl`.
         twod (:obj:`bool`), optional:
             Name for the 2D output file; 1D file otherwise.
+        slitname (:obj:`str`, optional):
+            Name of the slit, if applicable.  Default is None, which means
+            the slit name is not included in the output file name.
         ext (:obj:`str`, optional):
             Extension for the output file.  Default is '.fits'.
+        sci_path (:obj:`Path`, optional):
+                Path to the science directory.  If not provided, it is
+                constructed using :func:`science_path` and the provided
+                parameters.
     
     Returns:
         `Path`_: The path for the output file
@@ -200,7 +246,7 @@ def spec_output_file(
     if sci_path is None:
         sci_path = science_path(par)
     # Bits and pieces
-    basename = fitstbl.construct_basename(frame)
+    basename = fitstbl.construct_basename(frame, slitname=slitname)
     # Finish``
     return sci_path / f'spec{"2" if twod else "1"}d_{basename}{ext}'
 
@@ -228,18 +274,18 @@ def spec2d_target(spec2d_file):
     return None
 
 
-def find_reduced_spec2d(science_dir, row, spectrograph):
+def find_reduced_spec2d(science_dir, row, spectrograph, slitname=None):
     """
     Find the existing spec2d product for a science-frame row.
 
-    Tries an exact match first, reconstructing the spec2d basename from the row's own
-    metadata via :func:`construct_basename`; a hit is target-correct by construction,
-    since the row's own target was used to build the name, so no header read is
-    needed. Falls back to matching by raw-file stem and verifying the target
-    recorded in each candidate's header, for cases where the exact name can't be
-    reconstructed (e.g. no ``mjd`` column, or a corrupt/missing ``mjd`` value) or
-    doesn't match an existing file (e.g. an older ``.pypeit`` file, or different
-    metadata precision).
+    Tries an exact match first, reconstructing the spec2d basename from the
+    row's own metadata via :func:`construct_basename`; a hit is target-correct
+    by construction, since the row's own target was used to build the name, so
+    no header read is needed. Falls back to matching by raw-file stem and
+    verifying the target recorded in each candidate's header, for cases where
+    the exact name can't be reconstructed (e.g. no ``mjd`` column, or a
+    corrupt/missing ``mjd`` value) or doesn't match an existing file (e.g. an
+    older ``.pypeit`` file, or different metadata precision).
 
     Parameters
     ----------
@@ -251,9 +297,14 @@ def find_reduced_spec2d(science_dir, row, spectrograph):
         :func:`~pypeit.inputfiles.group_science_rows`. Must have ``filename``,
         ``target``, and ``mjd`` columns.
     spectrograph : :class:`~pypeit.spectrographs.spectrograph.Spectrograph`
-        Spectrograph instance, used for
+        Spectrograph instance, used for the
         :attr:`~pypeit.spectrographs.spectrograph.Spectrograph.camera` and
-        :attr:`~pypeit.spectrographs.spectrograph.Spectrograph.allowed_extensions`.
+        :attr:`~pypeit.spectrographs.spectrograph.Spectrograph.allowed_extensions`
+        of the expected file name (see :func:`construct_basename`).
+    slitname : :obj:`str`, optional
+        Slit name for spectrographs reduced one slit at a time (e.g.,
+        JWST/NIRSpec), which is included in the spec2d file name.  If None, the
+        spec2d file name is expected not to include a slit name.
 
     Returns
     -------
@@ -263,18 +314,24 @@ def find_reduced_spec2d(science_dir, row, spectrograph):
         logged. Returns None if no candidate matches.
     """
     raw_filename = row['filename']
-    target = row['target']
+    target = str(row['target'])
     mjd = row['mjd'] if 'mjd' in row.colnames else None
     if mjd is not None:
         expected_basename = construct_basename(
-            raw_filename, target, spectrograph.camera, mjd, spectrograph.allowed_extensions
+            raw_filename, spectrograph.camera, spectrograph.allowed_extensions, target=target,
+            mjd=mjd, slit=slitname
         )
         exact = Path(science_dir) / f'spec2d_{expected_basename}.fits'
         if exact.is_file():
             return exact
 
-    raw_stem = strip_raw_extension(str(raw_filename).strip(), spectrograph.allowed_extensions)
-    candidates = sorted(Path(science_dir).glob(f'spec2d_{raw_stem}-*.fits'))
+    raw_stem = strip_raw_extension(raw_filename, spectrograph.allowed_extensions)
+    # Only the spec2d files of the requested slit (or without a slit name)
+    _slitname = None if slitname is None else slitname.replace(' ', '')
+    candidates = [
+        c for c in sorted(Path(science_dir).glob(f'spec2d_{raw_stem}-*.fits'))
+        if parse_basename_slit(c, ['.fits']) == _slitname
+    ]
     matches = []
     for candidate in candidates:
         try:
@@ -292,7 +349,7 @@ def find_reduced_spec2d(science_dir, row, spectrograph):
     return None if len(matches) == 0 else matches[0]
 
 
-def existing_spec2d_files(pypeit_file, target, science_dir, spectrograph):
+def existing_spec2d_files(pypeit_file, target, science_dir, spectrograph, slitname=None):
     """
     Find the current reduced spec2d products expected for a target.
 
@@ -306,6 +363,8 @@ def existing_spec2d_files(pypeit_file, target, science_dir, spectrograph):
         Directory to search for reduced spec2d files.
     spectrograph : :class:`~pypeit.spectrographs.spectrograph.Spectrograph`
         Spectrograph instance, passed through to :func:`find_reduced_spec2d`.
+    slitname : :obj:`str`, optional
+        Slit name, passed through to :func:`find_reduced_spec2d`.
 
     Returns
     -------
@@ -324,10 +383,10 @@ def existing_spec2d_files(pypeit_file, target, science_dir, spectrograph):
     missing = []
     for group in inputfiles.group_science_rows(rows):
         row = group[0]
-        spec2d = find_reduced_spec2d(science_dir, row, spectrograph)
+        spec2d = find_reduced_spec2d(science_dir, row, spectrograph, slitname=slitname)
         if spec2d is None:
             missing.append(
-                strip_raw_extension(str(row['filename']).strip(), spectrograph.allowed_extensions)
+                strip_raw_extension(row['filename'], spectrograph.allowed_extensions)
             )
             continue
         files.append(spec2d)

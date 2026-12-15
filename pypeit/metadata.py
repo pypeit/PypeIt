@@ -128,7 +128,7 @@ class PypeItMetaData:
             self.merge(usrdata)
 
         # Impose types on specific columns
-        self._impose_types(['comb_id', 'bkg_id', 'manual', 'shift'], [int, int, str, str])
+        self._impose_types(['comb_id', 'bkg_id', 'manual', 'shift'], [int, (int, str), str, str])
 
         # Initialize internal attributes
         self.configs = None
@@ -153,10 +153,23 @@ class PypeItMetaData:
             columns (:obj:`list`):
                 List of column names
             types (:obj:`list`):
-                List of types
+                List of types. Each element can be a single type or a
+                tuple/list of types. When a tuple/list is provided, the column
+                is cast to the first type that succeeds; if none succeeds, the
+                column is left unchanged.
         """
-        for c,t in zip(columns, types):
-            if c in self.keys():
+        for c, t in zip(columns, types):
+            if c not in self.keys():
+                continue
+            if isinstance(t, (list, tuple)):
+                for _t in t:
+                    try:
+                        self.table[c] = self.table[c].astype(_t)
+                    except (ValueError, TypeError):
+                        continue
+                    else:
+                        break
+            else:
                 self.table[c] = self.table[c].astype(t)
 
     def _vet_instrument(self, meta_tbl):
@@ -532,7 +545,7 @@ class PypeItMetaData:
         """
         return time.Time(self['mjd'][row], format='mjd')
 
-    def construct_basename(self, row, obstime=None):
+    def construct_basename(self, row, obstime=None, slitname=None):
         """
         Construct the root name primarily for PypeIt file output.
 
@@ -542,14 +555,17 @@ class PypeItMetaData:
             obstime (`astropy.time.Time`_, optional):
                 The MJD of the observation.  If None, constructed using
                 :func:`construct_obstime`.
+            slitname (:obj:`str`, optional):
+                The slit name to include in the root name.  If None, this
+                is not included.
         
         Returns:
             str: The root name for file output.
         """
         _obstime = self.construct_obstime(row) if obstime is None else obstime
         return outputfiles.construct_basename(
-            self['filename'][row], self['target'][row], self.spectrograph.camera,
-            _obstime.mjd, self.spectrograph.allowed_extensions
+            self['filename'][row], self.spectrograph.camera, self.spectrograph.allowed_extensions,
+            target=self['target'][row], mjd=_obstime.mjd, slit=slitname
         )
 
     def get_configuration_names(self, ignore=None, return_index=False, configs=None):
@@ -615,15 +631,21 @@ class PypeItMetaData:
     def get_frames_from_combid(self, comb_id):
         """
         Return the indices of all frames with the provided combination
-        group ID.
+        group ID, and of their background frames.
+
+        The background frames are those whose combination group ID is given by
+        the ``bkg_id`` of the selected frames: a single value, or several
+        values separated by commas, in which case the frames of all those
+        combination groups are used as background.
 
         Args:
             comb_id (:obj:`int`):
                 The combination group ID to search for.
 
         Returns:
-            `numpy.ndarray`_: The indices of all frames with the
-            provided combination group ID.
+            :obj:`tuple`: The indices of all frames with the provided
+            combination group ID and the indices of their background frames
+            (both `numpy.ndarray`_).
 
         Raises:
             PypeItError:
@@ -635,9 +657,11 @@ class PypeItMetaData:
         # Frames
         frames = np.where(self['comb_id'] == comb_id)[0]
 
-        # Find all frames whose comb_id matches the current frames bkg_id.
-        bg_frames = np.where((self['comb_id'] == self['bkg_id'][frames][0])
-                                & (self['comb_id'] >= 0))[0]
+        # Background frames: the frames whose comb_id is one of the values in
+        # the bkg_id of the selected frames (one value, or several separated by
+        # commas)
+        bkg_ids = [int(b) for b in str(self['bkg_id'][frames][0]).split(',')]
+        bg_frames = np.where(np.isin(self['comb_id'], bkg_ids) & (self['comb_id'] >= 0))[0]
 
         return frames, bg_frames
         

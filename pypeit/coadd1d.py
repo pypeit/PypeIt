@@ -588,3 +588,13 @@ class SlicerIFUCoAdd1D(MultiSlitCoAdd1D):
         """
         super().__init__(spec1dfiles, objids, spectrograph=spectrograph, par = par, sensfuncfile = sensfuncfile,
                          setup_id=setup_id, debug = debug, show = show, chk_version=chk_version)
+
+
+class NIRSpecSlitCoAdd1D(MultiSlitCoAdd1D):
+    """
+    Child of :class:`MultiSlitCoAdd1D` for JWST/NIRSpec slit-by-slit
+    reductions (the ``NIRSpecSlit`` pypeline).
+
+    The processing is the same as for ``MultiSlit``.
+    """
+    pass

@@ -44,6 +44,7 @@ Submodules
    pypeit.history
    pypeit.inputfiles
    pypeit.io
+   pypeit.jwst_preprocess
    pypeit.manual_extract
    pypeit.metadata
    pypeit.multislit_flexure

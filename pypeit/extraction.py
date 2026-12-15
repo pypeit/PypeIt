@@ -177,10 +177,6 @@ class Extract:
                                 and_not=self.slits.bitmask.exclude_for_reducing)
         self.extract_bpm_init = self.extract_bpm.copy()
 
-        # These may be None (i.e. COADD2D)
-        #self.waveTilts = caliBrate.wavetilts
-        #self.wv_calib = caliBrate.wv_calib
-
         # Load up other input items
         self.bkg_redux = bkg_redux
         self.return_negative=return_negative
@@ -259,7 +255,10 @@ class Extract:
             log.warning("No flat image was found. A spectrum of the flatfield will not be extracted!")
 
         # Now apply a global flexure correction to each slit provided it's not a standard star
-        if self.par['flexure']['spec_method'] != 'skip' and not self.std_redux:
+        if (
+            self.par['flexure']['spec_method'] != 'skip' and not self.std_redux
+            and self.wv_calib is not None
+        ):
             # Update slitshift values
             self.spec_flexure_correct(mode='global')
             # Apply?
@@ -464,7 +463,10 @@ class Extract:
                 self.sobjs.make_neg_pos() if self.return_negative else self.sobjs.purge_neg()
 
             # Correct for local spectral flexure
-            if self.par['flexure']['spec_method'] not in ['skip', 'slitcen'] and not self.std_redux:
+            if (
+                self.par['flexure']['spec_method'] not in ['skip', 'slitcen']
+                and not self.std_redux and self.wv_calib is not None
+            ):
                 # Apply a refined estimate of the flexure to objects
                 self.spec_flexure_correct(mode='local', sobjs=self.sobjs)
 
@@ -1271,3 +1273,38 @@ class FiberExtract(Extract):
         ws = weights.ravel()[mask_flat]
         prof[rs, cs] = ws
         return prof
+
+
+class NIRSpecSlitExtract(MultiSlitExtract):
+    """
+    Child of :class:`MultiSlitExtract` for JWST/NIRSpec slit-by-slit
+    reductions (the ``NIRSpecSlit`` pypeline).
+
+    The processing is the same as for ``MultiSlit``, except that the extracted
+    spectra are also converted to the PypeIt flux units (see :func:`run`).
+    """
+    def run(self, model_noise=None, spat_pix=None):
+        """
+        Run the extraction (see :func:`Extract.run`), and convert the extracted
+        spectra to the PypeIt flux units.
+
+        The processed NIRSpec images are flux calibrated, in MJy per pixel, so
+        the ``_FLAM`` columns of the extracted spectra are filled without a
+        sensitivity function (see
+        :func:`~pypeit.specobjs.SpecObjs.apply_fnu_calib`).  This applies to
+        both the reduction and the 2D coadds.
+
+        Args:
+            model_noise (:obj:`bool`, optional):
+                See :func:`Extract.run`.
+            spat_pix (`numpy.ndarray`_, optional):
+                See :func:`Extract.run`.
+
+        Returns:
+            :obj:`tuple`: See :func:`Extract.run`.
+        """
+        skymodel, bkg_redux_skymodel, objmodel, ivarmodel, outmask, sobjs, waveimg, tilts, \
+            slits = super().run(model_noise=model_noise, spat_pix=spat_pix)
+        sobjs.apply_fnu_calib(self.sciImg.units)
+        return skymodel, bkg_redux_skymodel, objmodel, ivarmodel, outmask, sobjs, waveimg, \
+            tilts, slits

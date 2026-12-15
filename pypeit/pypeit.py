@@ -65,6 +65,7 @@ class PypeIt:
         fitstbl (:obj:`pypeit.metadata.PypeItMetaData`): holds the meta info
 
     """
+
     def __init__(
         self, pypeit_file, overwrite=True, reuse_calibs=False, show=False, redux_path=None,
         calib_only=False, ncpu=None
@@ -87,6 +88,8 @@ class PypeIt:
         # Build the spectrograph and the parameters
         self.spectrograph, self.par, config_specific_file = self.pypeItFile.get_pypeitpar()
         log.info(f'Loaded spectrograph {self.spectrograph.name}')
+        # Stop now if a package needed to reduce the data for this spectrograph is missing
+        self.spectrograph.check_import_requirements()
         log.info('Setting configuration-specific parameters using '
                   f'{os.path.split(config_specific_file)[1]}.')
 
@@ -223,6 +226,8 @@ class PypeIt:
 
         self.tstart = time.perf_counter()
 
+        log.info('Starting calibration only reduction')
+
         # Frame indices
         for calib_ID in self.fitstbl.calib_groups:
             # Find all the frames in this calibration group
@@ -230,28 +235,49 @@ class PypeIt:
             in_grp = self.fitstbl.find_calib_group(calib_ID)
             if not any(in_grp):
                 continue
-            # Find the detectors to reduce
-            detectors = self.spectrograph.select_detectors(subset=self.par['rdx']['detnum'] if self.par['rdx']['slitspatnum'] is None
-                                              else self.par['rdx']['slitspatnum'])
-            log.info(f'Detectors to work on: {detectors}')
+            log.info(f'Working on calibration group {calib_ID}')
+            # Slits reduced separately: for most spectrographs, a single
+            # (None, None) entry, i.e., all the slits of the detectors selected
+            # by the parameters
+            # TODO: Consolidate this slit loop with the detector loop below
+            # (and the one in exposure.reduce_exposure) by treating each slit
+            # reduced separately as a "virtual detector", with its own image
+            # region, mosaic transform, platescale, and calibration key.  The
+            # slitname argument passed through reduce_calibID, calib_one, and
+            # reduce_exposure would then be absorbed into the detector
+            # identifier.
+            slits = self.spectrograph.reduction_slits(self.fitstbl, calib_ID, self.par)
+            for ii, (slitname, det) in enumerate(slits):
+                if slitname is not None:
+                    log.info(f'Working on slit {slitname} ({ii+1}/{len(slits)})')
+                # Find the detectors to reduce
+                detectors = self.spectrograph.select_detectors(
+                    subset=self.par['rdx']['detnum'] if self.par['rdx']['slitspatnum'] is None
+                           else self.par['rdx']['slitspatnum']
+                ) if det is None else [det]
+                log.info(f'Detectors to work on: {detectors}')
 
-            # Loop on Detectors
-            # TODO: This is a second flat per-detector loop that could be run
-            # concurrently with parallel.map_over_detectors and
-            # pypeit_steps.calib_status_one, exactly as the calibration stage of
-            # exposure.reduce_exposure now is.  It was left serial in the first
-            # version of the detector parallelism because, unlike that stage,
-            # this loop keeps the returned Calibrations object and assigns
-            # self.det as a side effect, so converting it requires auditing what
-            # else reads those.
-            for self.det in detectors:
-                log.info(f'Working on detector {self.det}')
+                # Loop on Detectors
+                # TODO: This is a second flat per-detector loop that could be run
+                # concurrently with parallel.map_over_detectors and
+                # pypeit_steps.calib_status_one, exactly as the calibration stage of
+                # exposure.reduce_exposure now is.  It was left serial in the first
+                # version of the detector parallelism because, unlike that stage,
+                # this loop keeps the returned Calibrations object and assigns
+                # self.det as a side effect, so converting it requires auditing what
+                # else reads those.
+                for self.det in detectors:
+                    log.info(f'Working on detector {self.det}')
 
-                caliBrate = pypeit_steps.calib_one(self.spectrograph, self.fitstbl, self.par,
-                                       self.det, calib_ID, self.calibrations_path,
-                                       run_state=self.run_state,
-                                       status_only=status_only,
-                                       reload_only=reload_only)
+                    caliBrate = pypeit_steps.calib_one(
+                        self.spectrograph, self.fitstbl, self.par, self.det, calib_ID,
+                        calibrations_path=self.calibrations_path, slitname=slitname,
+                        reuse_calibs=self.reuse_calibs, run_state=self.run_state,
+                        status_only=status_only, reload_only=reload_only
+                    )
+
+            log.info(f'Finished calibration group {calib_ID}')
+
 
         # Finish
         qaWriter.flush()
@@ -262,8 +288,7 @@ class PypeIt:
         Main driver of the end-to-end reduction
 
         Calibration and extraction via a series of calls to
-        :func:`reduce_exposure`.
-
+        :func:`reduce_calibID`.
         """
         # Validate the parameter set
         self.par.validate_keys(required=['rdx', 'calibrations', 'scienceframe', 'reduce',
@@ -273,32 +298,62 @@ class PypeIt:
         # ############################################################################
         # Standard Star(s) Loop
         # ############################################################################
+        if np.any(self.fitstbl.find_frames('standard')):
+            log.info('Starting standard star reduction')
         # Iterate over each calibration group and reduce the standards
         for calib_ID in self.fitstbl.calib_groups:
-
-            reduce_calibID(self.spectrograph, self.par, self.fitstbl,
-                           calib_ID, self.calibrations_path,
-                           reduce_standard=True, overwrite=self.overwrite,
-                           show=self.show, 
-                           run_state=self.run_state,
-                           reuse_calibs=self.reuse_calibs)
+            # check first if there is any standard stars frame in this group
+            if not np.any(self.fitstbl.find_frames('standard', calib_ID)):
+                continue
+            log.info(f'Working on calibration group {calib_ID}')
+            # Slits reduced separately: for most spectrographs, a single
+            # (None, None) entry, i.e., all the slits of the detectors selected
+            # by the parameters
+            # TODO: Consolidate the slit and detector loops; see calib_all.
+            slits = self.spectrograph.reduction_slits(self.fitstbl, calib_ID, self.par)
+            for ii, (slitname, det) in enumerate(slits):
+                if slitname is not None:
+                    log.info(f'Processing slit {slitname} ({ii+1}/{len(slits)})')
+                self.spectrograph.set_slit_metadata(self.fitstbl, calib_ID, 'standard', slitname)
+                reduce_calibID(
+                    self.spectrograph, self.par, self.fitstbl, calib_ID, self.calibrations_path,
+                    reduce_standard=True, overwrite=self.overwrite, show=self.show,
+                    run_state=self.run_state, reuse_calibs=self.reuse_calibs,
+                    slitname=slitname, detnum=det
+                )
+            # Restore the metadata changed for the slits
+            self.spectrograph.set_slit_metadata(self.fitstbl, calib_ID, 'standard', None)
+            log.info(f'Finished calibration group {calib_ID}')
 
         # ############################################################################
         # Science Frame(s) Loop
         # ############################################################################
+        if np.any(self.fitstbl.find_frames('science')):
+            log.info('Starting science frame reduction')
         # Iterate over each calibration group again and reduce the science frames
         for calib_ID in self.fitstbl.calib_groups:
-            reduce_calibID(self.spectrograph, self.par, self.fitstbl,
-                                        calib_ID, self.calibrations_path,
-                                        reduce_standard=False, overwrite=self.overwrite,
-                                        show=self.show, run_state=self.run_state,
-                                        reuse_calibs=self.reuse_calibs)
+            # check first if there is any science frames frame in this group
+            if not np.any(self.fitstbl.find_frames('science', calib_ID)):
+                continue
+            log.info(f'Working on calibration group {calib_ID}')
+            slits = self.spectrograph.reduction_slits(self.fitstbl, calib_ID, self.par)
+            for ii, (slitname, det) in enumerate(slits):
+                if slitname is not None:
+                    log.info(f'Processing slit {slitname} ({ii+1}/{len(slits)})')
+                self.spectrograph.set_slit_metadata(self.fitstbl, calib_ID, 'science', slitname)
+                reduce_calibID(
+                    self.spectrograph, self.par, self.fitstbl, calib_ID, self.calibrations_path,
+                    reduce_standard=False, overwrite=self.overwrite, show=self.show,
+                    run_state=self.run_state, reuse_calibs=self.reuse_calibs,
+                    slitname=slitname, detnum=det
+                )
+            # Restore the metadata changed for the slits
+            self.spectrograph.set_slit_metadata(self.fitstbl, calib_ID, 'science', None)
             log.info(f'Finished calibration group {calib_ID}')
 
         # Finish
         qaWriter.flush()
         self.print_end_time()
-
 
     def print_end_time(self):
         """
@@ -312,20 +367,23 @@ class PypeIt:
         return '<{:s}: pypeit_file={}>'.format(self.__class__.__name__, self.pypeit_file)
 
 
-def reduce_calibID(spectrograph, par, fitstbl, calib_ID:str, 
-                   calibrations_path:str,
-                   reduce_standard:bool=False, overwrite:bool=False,
-                   show:bool=False,
-                   run_state=None,
-                   reuse_calibs:bool=True):
-
+def reduce_calibID(
+    spectrograph, par, fitstbl, calib_ID:str, calibrations_path:str, reduce_standard:bool=False,
+    overwrite:bool=False, show:bool=False, run_state=None, reuse_calibs:bool=True,
+    slitname:str=None, detnum=None
+):
     """
-    Reduce all the frames in a given calibration group
+    Reduce all the frames in a given calibration group.
+
+    This function drives the reduction for both the standard pipeline
+    (MultiSlit, Echelle, SlicerIFU) and the JWST NIRSpec slit-by-slit
+    pipeline.  When ``slitname`` is ``None`` (the default), the standard
+    pipeline path is used.  When ``slitname`` is provided, the
+    NIRSpec slit-by-slit path is used.  In both cases,
+    :func:`~pypeit.exposure.reduce_exposure` is called, which internally
+    dispatches based on ``slitname``.
 
     Outputs are written to disk.
-
-    Calls :func:`~pypeit.exposure.reduce_exposure` to do the
-    actual reduction.
 
     Args:
         spectrograph (:class:`~pypeit.spectrographs.spectrograph.Spectrograph`):
@@ -353,6 +411,13 @@ def reduce_calibID(spectrograph, par, fitstbl, calib_ID:str,
             The current state of the reduction.
         reuse_calibs (:obj:`bool`, optional):
             Reuse any pre-existing calibration files
+        slitname (:obj:`str`, optional):
+            NIRSpec slit name.  When provided, the NIRSpec slit-by-slit
+            reduction path is used.  Default is None (standard pipeline).
+        detnum (:obj:`int` or :obj:`tuple`, optional):
+            Detector number(s) to reduce.  Used only for NIRSpec to
+            restrict the reduction to the detector hosting the
+            requested slit.  Default is None.
     """
 
     if reduce_standard:
@@ -378,7 +443,9 @@ def reduce_calibID(spectrograph, par, fitstbl, calib_ID:str,
     # Associate standards (previously reduced above) for this setup
     if not reduce_standard:
         is_standard = fitstbl.find_frames('standard')
-        std_outfile = outputfiles.get_std_outfile(fitstbl, par, frame_indx[is_standard])
+        std_outfile = outputfiles.get_std_outfile(
+            fitstbl, par, frame_indx[is_standard], slitname=slitname
+        )
     else:
         std_outfile = None
 
@@ -397,44 +464,37 @@ def reduce_calibID(spectrograph, par, fitstbl, calib_ID:str,
 #                              'in the first combination group!')
 #                    break
         #
-        frames = np.where(fitstbl['comb_id'] == comb_id)[0]
-        # Find all frames whose comb_id matches the current frames bkg_id.
-        bg_frames = np.where((fitstbl['comb_id'] == fitstbl['bkg_id'][frames][0])
-                                & (fitstbl['comb_id'] >= 0))[0]
-        # JFH changed the syntax below to that above, which allows
-        # frames to be used more than once as a background image. The
-        # syntax below would require that we could somehow list multiple
-        # numbers for the bkg_id which is impossible without a comma
-        # separated list
-#                bg_frames = np.where(self.fitstbl['bkg_id'] == comb_id)[0]
+        # The frames of this combination group and their background frames
+        # (given by bkg_id, which can list several combination groups)
+        frames, bg_frames = fitstbl.get_frames_from_combid(comb_id)
 
         outfile2d = outputfiles.spec_output_file(fitstbl, par,
-                                            frames[0], twod=True)
+                                            frames[0], slitname=slitname, twod=True)
         if not outfile2d.is_file() or overwrite:
 
-            # Build history to document what contributd to the reduced
+            # Build history to document what contributed to the reduced
             # exposure
             history = History(fitstbl.frame_paths(frames[0]))
             history.add_reduce(calib_ID, fitstbl, frames, bg_frames)
 
             # TODO -- Should we reset/regenerate self.slits.mask for a new exposure
-            #sci_spec2d, sci_sobjs = self.reduce_exposure(
-            #    frames, calib_ID, bg_frames=bg_frames, 
-            #    std_outfile=std_outfile)
 
+            # Reduce the exposure (standard and NIRSpec paths are both
+            # handled by reduce_exposure via the slitname parameter)
             this_spec2d, this_sobjs = exposure.reduce_exposure(
-                spectrograph, fitstbl, par, frames, calib_ID, 
+                spectrograph, fitstbl, par, frames, calib_ID,
                 calibrations_path, bg_frames=bg_frames,
                 reuse_calibs=reuse_calibs, run_state=run_state,
-                show=show,
-                std_outfile=std_outfile)
+                show=show, std_outfile=std_outfile,
+                slitname=slitname, detnum=detnum)
 
             # TODO: come up with sensible naming convention for
             # save_exposure for combined files
-            if len(this_spec2d.detectors) > 0:
+            if this_spec2d is not None and len(this_spec2d.detectors) > 0:
                 exposure.save_exposure(spectrograph,
-                                    fitstbl, par, frames[0], 
+                                    fitstbl, par, frames[0],
                                     this_spec2d, this_sobjs, calibrations_path,
+                                    slitname=slitname,
                                     history=history,
                                     skip_write_2d=par['scienceframe']['process']['skip_write_2d'])
             else:
@@ -444,6 +504,12 @@ def reduce_calibID(spectrograph, par, fitstbl, calib_ID:str,
                 )
         else:
             log.warning(
-                f'Output file: {fitstbl.construct_basename(frames[0])} already exists. Set '
-                'overwrite=True to recreate and overwrite.'
+                f'Output file: {fitstbl.construct_basename(frames[0], slitname=slitname)} '
+                'already exists. Set overwrite=True to recreate and overwrite.'
             )
+
+
+
+
+
+

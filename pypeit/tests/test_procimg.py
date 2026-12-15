@@ -8,6 +8,7 @@ from IPython import embed
 import numpy as np
 import pytest
 import scipy.signal
+import scipy.stats
 
 from astropy.convolution import convolve
 
@@ -371,3 +372,73 @@ def test_lacosmic_spatial_median_residual_disabled():
     assert not np.any(crmask)
     assert crmask.shape == image.shape
 
+
+
+def test_excess_variance():
+    rng = np.random.default_rng(seed=7)
+    npix = 200000
+    # Model variance that varies across the pixels, with a constant excess
+    var = rng.uniform(low=4., high=16., size=npix)
+    true_excess = 6.
+    data = rng.normal(scale=np.sqrt(var + true_excess))
+    excess = procimg.excess_variance(data, var)
+    assert np.isclose(excess, true_excess, rtol=0.05), \
+        'The measured excess variance should match the variance missing from the model.'
+
+    # Outliers (e.g., cosmic rays) should not affect the robust measurement
+    _data = data.copy()
+    _data[:500] = 1e4
+    assert np.isclose(procimg.excess_variance(_data, var), true_excess, rtol=0.05), \
+        'A small fraction of outliers should not change the excess variance.'
+
+
+def test_excess_variance_none():
+    rng = np.random.default_rng(seed=8)
+    var = np.full(100000, 9., dtype=float)
+    # Model variance larger than the true variance: the model is not reduced
+    data = rng.normal(scale=2., size=var.size)
+    assert procimg.excess_variance(data, var) == 0., \
+        'If the model variance is already large enough, no excess should be added.'
+
+
+def test_excess_variance_zero_mad():
+    rng = np.random.default_rng(seed=10)
+    var = rng.uniform(low=0.01, high=1., size=10000)
+    data = rng.normal(loc=5., size=var.size)
+    # More than half of the values are identical, so their robust standard
+    # deviation is 0, while the normalized residuals still have a large
+    # spread: the initial upper bound of the search must still be positive.
+    data[:6000] = 5.
+    assert scipy.stats.median_abs_deviation(data) == 0., \
+        'The test data should have a median absolute deviation of 0.'
+    excess = procimg.excess_variance(data, var)
+    assert excess > 0, 'An excess variance should be measured.'
+    chi = data / np.sqrt(var + excess)
+    assert np.isclose(scipy.stats.median_abs_deviation(chi, scale='normal'), 1., rtol=1e-4), \
+        'The excess variance should make the robust standard deviation of the residuals unity.'
+
+
+def test_signal_free_pixels():
+    rng = np.random.default_rng(seed=9)
+    image = rng.normal(scale=0.1, size=(200, 200))
+    # A bright "slit" and a masked column
+    image[:, 90:110] += 10.
+    gpm = np.ones(image.shape, dtype=bool)
+    gpm[:, 50] = False
+    free = procimg.signal_free_pixels(image, gpm, 0.5, box=15, edge=16)
+    assert not np.any(free[:, 83:117]), \
+        'Pixels on or near the illuminated region should not be selected.'
+    assert not np.any(free[:, 50]), 'Masked pixels should not be selected.'
+    assert not np.any(free[:16]) and not np.any(free[:, -16:]), \
+        'Pixels near the image edges should not be selected.'
+    assert np.all(free[16:-16, 20:50]), 'Pixels far from the signal should be selected.'
+
+    # The masked pixels must not dilute the smoothed value: next to a large
+    # masked region, pixels at a uniform level above the threshold are not
+    # selected.
+    image = np.full((200, 200), 0.6)
+    gpm = np.ones(image.shape, dtype=bool)
+    gpm[:, :100] = False
+    free = procimg.signal_free_pixels(image, gpm, 0.5, box=15, edge=16)
+    assert not np.any(free), \
+        'Pixels above the threshold should not be selected next to masked pixels.'

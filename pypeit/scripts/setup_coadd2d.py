@@ -42,7 +42,10 @@ class SetupCoAdd2D(scriptbase.ScriptBase):
                                  'comma-separated integers (with no spaces).  For example, to '
                                  'separately coadd detectors 1 and 5 for Keck/DEIMOS, you would '
                                  'use --det 1 5; to coadd mosaics made up of detectors 1,5 and '
-                                 '3,7, you would use --det 1,5 3,7')
+                                 '3,7, you would use --det 1,5 3,7.  If not provided and '
+                                 '--slitname is provided, the coadd2d file of each slit uses '
+                                 'the detector (or mosaic) on which the slit was reduced, read '
+                                 'from its spec2d files.')
         parser.add_argument('--only_slits', type=str, nargs='+',
                             help='A space-separated set of slits to coadd. Example syntax for '
                                  'argument is DET01:175,DET02:205 or MSC02:2234.  If not '
@@ -54,6 +57,17 @@ class SetupCoAdd2D(scriptbase.ScriptBase):
                             help='A space-separated set of slits to exclude in the coaddition. '
                                  'This and --only_slits are mutually exclusive. '
                                  'If both are provided, --only_slits takes precedence.')
+        parser.add_argument(
+            '--slitname', type=str, nargs='+', default=None,
+            help='One or more slit names used to select the spec2d files for '
+                 'spectrographs reduced one slit at a time (e.g., JWST/NIRSpec), '
+                 'where the slit name follows "_slit" at the end of the '
+                 'spec2d file name.  For example, the slit for spec2d file '
+                 '"spec2d_jw01967012001_03102_00001-J2255+0251_NIRSPEC_'
+                 '20221028T062125.115_slitS200A2.fits" is "S200A2".  A separate '
+                 'coadd2d file is written for each target and slit.  If not '
+                 'provided, spec2d files are not selected by slit name.'
+        )
         parser.add_argument('--spat_toler', type=int, default=None,
                             help='Desired tolerance in spatial pixel used to identify '
                                  'slits in different exposures. If not provided, the default '
@@ -84,6 +98,7 @@ class SetupCoAdd2D(scriptbase.ScriptBase):
     @classmethod
     def main(cls, args):
 
+        import copy
         from pathlib import Path
 
         from IPython import embed
@@ -98,7 +113,7 @@ class SetupCoAdd2D(scriptbase.ScriptBase):
         from pypeit import utils
         from pypeit import inputfiles
         from pypeit.spectrographs.util import load_spectrograph
-        from pypeit.coadd2d import CoAdd2D
+        from pypeit.coadd2d import CoAdd2D, slit_detector
 
         # Initialize the log
         cls.init_log(args)
@@ -169,9 +184,36 @@ class SetupCoAdd2D(scriptbase.ScriptBase):
                 log.warning(f'No spec2d files found for target={obj}.')
                 del object_spec2d_files[obj]
 
+        # Limit to the selected slits, writing a separate coadd2d file for each
+        # target and slit.  Spaces are removed from slit names in the spec2d
+        # file names; see outputfiles.construct_basename.
+        if args.slitname is not None:
+            slit_spec2d_files = {}
+            for obj, files in object_spec2d_files.items():
+                for slit in (s.replace(' ', '') for s in args.slitname):
+                    _files = [f for f in files if f.name.endswith(f'_slit{slit}.fits')]
+                    if len(_files) == 0:
+                        log.warning(f'No spec2d files found for target={obj} and slit={slit}.')
+                        continue
+                    slit_spec2d_files[f'{obj}_slit{slit}'] = _files
+            object_spec2d_files = slit_spec2d_files
+
+        # If not provided, the detector (or mosaic) of each slit is the one on
+        # which it was reduced
+        slit_det = {}
+        if args.slitname is not None and args.det is None and args.only_slits is None:
+            spectrograph = load_spectrograph(spec_name)
+            slit_det = {
+                obj: slit_detector(files, spectrograph)
+                for obj, files in object_spec2d_files.items()
+            }
+
         # Check spec2d files exist for the selected objects
         if len(object_spec2d_files.keys()) == 0:
-            raise PypeItError('Unable to match any spec2d files to objects.')
+            raise PypeItError(
+                'Unable to match any spec2d files to objects'
+                + ('.' if args.slitname is None else ' and slits.')
+            )
 
         # Add the paths to make sure they match the pypeit file.
         # NOTE: cfg does *not* need to include the spectrograph parameter in
@@ -210,7 +252,13 @@ class SetupCoAdd2D(scriptbase.ScriptBase):
             ofile_name = f'{spec_name}_{obj}.coadd2d' if args.pypeit_file is None \
                 else Path(args.pypeit_file).name.replace('.pypeit', f'_{obj}.coadd2d')
             ofile = str(Path(cfg['rdx']['redux_path']) / ofile_name)
+            _cfg = cfg
+            if obj in slit_det:
+                _cfg = copy.deepcopy(cfg)
+                _cfg['rdx']['detnum'] = [slit_det[obj]]
+                log.info(f'{obj}: using detector {slit_det[obj]}, read from the spec2d files.')
 
-            inputfiles.Coadd2DFile(config=cfg, file_paths=[str(sc) for sc in sci_dirs],
-                                   data_table=tbl).write(ofile)
+            inputfiles.Coadd2DFile(
+                config=_cfg, file_paths=[str(sc) for sc in sci_dirs], data_table=tbl
+            ).write(ofile)
 

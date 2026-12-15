@@ -45,6 +45,7 @@ Submodules
    pypeit.scripts.multislit_flexure
    pypeit.scripts.obslog
    pypeit.scripts.parse_slits
+   pypeit.scripts.preprocess_jwst
    pypeit.scripts.print_bpm
    pypeit.scripts.qa_html
    pypeit.scripts.ql
