@@ -56,6 +56,7 @@ Submodules
    pypeit.spectrographs.subaru_focas
    pypeit.spectrographs.tng_dolores
    pypeit.spectrographs.util
+   pypeit.spectrographs.vista_4most
    pypeit.spectrographs.vlt_fors
    pypeit.spectrographs.vlt_sinfoni
    pypeit.spectrographs.vlt_uves

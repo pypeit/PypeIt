@@ -11239,6 +11239,123 @@ Alterations to the default parameters are:
           mask_cr = True
           noise_floor = 0.01
 
+.. _instr_par-vista_4most_lrsb_red:
+
+VISTA 4MOST LRS-B red (``vista_4most_lrsb_red``)
+------------------------------------------------
+Alterations to the default parameters are:
+
+.. code-block:: ini
+
+  [rdx]
+      spectrograph = vista_4most_lrsb_red
+  [calibrations]
+      [[biasframe]]
+          [[[process]]]
+              overscan_par = 0, 1,
+              combine = median
+              use_biasimage = False
+              shot_noise = False
+              use_pixelflat = False
+              use_illumflat = False
+      [[darkframe]]
+          [[[process]]]
+              overscan_par = 0, 1,
+              mask_cr = True
+              use_pixelflat = False
+              use_illumflat = False
+      [[arcframe]]
+          [[[process]]]
+              overscan_par = 0, 1,
+              use_pixelflat = False
+              use_illumflat = False
+      [[tiltframe]]
+          [[[process]]]
+              overscan_par = 0, 1,
+              use_pixelflat = False
+              use_illumflat = False
+      [[pixelflatframe]]
+          [[[process]]]
+              overscan_par = 0, 1,
+              satpix = nothing
+              use_pixelflat = False
+              use_illumflat = False
+      [[pinholeframe]]
+          [[[process]]]
+              overscan_par = 0, 1,
+              use_pixelflat = False
+              use_illumflat = False
+      [[alignframe]]
+          [[[process]]]
+              overscan_par = 0, 1,
+              satpix = nothing
+              use_pixelflat = False
+              use_illumflat = False
+      [[traceframe]]
+          [[[process]]]
+              overscan_par = 0, 1,
+              use_pixelflat = False
+              use_illumflat = False
+      [[illumflatframe]]
+          [[[process]]]
+              overscan_par = 0, 1,
+              satpix = nothing
+              use_pixelflat = False
+              use_illumflat = False
+      [[lampoffflatsframe]]
+          [[[process]]]
+              overscan_par = 0, 1,
+              satpix = nothing
+              use_pixelflat = False
+              use_illumflat = False
+      [[slitless_pixflatframe]]
+          [[[process]]]
+              overscan_par = 0, 1,
+              combine = median
+              satpix = nothing
+              use_pixelflat = False
+              use_illumflat = False
+      [[scattlightframe]]
+          [[[process]]]
+              overscan_par = 0, 1,
+              satpix = nothing
+              use_pixelflat = False
+              use_illumflat = False
+      [[skyframe]]
+          [[[process]]]
+              overscan_par = 0, 1,
+              mask_cr = True
+              noise_floor = 0.01
+              use_pixelflat = False
+              use_illumflat = False
+      [[standardframe]]
+          [[[process]]]
+              overscan_par = 0, 1,
+              mask_cr = True
+              noise_floor = 0.01
+              use_pixelflat = False
+              use_illumflat = False
+      [[wavelengths]]
+          lamps = ThAr,
+          refframe = observed
+      [[slitedges]]
+          pad = 0.0, 0.0,
+  [scienceframe]
+      [[process]]
+          overscan_par = 0, 1,
+          mask_cr = True
+          noise_floor = 0.01
+          use_pixelflat = False
+          use_illumflat = False
+  [reduce]
+      [[findobj]]
+          skip_second_find = True
+          skip_final_global = True
+      [[skysub]]
+          bspline_spacing = 0.7
+          joint_fit = True
+          joint_fit_use_sci = False
+
 .. _instr_par-vlt_fors2:
 
 VLT FORS2 (``vlt_fors2``)

@@ -257,3 +257,12 @@ class ARCTelescopePar(TelescopePar):
                                                elevation=loc.height.to(units.m).value,
                                                diameter=3.5)
 
+
+class VISTATelescopePar(TelescopePar):
+    def __init__(self):
+        # VISTA has its own summit at Paranal, so astropy's VLT site does not apply.
+        super(VISTATelescopePar, self).__init__(name='VISTA',
+                                                longitude=-70.3976,
+                                                latitude=-24.6157,
+                                                elevation=2529.6,
+                                                diameter=4.1)

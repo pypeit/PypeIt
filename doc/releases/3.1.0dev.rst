@@ -44,6 +44,10 @@ Functionality/Performance Improvements and Additions
   extrapolates) every row of a 2D array at once, giving the same result (to
   within rounding errors) as applying ``scipy.interpolate.interp1d`` to each
   row.
+- ``Fiber``-pypeline extraction, sky stamping and per-fiber pre-extraction now
+  work on each fiber's footprint instead of the full detector.  The results are
+  the same (to within rounding errors); for the Binospec IFU, optimal
+  extraction takes ~10 s per detector instead of ~3.5 min.
 
 
 Instrument-specific Updates
@@ -56,6 +60,11 @@ Instrument-specific Updates
   ``[calibrations][[slitedges]] add_missed_orders = True`` by default, so
   orders that are not detected (e.g., the faint bluest orders) are inserted at
   their archived positions.
+- Added the experimental VISTA/4MOST LRS-B red adapter
+  (``vista_4most_lrsb_red``). The commissioning workflow imports traces,
+  wavelength calibration, and relative fiber throughput.
+- Added an opt-in wide-aperture normalization for bright, isolated
+  4MOST LRS-B red optimal spectra.
 
 
 Script Changes
@@ -79,6 +88,10 @@ Under-the-hood Improvements
   provide archived order widths for orders inserted by
   ``[calibrations][[slitedges]] add_missed_orders``; currently only Keck/ESI
   does.
+- Added ``get_fiber_traces`` and ``calibrate_fiber_aperture`` hooks to the base
+  ``Spectrograph`` class for ``Fiber``-pypeline spectrographs that supply their
+  own trace calibration or aperture correction.  The defaults keep the traces
+  refined from the science image and change nothing.
 
 
 Bug Fixes

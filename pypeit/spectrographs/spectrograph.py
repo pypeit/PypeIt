@@ -119,6 +119,13 @@ class Spectrograph:
     spectrograph.
     """
 
+    fiber_require_ifu_metadata = True
+    """
+    For the ``Fiber`` pypeline, whether spec2d and spec1d headers must carry
+    the metadata used to build IFU cubes (slit width, airmass, parallactic
+    angle and weather).  Multi-object fiber spectrographs set this to False.
+    """
+
     ech_fixed_format = None
     """
     If an echelle spectrograph, this will be set to a boolean indicating whether it is a fixed format or tiltable 
@@ -494,7 +501,10 @@ class Spectrograph:
 
         # The following are added for SlicerIFU spectrographs, as they are
         #   needed by the coadd3d routine
-        if self.pypeline in ["SlicerIFU", "Fiber"]:
+        if (
+            self.pypeline == "SlicerIFU"
+            or (self.pypeline == "Fiber" and self.fiber_require_ifu_metadata)
+        ):
             slicer_keys = [
                 "slitwid", "airmass", "parangle", "pressure", "temperature", "humidity"
             ]
@@ -881,6 +891,46 @@ class Spectrograph:
             All arrays have shape ``(nslits,)``.
         """
         return None
+
+    def get_fiber_traces(self, det, fiber_ids):
+        """
+        Return externally calibrated fiber traces for a fiber-fed spectrograph.
+
+        ``Fiber``-pypeline spectrographs that supply their own trace
+        calibration override this; otherwise the traces are refined from the
+        science image.
+
+        Parameters
+        ----------
+        det : :obj:`int`
+            1-indexed detector number.
+        fiber_ids : array-like
+            Instrument fiber identifiers, in the order of the returned traces.
+
+        Returns
+        -------
+        `numpy.ndarray`_ or None
+            Spatial trace positions with shape ``(nfiber, nspec)``, or
+            ``None`` to refine the traces from the science image.
+        """
+        return None
+
+    def calibrate_fiber_aperture(self, sobjs, image):
+        """
+        Apply an instrument-specific aperture correction to extracted fiber
+        spectra.
+
+        Called once per science exposure after ``Fiber``-pypeline extraction.
+        The default does nothing.
+
+        Parameters
+        ----------
+        sobjs : :class:`~pypeit.specobjs.SpecObjs`
+            Extracted spectra, modified in place.
+        image : `numpy.ndarray`_
+            Sky-subtracted detector image.
+        """
+        pass
 
     def get_fiber_blocks(self, det):
         """

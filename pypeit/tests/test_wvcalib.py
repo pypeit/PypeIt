@@ -304,3 +304,60 @@ def test_wvcalib_no2d():
 
     # Finish
     ofile.unlink()
+
+
+def _constant_fwhm_slits():
+    """Three vertical slits; the middle one failed its wavelength calibration."""
+    nspec, nspat = 40, 60
+    left = np.tile([5., 25., 45.], (nspec, 1))
+    slits = slittrace.SlitTraceSet(left_init=left, right_init=left + 10., binspec=1,
+                                   binspat=1, pypeline='Fiber', nspat=nspat,
+                                   PYP_SPEC='dummy')
+    slits.mask[1] = slits.bitmask.turn_on(slits.mask[1], 'BADWVCALIB')
+    return slits
+
+
+def test_build_fwhmimg_constant_fits_match_per_slit_evaluation():
+    """
+    The lookup used for constant FWHM fits gives each good slit its own value,
+    as per-slit evaluation does, and leaves bad slits and gaps at zero.
+    """
+    slits = _constant_fwhm_slits()
+    fits = [fitting.PypeItFit(fitc=np.array([[value]]), func='legendre2d', minx=0.,
+                              maxx=39., minx2=0., maxx2=1.)
+            for value in (2.5, 3.0, 3.5)]
+    waveCalib = wavecalib.WaveCalib(fwhm_map=np.asarray(fits), nslits=slits.nslits,
+                                    spat_ids=slits.spat_id)
+    tilts = np.zeros((slits.nspec, slits.nspat))
+
+    fwhmimg = waveCalib.build_fwhmimg(tilts, slits)
+
+    slitmask = slits.slit_img(pad=1)
+    expected = np.zeros_like(tilts)
+    for i in (0, 2):
+        inslit = slitmask == slits.spat_id[i]
+        spec, spat = np.where(inslit)
+        expected[inslit] = fits[i].eval(spec, np.full(spec.size, 0.5))
+    np.testing.assert_array_equal(fwhmimg, expected)
+    assert np.all(fwhmimg[slitmask == slits.spat_id[1]] == 0.)
+
+
+def test_wave_diagnostics_without_line_ids():
+    """An imported solution with a wavelength map but no line IDs."""
+    wave = np.r_[np.nan, np.linspace(4000., 5000., 9)]
+    imported = wv_fitting.WaveFit(232, wave_soln=wave, cen_wave=4500., cen_disp=125.)
+    waveCalib = wavecalib.WaveCalib(wv_fits=np.asarray([imported]), nslits=1,
+                                    spat_ids=np.asarray([232]))
+
+    diag = waveCalib.wave_diagnostics()
+
+    assert diag['minWave'][0] == 4000.
+    assert diag['maxWave'][0] == 5000.
+    assert diag['Nlin'][0] == 0
+    assert diag['IDs_Wave_cov(%)'][0] == 0.
+
+
+def test_wave_diagnostics_without_fits():
+    waveCalib = wavecalib.WaveCalib(wv_fits=np.asarray([], dtype=object), nslits=0,
+                                    spat_ids=np.asarray([], dtype=int))
+    assert len(waveCalib.wave_diagnostics()) == 0

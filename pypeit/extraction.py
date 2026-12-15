@@ -20,6 +20,27 @@ from pypeit.core import skysub, extract, flexure, flat
 from pypeit.core.moment import moment1d
 
 
+def _crop_spatial(image, columns):
+    """
+    Select the spatial columns of an image.
+
+    Parameters
+    ----------
+    image : :class:`numpy.ndarray`, scalar or None
+        Image or input that has no spatial axis.
+    columns : :obj:`slice`
+        Columns along the second axis.
+
+    Returns
+    -------
+    :class:`numpy.ndarray`, scalar or None
+        Cropped image or the original input when it has no spatial axis.
+    """
+    if image is None or np.ndim(image) < 2:
+        return image
+    return image[:, columns]
+
+
 class Extract:
     """
     This class will organize and run actions relatedt to sky subtraction, and extraction for
@@ -255,6 +276,10 @@ class Extract:
             if flat_raw is not None and flatimages.pixelflat_norm is not None:
                 # TODO: Can we just use flat_raw if flatimages.pixelflat_norm is None?
                 self.flatimg, _ = flat.flatfield(flat_raw, flatimages.pixelflat_norm)
+            elif flatimages.pixelflat_raw is not None and self.spectrograph.pypeline == 'Fiber':
+                # FiberFindObjects builds its sky-stamp profiles from the
+                # same unnormalized pixel flat.
+                self.flatimg = flatimages.pixelflat_raw
         if self.flatimg is None:
             log.warning("No flat image was found. A spectrum of the flatfield will not be extracted!")
 
@@ -993,7 +1018,7 @@ class FiberExtract(Extract):
             skymodel, bkg_redux_skymodel, objmodel, ivarmodel, outmask, sobjs
         """
         self.global_sky = global_sky
-        nspec, nspat = self.sciImg.image.shape
+        nspat = self.sciImg.image.shape[1]
 
         # Initialize output arrays
         self.outmask = self.sciImg.fullmask.copy()
@@ -1021,50 +1046,42 @@ class FiberExtract(Extract):
         # gaps and detector edges) to capture the fiber wings.  Pixels
         # belonging to a different slit are always excluded.
         #
-        # The flat-derived empirical profile for each fiber is built
-        # lazily per-iteration and discarded at the end of the iteration:
-        # For Binospec IFU, caching all of them at once costs ~134 MB per
-        # fiber on a 4k detector (~48 GB for 360 fibers).
+        # The flat-derived empirical profile for each fiber covers only the
+        # fiber's footprint and is built per iteration.
         n_opt = 0
-        # thismask depends only on SLITID, so cache it per slit rather than
-        # rebuilding a full-detector boolean array for every fiber.  Binospec
-        # has ~360 fibers spread over only ~21 block-slits per detector.
-        thismask_cache = {}
         for sobj in self.sobjs:
-            thismask = thismask_cache.get(sobj.SLITID)
-            if thismask is None:
-                # Fiber apertures may spill into unassigned pixels
-                # (slitid_img == -1); only pixels owned by another slit
-                # are excluded.
-                thismask = np.logical_not((slitid_img != sobj.SLITID)
-                                          & (slitid_img != -1))
-                thismask_cache[sobj.SLITID] = thismask
-            sobj_inmask = inmask & thismask
+            # Every array is cropped to the fiber's footprint, which holds
+            # the whole boxcar aperture and every nonzero profile pixel, so
+            # the results match a full-detector extraction exactly.
+            if self.flatimg is None:
+                oprof = None
+                columns = self.fiber_footprint(sobj.TRACE_SPAT, sobj.BOX_R_PIX, nspat)
+            else:
+                oprof, columns = self.build_empirical_profile(self.flatimg, slitid_img, sobj)
+            slit_ids = slitid_img[:, columns]
+            aperture_slit = (slit_ids == sobj.SLITID) | (slit_ids == -1)
+            aperture_mask = inmask[:, columns] & aperture_slit
+            image = imgminsky[:, columns]
+            ivar = self.sciImg.ivar[:, columns]
+            wave = self.waveimg[:, columns]
+            sky = extract_sky[:, columns]
+            fwhm = _crop_spatial(self.fwhmimg, columns)
+            flat_aperture = _crop_spatial(self.flatimg, columns)
+            base_var = _crop_spatial(self.sciImg.base_var, columns)
+            count_scale = _crop_spatial(self.sciImg.img_scale, columns)
 
             sobj.extract_boxcar(
-                imgminsky, self.sciImg.ivar, sobj_inmask,
-                self.waveimg, extract_sky,
-                fwhmimg=self.fwhmimg, flatimg=self.flatimg,
-                base_var=self.sciImg.base_var,
-                count_scale=self.sciImg.img_scale,
-                noise_floor=self.sciImg.noise_floor)
-
-            oprof = None
-            if self.flatimg is not None:
-                oprof = self._build_empirical_profile(
-                    self.flatimg, slitid_img, sobj, nspec, nspat)
+                image, ivar, aperture_mask, wave, sky, fwhmimg=fwhm, flatimg=flat_aperture,
+                base_var=base_var, count_scale=count_scale, noise_floor=self.sciImg.noise_floor,
+                spat_offset=columns.start
+            )
             if oprof is not None:
                 sobj.extract_optimal(
-                    imgminsky, self.sciImg.ivar, sobj_inmask,
-                    self.waveimg, extract_sky, thismask, oprof,
-                    fwhmimg=self.fwhmimg, flatimg=self.flatimg,
-                    base_var=self.sciImg.base_var,
-                    count_scale=self.sciImg.img_scale,
-                    noise_floor=self.sciImg.noise_floor)
+                    image, ivar, aperture_mask, wave, sky, aperture_slit, oprof, fwhmimg=fwhm,
+                    flatimg=flat_aperture, base_var=base_var, count_scale=count_scale,
+                    noise_floor=self.sciImg.noise_floor, spat_offset=columns.start
+                )
                 n_opt += 1
-            # Explicitly drop the per-fiber profile so peak memory stays
-            # constant rather than scaling with fiber count.
-            del oprof
 
         if self.flatimg is not None:
             log.info(f"Empirical-profile optimal extraction succeeded for "
@@ -1121,6 +1138,9 @@ class FiberExtract(Extract):
             log.info(f"Applied cached per-fiber wavelength refinement "
                      f"to {n_shift} fibers")
 
+        if self.objtype == 'science':
+            self.spectrograph.calibrate_fiber_aperture(self.sobjs, imgminsky)
+
         # Set the bit for pixels masked by extraction
         base_gpm = self.sciImg.select_flag(invert=True)
         self.outmask.turn_on('EXTRACT',
@@ -1137,16 +1157,45 @@ class FiberExtract(Extract):
             self.ivarmodel, self.outmask, self.sobjs
 
     @staticmethod
-    def _build_empirical_profile(flatimg, slitmask, sobj, nspec, nspat):
+    def fiber_footprint(trace, radius, nspat):
+        """
+        Select the spatial columns within ``radius`` of a trace.
+
+        One extra column on each side holds the partial pixels at the edge
+        of a boxcar aperture.
+
+        Parameters
+        ----------
+        trace : `numpy.ndarray`_
+            Spatial trace position for each spectral row.
+        radius : float
+            Aperture half-width in pixels.
+        nspat : int
+            Spatial size of the detector image.
+
+        Returns
+        -------
+        :obj:`slice`
+            Spatial columns, clipped to the detector bounds; empty when the
+            trace lies entirely off the detector.
+        """
+        margin = int(np.ceil(float(radius))) + 1
+        low = min(max(0, int(np.floor(np.min(trace))) - margin), nspat)
+        high = max(low, min(nspat, int(np.ceil(np.max(trace))) + margin + 1))
+        return slice(low, high)
+
+    @staticmethod
+    def build_empirical_profile(flatimg, slitmask, sobj):
         """
         Build one fiber's empirical spatial profile from the flat field.
 
         This is the 2D ``oprof`` image that
-        :func:`~pypeit.core.extract.extract_optimal` requires -- the same
-        ``(nspec, nspat)`` profile interface the MultiSlit/Echelle pypelines
-        use, except it is populated empirically from the flat (each fiber's
-        measured spatial PSF, wings included) rather than from a fitted or
-        analytic Gaussian.
+        :func:`~pypeit.core.extract.extract_optimal` requires, populated
+        empirically from the flat (each fiber's measured spatial PSF, wings
+        included) rather than from a fitted or analytic Gaussian.  It
+        covers only the fiber's footprint
+        (:meth:`fiber_footprint` with the aperture radius), which holds
+        every nonzero profile pixel.
 
         Algorithm, per spectral row:
 
@@ -1161,11 +1210,6 @@ class FiberExtract(Extract):
         The rest of the function is just a vectorized form of that per-row
         loop (see "Vectorized across rows" below); it is bit-identical to
         the legacy row-loop implementation.
-
-        Returns a fresh ``(nspec, nspat)`` profile each call so callers can
-        process and discard one fiber at a time -- caching the dense profile
-        for every fiber simultaneously would cost ~134 MB per fiber on a
-        4k detector (~48 GB for 360 fibers).
 
         Fiber pseudo-slit edges are not hard apertures (they sit on the
         outermost fiber, not a physical edge), so the per-row aperture
@@ -1183,7 +1227,7 @@ class FiberExtract(Extract):
         Vectorized across rows: assembles the per-row aperture in a
         compact ``(nspec, max_aper)`` form, evaluates the slit and
         flat-validity predicates with numpy, and scatters the normalized
-        weights into a fresh dense array.  Bit-identical to the legacy
+        weights into the footprint.  Bit-identical to the legacy
         row-loop implementation.
 
         Parameters
@@ -1196,18 +1240,21 @@ class FiberExtract(Extract):
         sobj : :class:`~pypeit.specobj.SpecObj`
             One fiber with ``SLITID``, ``TRACE_SPAT`` and ``BOX_R_PIX``
             set.
-        nspec, nspat : int
-            Detector image shape.
 
         Returns
         -------
-        `numpy.ndarray`_ or None
+        profile : `numpy.ndarray`_ or None
             Per-pixel profile normalized to unit sum per row in the
-            aperture, shape ``(nspec, nspat)``.  ``None`` when the fiber's
-            slit footprint is empty or no row has any valid data.
+            aperture, shape ``(nspec, columns.stop - columns.start)``.
+            ``None`` when the fiber's slit footprint is empty or no row has
+            any valid data.
+        columns : :obj:`slice`
+            Detector columns of the profile.
         """
+        nspec, nspat = flatimg.shape
         trace = np.asarray(sobj.TRACE_SPAT, dtype=float)
         box_r = float(sobj.BOX_R_PIX)
+        columns = FiberExtract.fiber_footprint(trace, box_r, nspat)
 
         # Compact per-row aperture (nspec, max_aper): center on the nearest
         # integer column, then re-filter by the exact |col - trace|
@@ -1258,16 +1305,16 @@ class FiberExtract(Extract):
                 in_aper[use_uniform], uniform[use_uniform], 0.0)
 
         if not np.any(use_flat | use_uniform):
-            return None
+            return None, columns
 
-        # Scatter compact (nspec, max_aper) weights into a fresh dense
-        # (nspec, nspat) image.  Only in-image entries are written; cols
-        # clipped to nspat-1 from off-image entries would otherwise
-        # overwrite a real aperture pixel with zero.
-        prof = np.zeros((nspec, nspat), dtype=float)
+        # Scatter compact (nspec, max_aper) weights into the footprint.
+        # Only in-image entries are written; cols clipped to nspat-1 from
+        # off-image entries would otherwise overwrite a real aperture pixel
+        # with zero.
+        prof = np.zeros((nspec, columns.stop - columns.start), dtype=float)
         mask_flat = in_image.ravel()
         rs = rows_idx.ravel()[mask_flat]
-        cs = cols_2d.ravel()[mask_flat]
+        cs = cols_2d.ravel()[mask_flat] - columns.start
         ws = weights.ravel()[mask_flat]
         prof[rs, cs] = ws
-        return prof
+        return prof, columns

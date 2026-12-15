@@ -1412,7 +1412,14 @@ class FiberFindObjects(FindObjects):
         # in individual blocks; without this refinement the end-fiber aperture
         # can miss its real peak and leave a large per-pixel residual at the
         # block edge.
-        self._refine_fiber_traces(sobjs_obj)
+        traces = self.spectrograph.get_fiber_traces(self.det, [s.MASKDEF_ID for s in sobjs_obj])
+        if traces is None:
+            self._refine_fiber_traces(sobjs_obj)
+        else:
+            if traces.shape != (len(sobjs_obj), self.sciImg.image.shape[0]):
+                raise PypeItError("Calibrated fiber traces do not match the science image.")
+            for sobj, trace in zip(sobjs_obj, traces):
+                sobj.TRACE_SPAT = trace.copy()
 
         # Attach throughput scalar to each SpecObj so the sky-model build
         # and FiberExtract see one consistent per-fiber correction.
@@ -1423,6 +1430,7 @@ class FiberFindObjects(FindObjects):
         # Boxcar pre-extract every fiber so we have BOX_WAVE + BOX_COUNTS
         # for the 2D sky bspline.  FiberExtract overwrites these from
         # ``sciimg - skymodel`` later.
+        log.info(f"Pre-extracting {len(sobjs_obj)} fibers for the global sky fit.")
         self._preextract_fibers(sobjs_obj)
 
         initial_sky = self._fiber_global_skysub(sobjs_obj)
@@ -1555,16 +1563,21 @@ class FiberFindObjects(FindObjects):
                 self.tilts, self.slits, initial=True,
                 spat_flexure=self.spat_flexure_shift)
 
+        nspat = gpm.shape[1]
         for sobj in sobjs:
-            other_slit = (slitmask != sobj.SLITID) & (slitmask != -1)
-            inmask = gpm & ~other_slit
+            # The footprint holds the whole aperture, so cropping is exact.
+            columns = FiberExtract.fiber_footprint(sobj.TRACE_SPAT, sobj.BOX_R_PIX, nspat)
+            aperture_slits = slitmask[:, columns]
+            other_slit = (aperture_slits != sobj.SLITID) & (aperture_slits != -1)
+            inmask = gpm[:, columns] & ~other_slit
             try:
                 wave, flux, flux_ivar, _, _, box_gpm, fwhm, _, _, _, _ = \
                     extract.extract_boxcar(
-                        sobj.BOX_R_PIX, sobj.TRACE_SPAT,
-                        self.sciImg.image, self.sciImg.ivar,
-                        inmask, self.waveimg, zero_sky,
-                        fwhmimg=fwhmimg)
+                        sobj.BOX_R_PIX, sobj.TRACE_SPAT - columns.start,
+                        self.sciImg.image[:, columns], self.sciImg.ivar[:, columns],
+                        inmask, self.waveimg[:, columns], zero_sky[:, columns],
+                        fwhmimg=None if fwhmimg is None else fwhmimg[:, columns]
+                    )
             except PypeItError as e:
                 log.warning(f"Pre-extract failed for fiber "
                             f"{getattr(sobj, 'MASKDEF_ID', '?')}: {e}")
@@ -1951,11 +1964,9 @@ class FiberFindObjects(FindObjects):
             self._broaden_sky_per_fiber(sobjs)
 
         # Distribute each fiber's per-row sky total across its aperture using
-        # the empirical flat profile (unit sum per row).  Profiles are built
-        # per-fiber inside the loop and discarded immediately afterwards;
-        # caching a dense (nspec, nspat) profile per fiber would cost ~134 MB
-        # per fiber on a 4k detector.  Falls back to a uniform aperture stamp
-        # if the flat image isn't available or no fiber profile succeeds.
+        # the empirical flat profile (unit sum per row), which covers only
+        # the fiber's footprint.  Falls back to a uniform aperture stamp if
+        # the flat image isn't available or no fiber profile succeeds.
         flatimg = self._load_flatimg()
         if flatimg is None:
             log.warning("No flat image for empirical profiles; using uniform "
@@ -1968,17 +1979,14 @@ class FiberFindObjects(FindObjects):
             sky_spec = sobj.BOX_COUNTS_SKY
             if sky_spec is None:
                 continue
-            prof = FiberExtract._build_empirical_profile(
-                flatimg, slitmask, sobj, nspec, nspat)
+            prof, columns = FiberExtract.build_empirical_profile(flatimg, slitmask, sobj)
             if prof is None:
                 continue
             good = np.isfinite(sky_spec)
             if not np.any(good):
-                del prof
                 continue
-            sky_model[good, :] += prof[good, :] * sky_spec[good, None]
+            sky_model[good, columns] += prof[good, :] * sky_spec[good, None]
             n_stamped += 1
-            del prof
 
         if n_stamped == 0:
             log.warning("No empirical flat profiles built; using uniform "
