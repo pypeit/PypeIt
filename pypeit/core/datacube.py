@@ -3100,12 +3100,15 @@ def generate_cube_subpixel(
         (``slice_subpixel``). The default value is 5, which divides each IFU
         slice into 5 subslices in the slice direction.
     skip_subpix_weights : bool, optional
-        If True, the computationally expensive step to calculate the
-        subpixellation weights will be skipped. If set the True, note that the
-        variance cubes returned will not be accurate. However, if you are not
-        interested in the variance cubes, this can save a lot of time, and this
-        is an example where you might consider setting this variable to True.
-        The flux datacube is unaffected by this variable.  The default is False.
+        If True, the computationally expensive step that counts the number of
+        subpixels of each detector pixel that fall in the same voxel will be
+        skipped. This count is only used to propagate the variance, because
+        these subpixels carry the same noise. If set to True, the subpixels
+        are treated as independent, and the variance cube returned will be
+        underestimated. However, if you are not interested in the variance
+        cube, this can save a lot of time, and this is an example where you
+        might consider setting this variable to True. The flux datacube is
+        unaffected by this variable.  The default is False.
     correct_dar : bool, optional
         If True, the DAR correction will be applied to the datacube. If the DAR
         correction is not available, the datacube will not be corrected.
@@ -3180,13 +3183,27 @@ def subpixellate(
     Alternatively, when spec_subpixel = spat_subpixel = slice_subpixel = 1, this
     corresponds to the nearest grid point (NGP) algorithm.
 
+    Every subpixel carries the value of its parent detector pixel, and all
+    subpixels are given equal weight (times the pixel weight in ``wghtImg``),
+    so the value of a voxel is the weighted mean of the subpixels that fall
+    in it.  If :math:`n_i` subpixels of detector pixel :math:`i` (with weight
+    :math:`w_i` and variance :math:`\sigma_i^2`) fall in the same voxel, these
+    subpixels carry exactly the same noise, so the variance of the voxel is
+
+    .. math::
+
+        \sigma^2 = \frac{\sum_i n_i^2 w_i^2 \sigma_i^2}{\left(\sum_i n_i w_i\right)^2}.
+
     .. important::
 
         If ``spec_subpixel > 1`` or ``spat_subpixel > 1`` or ``slice_subpixel >
-        1``, the errors will be correlated, and the covariance is not being
-        tracked, so the errors will not be (quite) right. There is a tradeoff
-        one has to make between sampling and better looking cubes, versus no
-        sampling and better behaved errors.
+        1``, a detector pixel contributes to several adjacent voxels, so the
+        errors of adjacent voxels are correlated. The error of each voxel is
+        correct, but the covariance between voxels is not tracked, so the
+        error of a sum of adjacent voxels (e.g., an extracted spectrum) will
+        be underestimated. There is a tradeoff one has to make between
+        sampling and better looking cubes, versus no sampling and better
+        behaved errors.
 
     Parameters
     ----------
@@ -3250,12 +3267,15 @@ def subpixellate(
         (``slice_subpixel``). The default value is 5, which divides each IFU
         slice into 5 subslices in the slice direction.
     skip_subpix_weights : bool, optional
-        If True, the computationally expensive step to calculate the
-        subpixellation weights will be skipped. If set the True, note that the
-        variance cubes returned will not be accurate. However, if you are not
-        interested in the variance cubes, this can save a lot of time, and this
-        is an example where you might consider setting this variable to True.
-        The flux datacube is unaffected by this variable.  The default is False.
+        If True, the computationally expensive step that counts the number of
+        subpixels of each detector pixel that fall in the same voxel will be
+        skipped. This count is only used to propagate the variance, because
+        these subpixels carry the same noise. If set to True, the subpixels
+        are treated as independent, and the variance cube returned will be
+        underestimated. However, if you are not interested in the variance
+        cube, this can save a lot of time, and this is an example where you
+        might consider setting this variable to True. The flux datacube is
+        unaffected by this variable.  The default is False.
     correct_dar : bool, optional
         If True, the DAR correction will be applied to the datacube. The default
         is True.
