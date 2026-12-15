@@ -394,7 +394,10 @@ def _full_detector_profile(flatimg, slitmask, trace, radius, slitid):
 
 
 def _fake_fiber_frame(seed=7):
-    """A tilted fiber near a slit edge with a flat, science image and masked pixels."""
+    """
+    A tilted fiber near a slit edge, with a flat, a science image and masked
+    pixels.
+    """
     rng = np.random.default_rng(seed)
     nspec, nspat = 120, 90
     rows = np.arange(nspec)
@@ -464,6 +467,41 @@ def test_cropped_fiber_extraction_matches_full_detector():
             name = f'{prefix}_{field}'
             np.testing.assert_allclose(getattr(cropped, name), getattr(full, name),
                                        rtol=1e-12, atol=1e-12, err_msg=name)
+
+
+def test_optimal_extraction_without_a_trace():
+    """
+    The trace is only needed when every pixel of a row is masked, so a
+    spectrum without one still extracts.
+    """
+    trace, slitmask, flatimg, image, ivar, gpm, waveimg, skyimg = _fake_fiber_frame()
+    profile, columns = FiberExtract.build_empirical_profile(
+        flatimg, slitmask, SimpleNamespace(TRACE_SPAT=trace, BOX_R_PIX=3.4, SLITID=1))
+    thismask = ((slitmask == 1) | (slitmask == -1))[:, columns]
+    mask = gpm[:, columns] & thismask
+    crop = lambda a: a[:, columns]
+
+    spectra = []
+    for spat in (trace.copy(), None):
+        sobj = SpecObj('Fiber', 'DET01', SLITID=1)
+        sobj.TRACE_SPAT = spat
+        sobj.BOX_R_PIX = 3.4
+        sobj.extract_optimal(crop(image), crop(ivar), mask, crop(waveimg), crop(skyimg),
+                             thismask, profile, spat_offset=columns.start)
+        spectra.append(sobj)
+    np.testing.assert_array_equal(spectra[1].OPT_COUNTS, spectra[0].OPT_COUNTS)
+    np.testing.assert_array_equal(spectra[1].OPT_WAVE, spectra[0].OPT_WAVE)
+
+
+@pytest.mark.parametrize('center', [-20., 140.])
+def test_footprint_of_a_trace_off_the_detector_is_empty(center):
+    columns = FiberExtract.fiber_footprint(np.full(10, center), 3.4, 100)
+    assert np.zeros((10, 100))[:, columns].shape == (10, 0)
+
+
+def test_footprint_is_clipped_at_the_detector_edges():
+    assert FiberExtract.fiber_footprint(np.array([1., 2.]), 3.4, 100) == slice(0, 8)
+    assert FiberExtract.fiber_footprint(np.array([97., 98.]), 3.4, 100) == slice(92, 100)
 
 
 def test_preextract_fast_path_uses_each_fiber_radius():

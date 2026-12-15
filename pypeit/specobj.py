@@ -896,7 +896,7 @@ class SpecObj(datamodel.DataContainer):
             imgminsky, ivar, mask, waveimg, skyimg, thismask, oprof, min_frac_use=min_frac_use,
             fwhmimg=fwhmimg, flatimg=flatimg, base_var=base_var, count_scale=count_scale,
             noise_floor=noise_floor, box_radius=self.BOX_R_PIX, trace_spec=self.trace_spec,
-            trace_spat=self.TRACE_SPAT - spat_offset
+            trace_spat=None if self.TRACE_SPAT is None else self.TRACE_SPAT - spat_offset
         )
                     
     def extract_boxcar(

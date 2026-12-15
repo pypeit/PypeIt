@@ -8,10 +8,9 @@ from pathlib import Path
 
 import numpy as np
 
-from pypeit import PypeItError, io, log
+from pypeit import PypeItError, io, log, telescopes
 from pypeit.core import framematch
 from pypeit.images.detector_container import DetectorContainer
-from pypeit.par.pypeitpar import TelescopePar
 from pypeit.spectrographs.spectrograph import Spectrograph
 
 
@@ -23,15 +22,19 @@ class VISTA4MOSTLRSBRedSpectrograph(Spectrograph):
     name = 'vista_4most_lrsb_red'
     camera = '4MOST LRS-B red'
     header_name = 'QMOST'
-    telescope = TelescopePar(
-        name='VISTA', longitude=-70.3976, latitude=-24.6157, elevation=2529.6, diameter=4.1
-    )
+    telescope = telescopes.VISTATelescopePar()
     pypeline = 'Fiber'
     fiber_require_ifu_metadata = False
     ndet = 1
     allowed_extensions = ['.fits', '.fits.fz']
     supported = False
     url = 'https://www.4most.eu/'
+
+    assignments = None
+    """
+    Fiber ID and object name for each slit position, read from the FIBINFO
+    table of the most recent science frame.
+    """
 
     @cached_property
     def aperture_scale(self):
@@ -86,17 +89,21 @@ class VISTA4MOSTLRSBRedSpectrograph(Spectrograph):
 
     def calibrate_fiber_aperture(self, sobjs, image):
         """
-        Anchor bright, isolated optimal spectra to aperture-corrected boxcar counts.
+        Anchor bright, isolated optimal spectra to aperture-corrected boxcar
+        counts.
 
         Parameters
         ----------
         sobjs : :class:`~pypeit.specobjs.SpecObjs`
             This exposure's extracted spectra with observed-frame wavelengths.
         image : :class:`numpy.ndarray`
-            Sky-subtracted detector image in electrons, before fiber throughput division.
+            Sky-subtracted detector image in electrons, before fiber
+            throughput division.
 
+        Notes
+        -----
         The boxcar and optimal medians use identical valid rows from 8440 to
-        8860 Angstrom. The grey normalization preserves spectral shape. This
+        8860 Angstrom. The gray normalization preserves spectral shape. This
         calibration only rescales the conditional uncertainties and does not
         represent uncertainty in the shared normalization.
         """
@@ -215,7 +222,7 @@ class VISTA4MOSTLRSBRedSpectrograph(Spectrograph):
             'arc': ['WAVE,DAY,SIMUARC'],
             'tilt': ['WAVE,DAY,SIMUARC'],
             'trace': ['FLAT,DAY'],
-            'pixelflat': ['FLAT,DAY'],
+            'pixelflat': ['FLAT,DAY']
         }
         match = np.isin(fitstbl['idname'], kinds.get(ftype, []))
         return good & (fitstbl['decker'] == 'CCDLRB') & match
@@ -293,7 +300,8 @@ class VISTA4MOSTLRSBRedSpectrograph(Spectrograph):
         Returns
         -------
         :obj:`tuple`
-            Detector, image, open HDU list, exposure time, data mask, and overscan mask.
+            Detector, image, open HDU list, exposure time, data mask, and
+            overscan mask.
         """
         hdu = io.fits_open(raw_file)
         try:
@@ -339,7 +347,7 @@ class VISTA4MOSTLRSBRedSpectrograph(Spectrograph):
             Arrays read from the commissioning trace NPZ.
         """
         trace_file = os.environ.get('PYPEIT_4MOST_TRACE')
-        if trace_file is None:
+        if not trace_file:
             raise PypeItError('Set PYPEIT_4MOST_TRACE to the commissioning trace NPZ.')
         with np.load(Path(trace_file)) as saved:
             return {key: saved[key] for key in saved.files}
@@ -384,7 +392,7 @@ class VISTA4MOSTLRSBRedSpectrograph(Spectrograph):
             Detector bad-pixel mask.
         """
         mask = super().bpm(filename, det, shape=shape, msbias=msbias)
-        if 'PYPEIT_4MOST_TRACE' in os.environ:
+        if os.environ.get('PYPEIT_4MOST_TRACE'):
             mask[~self.trace_calibration['valid_rows'], :] = 1
         return mask
 
@@ -428,9 +436,22 @@ class VISTA4MOSTLRSBRedSpectrograph(Spectrograph):
         """
         cal = self.trace_calibration
         slit = cal['slit_position'][cal['block'] == block_idx]
-        assignments = self.assignments
+        assignments = self._science_assignments()
         ids, names = zip(*(assignments[int(position)] for position in slit))
         return {'fiber_id': np.asarray(ids), 'fiber_name': np.asarray(names)}
+
+    def _science_assignments(self):
+        """
+        Return the fiber assignments of the most recent science frame.
+
+        Returns
+        -------
+        :obj:`dict`
+            Fiber ID and object name for each slit position.
+        """
+        if self.assignments is None:
+            raise PypeItError('Read a 4MOST science frame before matching its fibers.')
+        return self.assignments
 
     def get_fiber_traces(self, det, fiber_ids):
         """
@@ -449,6 +470,7 @@ class VISTA4MOSTLRSBRedSpectrograph(Spectrograph):
             Spatial trace positions with shape (fiber, spectral row).
         """
         cal = self.trace_calibration
-        by_id = {int(fiber): slit for slit, (fiber, _) in self.assignments.items()}
+        assignments = self._science_assignments()
+        by_id = {int(fiber): slit for slit, (fiber, _) in assignments.items()}
         idx = {int(slit): i for i, slit in enumerate(cal['slit_position'])}
         return cal['trace'][:, [idx[by_id[fiber]] for fiber in fiber_ids]].T

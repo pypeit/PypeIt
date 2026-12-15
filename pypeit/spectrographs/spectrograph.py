@@ -119,8 +119,12 @@ class Spectrograph:
     spectrograph.
     """
 
-    # IFU cube construction needs additional output metadata.
     fiber_require_ifu_metadata = True
+    """
+    For the ``Fiber`` pypeline, whether spec2d and spec1d headers must carry
+    the metadata used to build IFU cubes (slit width, airmass, parallactic
+    angle and weather).  Multi-object fiber spectrographs set this to False.
+    """
 
     ech_fixed_format = None
     """
@@ -913,7 +917,8 @@ class Spectrograph:
 
     def calibrate_fiber_aperture(self, sobjs, image):
         """
-        Apply an instrument-specific aperture correction to extracted fiber spectra.
+        Apply an instrument-specific aperture correction to extracted fiber
+        spectra.
 
         Called once per science exposure after ``Fiber``-pypeline extraction.
         The default does nothing.

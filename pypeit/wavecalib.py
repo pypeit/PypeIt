@@ -428,13 +428,17 @@ class WaveCalib(calibframe.CalibFrame):
 
         """
         # Imported solutions can have a wavelength map with no saved line IDs.
-        minWave, maxWave = np.asarray([_finite_range(f.wave_soln) for f in self.wv_fits]).T
+        minWave, maxWave = np.asarray(
+            [_finite_range(f.wave_soln) for f in self.wv_fits]
+        ).reshape(-1, 2).T
         lines = [
             np.empty(0) if f.pypeitfit is None or f.pypeitfit.gpm is None or f.wave_fit is None
             else f.wave_fit[f.pypeitfit.gpm == 1]
             for f in self.wv_fits
         ]
-        lines_wmin, lines_wmax = np.asarray([_finite_range(w) for w in lines]).T
+        lines_wmin, lines_wmax = np.asarray(
+            [_finite_range(w) for w in lines]
+        ).reshape(-1, 2).T
 
         # wavelength coverage of fitted ID'd lines
         lines_waverange = lines_wmax - lines_wmin

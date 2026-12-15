@@ -1018,7 +1018,7 @@ class FiberExtract(Extract):
             skymodel, bkg_redux_skymodel, objmodel, ivarmodel, outmask, sobjs
         """
         self.global_sky = global_sky
-        nspec, nspat = self.sciImg.image.shape
+        nspat = self.sciImg.image.shape[1]
 
         # Initialize output arrays
         self.outmask = self.sciImg.fullmask.copy()
@@ -1049,19 +1049,7 @@ class FiberExtract(Extract):
         # The flat-derived empirical profile for each fiber covers only the
         # fiber's footprint and is built per iteration.
         n_opt = 0
-        # thismask depends only on SLITID, so cache it per slit rather than
-        # rebuilding a full-detector boolean array for every fiber.  Binospec
-        # has ~360 fibers spread over only ~21 block-slits per detector.
-        thismask_cache = {}
         for sobj in self.sobjs:
-            thismask = thismask_cache.get(sobj.SLITID)
-            if thismask is None:
-                # Fiber apertures may spill into unassigned pixels
-                # (slitid_img == -1); only pixels owned by another slit
-                # are excluded.
-                thismask = np.logical_not((slitid_img != sobj.SLITID)
-                                          & (slitid_img != -1))
-                thismask_cache[sobj.SLITID] = thismask
             # Every array is cropped to the fiber's footprint, which holds
             # the whole boxcar aperture and every nonzero profile pixel, so
             # the results match a full-detector extraction exactly.
@@ -1070,7 +1058,8 @@ class FiberExtract(Extract):
                 columns = self.fiber_footprint(sobj.TRACE_SPAT, sobj.BOX_R_PIX, nspat)
             else:
                 oprof, columns = self.build_empirical_profile(self.flatimg, slitid_img, sobj)
-            aperture_slit = thismask[:, columns]
+            slit_ids = slitid_img[:, columns]
+            aperture_slit = (slit_ids == sobj.SLITID) | (slit_ids == -1)
             aperture_mask = inmask[:, columns] & aperture_slit
             image = imgminsky[:, columns]
             ivar = self.sciImg.ivar[:, columns]
@@ -1187,11 +1176,12 @@ class FiberExtract(Extract):
         Returns
         -------
         :obj:`slice`
-            Spatial columns, clipped to the detector bounds.
+            Spatial columns, clipped to the detector bounds; empty when the
+            trace lies entirely off the detector.
         """
         margin = int(np.ceil(float(radius))) + 1
-        low = max(0, int(np.floor(np.min(trace))) - margin)
-        high = min(nspat, int(np.ceil(np.max(trace))) + margin + 1)
+        low = min(max(0, int(np.floor(np.min(trace))) - margin), nspat)
+        high = max(low, min(nspat, int(np.ceil(np.max(trace))) + margin + 1))
         return slice(low, high)
 
     @staticmethod
