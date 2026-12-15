@@ -299,6 +299,14 @@ Bug Fixes
   add_missed_orders`` are now placed correctly.  The measured offset from the
   archived order positions is now subtracted instead of added, and any
   user-provided ``[calibrations][[slitedges]] order_offset`` is now included.
+- Preserve multi-order ``pypeit_identify`` wavelength solutions when an echelle
+  order has no fit, keeping skipped orders aligned in saved templates.  Also
+  exclude pixels in orders rejected during sky fitting and return cleanly
+  from object finding when all orders are masked (PR #2225).
+- Prevent wavelength calibration from failing when a slit has no measurable
+  arc lines by using a constant map of the configured FWHM.  Honor configured
+  ``sigdetect`` and ``fwhm`` values when building FWHM maps, including
+  validated per-slit detection thresholds (PR #2242).
 - Wavelength solutions that pass exactly through the identified arc lines
   (i.e., with zero degrees of freedom and an RMS of zero) are no longer
   accepted.  If there are too few lines for the order of the final fit
