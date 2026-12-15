@@ -86,11 +86,11 @@ where
 For JWST/NIRSpec, the processed images are flux calibrated (MJy per pixel) and
 their noise is modeled in electrons: :math:`s\prime` also includes the
 conversion between the image units and electrons (see
-:ref:`jwst_nirspec_noise`), :math:`V_{\rm rn}` is the readnoise variance
-provided by the JWST pipeline plus the excess detector noise (see the
-``empirical_rn`` parameter below), and there is no dark-current term, because
-the dark current is subtracted by the JWST pipeline (its shot noise is part of
-the excess detector noise).
+:ref:`JWST/NIRSpec noise model <jwst_nirspec_noise>`), :math:`V_{\rm rn}` is the
+readnoise variance provided by the JWST pipeline plus the excess detector noise
+(see the ``empirical_rn`` parameter below), and there is no dark-current term,
+because the dark current is subtracted by the JWST pipeline (its shot noise is
+part of the excess detector noise).
 
 We emphasize that this is a *model* for the per-pixel image variance,
 particularly because we are using the as-observed pixel value to estimate the
@@ -170,7 +170,8 @@ excess) to have a robust standard deviation of unity; see
 :func:`~pypeit.core.procimg.excess_variance`.  This excess is measured on the
 differences of the exposures with the same configuration or, if there are none,
 on the science image itself, and it is added to :math:`V_{\rm rn}` for all the
-pixels of the detector.  See :ref:`jwst_nirspec_noise` for the details.
+pixels of the detector.  See the :ref:`JWST/NIRSpec noise model
+<jwst_nirspec_noise>` for the details.
 
 By default, the readnoise variance image does *not* include digitization noise.
 Digitization noise is driven by the conversion from counts to ADU via the gain
