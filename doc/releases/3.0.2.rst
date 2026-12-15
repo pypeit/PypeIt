@@ -1,0 +1,21 @@
+Version 3.0.2
+=============
+
+Bug Fixes
+---------
+
+- Fixed the weights of the ``subpixel`` method (the default) used to build
+  datacubes with ``pypeit_coadd_datacube``.  Each subpixel was weighted by the
+  number of subpixels of the same detector pixel that fall in the same voxel,
+  so each detector pixel was weighted by the square of its overlap with the
+  voxel.  This weighting changes periodically with wavelength, at the beat
+  frequency between the detector dispersion and the wavelength step of the
+  datacube.  Spectra extracted from these datacubes therefore showed wiggles
+  (1-2 percent for GTC/MAAT standard stars).  In addition, since version
+  1.18.0, the error cubes were too small by a factor of several (about 7 for
+  GTC/MAAT datacubes).  All subpixels now have the same weight, and the error
+  cubes account for the subpixels of a detector pixel in the same voxel having
+  the same noise.  For a datacube of white noise, flux/error now has a
+  standard deviation of 1.  The covariance between adjacent voxels is still
+  not tracked.  Datacubes made with the ``ngp`` method are unaffected.
+

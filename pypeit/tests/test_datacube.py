@@ -1270,6 +1270,96 @@ def test_generate_cube_subpixel_combines_genuine_dither_with_zero_offset():
 
 
 # ---------------------------------------------------------------------------
+# Subpixel weights. Each detector pixel is divided into
+# spec_subpixel x spat_subpixel x slice_subpixel subpixels, and several
+# subpixels of the same detector pixel can fall in the same voxel. These
+# subpixels carry the same noise, so their number must enter the variance,
+# but every subpixel must have the same weight in the flux.
+# ---------------------------------------------------------------------------
+
+def _build_synthetic_white_noise_cubes():
+    """
+    Build subpixel (5x5x5) datacubes of pure white noise on the synthetic
+    3-slit detector, with and without the subpixel weights.
+
+    The detector pixels have different variances and different weights, and
+    the cube spaxel (0.35 arcsec) and wavelength step (1.3 Angstrom) do not
+    match the slice width (0.5 arcsec) or the detector dispersion
+    (2 Angstrom/pixel), so the number of subpixels of a detector pixel that
+    fall in a voxel changes from voxel to voxel.
+
+    Returns
+    -------
+    cubes : dict
+        The output of `generate_cube_subpixel`, (flxcube, sigcube, bpmcube,
+        normcube, wave), keyed by the value of `skip_subpix_weights`.
+    """
+    slits, tilts, astrom_trans, _, _, _, waveImg, wave0, dwv, _, _ = \
+        _make_synthetic_three_slit_detector()
+    slitid_img_gpm = slits.slit_img(pad=0)
+    slitid_img_gpm[slitid_img_gpm < 0] = 0
+    frame_wcs = _make_synthetic_frame_wcs(150.0, 10.0, wave0, dwv)
+    raimg, decimg, _ = slits.get_radec_image(frame_wcs, astrom_trans, tilts)
+    cube_wcs, voxedges, _ = datacube.create_wcs(
+        raimg, decimg, waveImg, slitid_img_gpm, 0.35 / 3600.0, 1.3)
+
+    rng = np.random.default_rng(12345)
+    sigma = rng.uniform(0.5, 2.0, waveImg.shape)
+    sciImg = rng.normal(0.0, sigma)
+    ivarImg = 1.0 / sigma**2
+    wghtImg = rng.uniform(0.5, 1.5, waveImg.shape)
+
+    cubes = {}
+    for skip in [False, True]:
+        cubes[skip] = datacube.generate_cube_subpixel(
+            cube_wcs, voxedges, sciImg, ivarImg, waveImg, slitid_img_gpm, wghtImg,
+            frame_wcs, tilts, slits, astrom_trans, all_dar=None, ra_offset=0.0,
+            dec_offset=0.0, spec_subpixel=5, spat_subpixel=5, slice_subpixel=5,
+            skip_subpix_weights=skip, correct_dar=False
+        )
+    return cubes
+
+
+def test_subpixellate_white_noise_errors():
+    """The error cube of the subpixel algorithm must describe the noise in
+    each voxel: for a cube of pure white noise, flux/error must have a mean
+    of 0 and a standard deviation of 1.
+
+    The weights used by PypeIt versions 1.18.0 to 3.0.1 give a standard
+    deviation of ~4.3 for this test.
+    """
+    flxcube, sigcube, bpmcube, _, _ = _build_synthetic_white_noise_cubes()[False]
+    gpm = np.logical_not(bpmcube)
+    assert gpm.sum() > 1000, 'too few good voxels for a reliable test'
+    resid = flxcube[gpm] / sigcube[gpm]
+    assert abs(np.mean(resid)) < 0.2, \
+        f'flux/error of a white-noise cube should have a mean of 0, not {np.mean(resid):.3f}'
+    assert abs(np.std(resid) - 1) < 0.1, \
+        f'flux/error of a white-noise cube should have a standard deviation of 1, ' \
+        f'not {np.std(resid):.3f}'
+
+
+def test_subpixellate_flux_independent_of_subpix_weights():
+    """The subpixel weights must only enter the variance: the flux cube must
+    be the same whether or not they are calculated, and the error cube must
+    be larger with them, because the subpixels of a detector pixel in the
+    same voxel carry the same noise.
+    """
+    cubes = _build_synthetic_white_noise_cubes()
+    flx, sig, bpm, _, _ = cubes[False]
+    flx_skip, sig_skip, bpm_skip, _, _ = cubes[True]
+    assert np.array_equal(bpm, bpm_skip), \
+        'the bad-pixel cube should not depend on skip_subpix_weights'
+    assert np.allclose(flx, flx_skip, rtol=1e-12, atol=0.0), \
+        'the flux cube should not depend on skip_subpix_weights'
+    gpm = np.logical_not(bpm)
+    assert np.all(sig[gpm] >= sig_skip[gpm] * (1 - 1e-12)), \
+        'the error cube should not be smaller with the subpixel weights than without them'
+    assert np.median(sig[gpm] / sig_skip[gpm]) > 2, \
+        'the subpixel weights should increase the error of most voxels'
+
+
+# ---------------------------------------------------------------------------
 # Cross-correlation alignment sign convention. Unlike test_align_phase above
 # (which builds its own ad hoc 2D WCS), this test builds the white-light
 # image WCS via the REAL create_wcs()/generate_WCS() pipeline, so it jointly
