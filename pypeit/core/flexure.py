@@ -886,9 +886,11 @@ def spec_flexure_slit_global(sciImg, waveimg, global_sky, par, slits, slitmask,
     """
     # TODO :: Need to think about spatial flexure - is the appropriate spatial flexure already included in trace_spat via left/right slits?
     slit_specs = []
-    # get boxcar radius. Needs to be in pixels
+    # Boxcar radius in binned pixels: boxcar_radius is in arcsec, and the
+    # platescale is in arcsec per unbinned pixel
     _, binspat = parse.parse_binning(sciImg.detector.binning)
-    box_radius = par['reduce']['extraction']['boxcar_radius'] * sciImg.detector.platescale * binspat
+    binned_platescale = sciImg.detector.platescale * binspat
+    box_radius = par['reduce']['extraction']['boxcar_radius'] / binned_platescale
 
     for ss in range(slits.nslits):
         if not gd_slits[ss]:
