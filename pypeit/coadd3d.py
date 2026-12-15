@@ -763,6 +763,9 @@ class CoAdd3D:
         self.skysub_default = "image"
         # This is the default behaviour (i.e. to use the "image" for the sky subtraction)
         self.skyImgDef, self.skySclDef = None, None
+        # The variance (in counts^2/s^2) and bad-pixel mask of the default sky
+        # frame (None, unless the default is a dedicated sky frame)
+        self.skyVarDef, self.skyBpmDef = None, None
         # The slits and spatial flexure of the default sky frame
         self.skySlitsDef, self.skySpatFlexureDef = None, None
         self.set_default_skysub()
@@ -1150,6 +1153,8 @@ class CoAdd3D:
                 self.skysub_default = self.cubepar['skysub_frame']
                 self.skyImgDef = spec2DObj.sciimg / skysub_exptime  # Sky counts/second
                 # self.skyImgDef = spec2DObj.skymodel/skysub_exptime  # Sky counts/second
+                self.skyVarDef = utils.inverse(spec2DObj.ivarraw) / skysub_exptime**2
+                self.skyBpmDef = sky_frame_bpm(spec2DObj)
                 self.skySclDef = spec2DObj.scaleimg
                 self.skySlitsDef = spec2DObj.slits
                 self.skySpatFlexureDef = spec2DObj.sci_spat_flexure
@@ -1175,22 +1180,32 @@ class CoAdd3D:
                     * none: Do not perform sky subtraction
 
         Returns:
-            :obj:`tuple`: Contains (this_skysub, skyImg, skyScl) where
-            this_skysub is a :obj:`str` that describes the sky subtration mode
-            to be used (see opts_skysub description), skyImg is a
+            :obj:`tuple`: Contains (this_skysub, skyImg, skyScl, skyVar,
+            skyBpm) where this_skysub is a :obj:`str` that describes the sky
+            subtration mode to be used (see opts_skysub description), skyImg
+            is a `numpy.ndarray`_ (2D, same shape as science frame) containing
+            the sky frame to be subtracted from the science frame, skyScl is a
             `numpy.ndarray`_ (2D, same shape as science frame) containing the
-            sky frame to be subtracted from the science frame, and skyScl is a
-            `numpy.ndarray`_ (2D, same shape as science frame) containing the
-            relative spectral scaling that has been applied to the returned sky
-            frame.  If the sky frame is a different frame, the returned images
-            are applied pixel by pixel, provided that the spatial flexure of
-            the two frames is the same, to within the ``spat_flexure_tol``
-            parameter (see :func:`check_spat_flexure`).
+            relative spectral scaling that has been applied to the returned
+            sky frame, skyVar is a `numpy.ndarray`_ (2D, same shape as science
+            frame) containing the variance of skyImg, and skyBpm is a boolean
+            `numpy.ndarray`_ (2D, same shape as science frame) that is True
+            for the pixels of the sky frame that cannot be used (see
+            :func:`sky_frame_bpm`).  skyVar and skyBpm are None, unless a
+            dedicated sky frame is used: the noise of the sky model of the
+            science frame is not included.  If the sky frame is a different
+            frame, the returned images are applied pixel by pixel, provided
+            that the spatial flexure of the two frames is the same, to within
+            the ``spat_flexure_tol`` parameter (see
+            :func:`check_spat_flexure`).
         """
         this_skysub = self.skysub_default
         # The slits and spatial flexure of the sky frame (None if the science
         # frame itself is used)
         src_slits, src_spat_flexure = None, None
+        # The variance and bad-pixel mask of the sky frame (None, unless a
+        # dedicated sky frame is used)
+        skyVar, skyBpm = None, None
         if self.skysub_default == "image":
             skyImg = spec2DObj.skymodel
             skyScl = spec2DObj.scaleimg
@@ -1198,6 +1213,9 @@ class CoAdd3D:
             skyImg = self.skyImgDef.copy() * exptime
             skyScl = self.skySclDef.copy()
             src_slits, src_spat_flexure = self.skySlitsDef, self.skySpatFlexureDef
+            if self.skyVarDef is not None:
+                skyVar = self.skyVarDef * exptime**2
+                skyBpm = self.skyBpmDef
         # See if there's any changes from the default behaviour
         if opts_skysub is not None:
             if opts_skysub.lower() == 'default':
@@ -1205,21 +1223,28 @@ class CoAdd3D:
                     skyImg = spec2DObj.skymodel
                     skyScl = spec2DObj.scaleimg
                     src_slits, src_spat_flexure = None, None
+                    skyVar, skyBpm = None, None
                     this_skysub = "image"  # Use the current spec2d for sky subtraction
                 else:
                     skyImg = self.skyImgDef.copy() * exptime
                     skyScl = self.skySclDef.copy()
                     src_slits, src_spat_flexure = self.skySlitsDef, self.skySpatFlexureDef
+                    skyVar, skyBpm = None, None
+                    if self.skyVarDef is not None:
+                        skyVar = self.skyVarDef * exptime**2
+                        skyBpm = self.skyBpmDef
                     this_skysub = self.skysub_default  # Use the global value for sky subtraction
             elif opts_skysub.lower() == 'image':
                 skyImg = spec2DObj.skymodel
                 skyScl = spec2DObj.scaleimg
                 src_slits, src_spat_flexure = None, None
+                skyVar, skyBpm = None, None
                 this_skysub = "image"  # Use the current spec2d for sky subtraction
             elif opts_skysub.lower() == 'none':
                 skyImg = np.array([0.0])
                 skyScl = np.array([1.0])
                 src_slits, src_spat_flexure = None, None
+                skyVar, skyBpm = None, None
                 this_skysub = "none"  # Don't do sky subtraction
             else:
                 # Load a user specified frame for sky subtraction
@@ -1233,6 +1258,8 @@ class CoAdd3D:
                         "Could not load skysub image from spec2d file:\n" + opts_skysub
                     )
                 skyImg = spec2DObj_sky.sciimg * exptime / skysub_exptime  # Sky counts
+                skyVar = utils.inverse(spec2DObj_sky.ivarraw) * (exptime / skysub_exptime)**2
+                skyBpm = sky_frame_bpm(spec2DObj_sky)
                 skyScl = spec2DObj_sky.scaleimg
                 src_slits, src_spat_flexure = spec2DObj_sky.slits, spec2DObj_sky.sci_spat_flexure
                 this_skysub = opts_skysub  # User specified spec2d for sky subtraction
@@ -1246,7 +1273,7 @@ class CoAdd3D:
                 spec2DObj, src_slits, src_spat_flexure, 'sky', this_skysub, 'skysub_frame'
             )
         # Return the skysub params for this frame
-        return this_skysub, skyImg, skyScl
+        return this_skysub, skyImg, skyScl, skyVar, skyBpm
 
     def add_grating_corr(self, flatfile, slits, initial=True):
         """
@@ -1547,7 +1574,7 @@ class SlicerIFUCoAdd3D(CoAdd3D):
             #  (3) Apply relative scale correction to both science and ivar
 
             # Set the default behaviour if a global skysub frame has been specified
-            this_skysub, skyImg, skyScl = self.get_current_skysub(
+            this_skysub, skyImg, skyScl, skyVar, skyBpm = self.get_current_skysub(
                 spec2DObj, exptime, opts_skysub=self.skysub_frame[ff]
             )
 
@@ -1566,7 +1593,10 @@ class SlicerIFUCoAdd3D(CoAdd3D):
             # Extract the relevant information from the spec2d file
             # - Subtract sky and apply relative illumination
             sciImg = (spec2DObj.sciimg - skyImg * relSclSky) * relScale
-            ivar = spec2DObj.ivarraw / relScale ** 2
+            # - If a dedicated sky frame is subtracted, include its variance
+            ivar = spec2DObj.ivarraw if skyVar is None \
+                else sky_subtracted_ivar(spec2DObj.ivarraw, skyVar, relSclSky)
+            ivar = ivar / relScale ** 2
             waveimg = spec2DObj.waveimg
             bpmmask = spec2DObj.bpmmask
 
@@ -1673,6 +1703,9 @@ class SlicerIFUCoAdd3D(CoAdd3D):
             # Construct a good pixel mask
             # TODO: This should use the mask function to figure out which elements are masked.
             onslit_gpm = (slitid_img > 0) & (bpmmask.mask == 0) & sky_is_good
+            if skyBpm is not None:
+                # Also mask the bad pixels of a dedicated sky frame
+                onslit_gpm &= np.logical_not(skyBpm)
 
             # Generate the alignment splines, and then retrieve images of the RA
             # and Dec of every pixel, and the number of spatial pixels in each
@@ -2284,6 +2317,70 @@ class SlicerIFUCoAdd3D(CoAdd3D):
         # Do we need to generate individual datacubes or a single combined datacube on a single WCS?
         if self._save_separate or self.combine:
             self.make_datacubes()
+
+
+SKY_FRAME_IGNORED_BITS = ['MINCOUNTS', 'EXTRACT']
+"""
+The bits of the bad-pixel mask of a dedicated sky frame that are not
+propagated to the science frame (see :func:`sky_frame_bpm`).
+"""
+
+
+def sky_frame_bpm(spec2DObj_sky):
+    """
+    Find the pixels of a dedicated sky frame that cannot be subtracted from a
+    science frame.
+
+    The processed image of the sky frame (``sciimg``) is subtracted from the
+    science frame pixel by pixel, so the pixels where this image is bad (e.g.,
+    cosmic rays, bad pixels, or pixels with an undefined inverse variance) must
+    also be masked in the science frame.  The bits in
+    :data:`SKY_FRAME_IGNORED_BITS` are not propagated: ``MINCOUNTS`` flags the
+    pixels with low counts, which are valid sky measurements (masking them
+    would bias the sky-subtracted science frame wherever the sky is faint),
+    and ``EXTRACT`` refers to the sky model and the extraction of the sky
+    frame, not to its processed image.
+
+    Parameters
+    ----------
+    spec2DObj_sky : :class:`~pypeit.spec2dobj.Spec2DObj`
+        2D PypeIt spectra object of the sky frame.
+
+    Returns
+    -------
+    `numpy.ndarray`_
+        Boolean array, with the same shape as the sky frame, that is True for
+        the pixels that cannot be used.
+    """
+    bpmmask = spec2DObj_sky.bpmmask
+    flags = [bit for bit in bpmmask.bit_keys() if bit not in SKY_FRAME_IGNORED_BITS]
+    return bpmmask.flagged(flag=flags) | np.logical_not(spec2DObj_sky.ivarraw > 0)
+
+
+def sky_subtracted_ivar(ivar, sky_var, sky_scale):
+    """
+    Calculate the inverse variance of a science frame after a dedicated sky
+    frame has been subtracted from it.
+
+    Parameters
+    ----------
+    ivar : `numpy.ndarray`_
+        Inverse variance of the science frame.
+    sky_var : `numpy.ndarray`_
+        Variance of the sky frame, in the units of the science frame (i.e.,
+        scaled to the exposure time of the science frame).
+    sky_scale : `numpy.ndarray`_, :obj:`float`
+        The factor that the sky frame is multiplied by before it is
+        subtracted from the science frame.
+
+    Returns
+    -------
+    `numpy.ndarray`_
+        Inverse variance of the sky-subtracted science frame.  It is zero
+        wherever ``ivar`` is zero.
+    """
+    var = utils.inverse(ivar) + sky_var * sky_scale**2
+    return np.where(ivar > 0, utils.inverse(var), 0.0)
 
 
 def _spat_flexure_range(spat_flexure):

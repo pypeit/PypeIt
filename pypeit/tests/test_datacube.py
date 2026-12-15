@@ -2022,6 +2022,83 @@ def test_check_spat_flexure_different_slits(caplog):
         'A warning should be printed for frames with different slits'
 
 
+def test_sky_frame_bpm():
+    # The bad pixels of a dedicated sky frame are masked in the science
+    # frame, except for the pixels with low counts (MINCOUNTS) and the pixels
+    # masked during the extraction of the sky frame (EXTRACT)
+    from types import SimpleNamespace
+    from pypeit.coadd3d import sky_frame_bpm
+    from pypeit.images.imagebitmask import ImageBitMaskArray
+    shape = (5, 5)
+    bpmmask = ImageBitMaskArray(shape)
+    bpmmask.turn_on('CR', select=(0, 0))
+    bpmmask.turn_on('MINCOUNTS', select=(1, 1))
+    bpmmask.turn_on('EXTRACT', select=(2, 2))
+    bpmmask.turn_on('BPM', select=(3, 3))
+    ivarraw = np.ones(shape)
+    ivarraw[4, 4] = 0.0
+    bpm = sky_frame_bpm(SimpleNamespace(bpmmask=bpmmask, ivarraw=ivarraw))
+    expected = np.zeros(shape, dtype=bool)
+    expected[0, 0] = expected[3, 3] = expected[4, 4] = True
+    assert np.array_equal(bpm, expected), \
+        'Only the CR, BPM and zero-ivar pixels of the sky frame should be masked'
+
+
+def test_sky_subtracted_ivar():
+    # The variance of a scaled sky frame is added to the variance of the
+    # science frame, and pixels with zero inverse variance stay masked
+    from pypeit.coadd3d import sky_subtracted_ivar
+    ivar = np.array([4.0, 1.0, 0.0])
+    sky_var = np.array([0.25, 1.0, 1.0])
+    assert np.allclose(sky_subtracted_ivar(ivar, sky_var, 2.0), [0.8, 0.2, 0.0])
+
+    # flux * sqrt(ivar) of a sky-subtracted white-noise image has a standard
+    # deviation of 1
+    rng = np.random.default_rng(1)
+    npix = 100000
+    sig_sci, sig_sky, scale = rng.uniform(0.5, 2.0, npix), rng.uniform(0.5, 2.0, npix), 1.3
+    sci, sky = rng.normal(0.0, sig_sci), rng.normal(0.0, sig_sky)
+    ivar = sky_subtracted_ivar(1 / sig_sci**2, sig_sky**2, scale)
+    assert abs(np.std((sci - scale * sky) * np.sqrt(ivar)) - 1) < 0.01, \
+        'The inverse variance does not describe the noise of the sky-subtracted image'
+
+
+def test_get_current_skysub_sky_frame(monkeypatch):
+    # A dedicated sky frame is scaled to the exposure time of the science
+    # frame, and so are its variance and bad-pixel mask; the sky model of the
+    # science frame has no variance or bad-pixel mask
+    from types import SimpleNamespace
+    from pypeit import spec2dobj
+    from pypeit.images.imagebitmask import ImageBitMaskArray
+    shape = (4, 6)
+    bpmmask = ImageBitMaskArray(shape)
+    bpmmask.turn_on('CR', select=(1, 2))
+    sky = SimpleNamespace(sciimg=np.full(shape, 10.0), ivarraw=np.full(shape, 0.1),
+                          bpmmask=bpmmask, scaleimg=np.ones(shape), slits=None,
+                          sci_spat_flexure=None, head0=None)
+    monkeypatch.setattr(spec2dobj.Spec2DObj, 'from_file', lambda *args, **kwargs: sky)
+    # The sky frame has an exposure time of 50s, and the science frame 100s
+    coadd = SimpleNamespace(skysub_default='image', detname='DET01', chk_version=False,
+                            spectrograph=SimpleNamespace(get_meta_value=lambda hdr, key: 50.0))
+    sci = SimpleNamespace(skymodel=np.full(shape, 5.0), scaleimg=np.ones(shape))
+
+    this_skysub, skyImg, skyScl, skyVar, skyBpm = SlicerIFUCoAdd3D.get_current_skysub(
+        coadd, sci, 100.0, opts_skysub='spec2d_sky.fits')
+    assert this_skysub == 'spec2d_sky.fits'
+    assert np.allclose(skyImg, 20.0), 'The sky frame should be scaled to the exposure time'
+    assert np.allclose(skyVar, 40.0), \
+        'The variance of the sky frame should be scaled by the square of the exposure time ratio'
+    expected = np.zeros(shape, dtype=bool)
+    expected[1, 2] = True
+    assert np.array_equal(skyBpm, expected), 'The cosmic ray of the sky frame should be masked'
+
+    this_skysub, skyImg, skyScl, skyVar, skyBpm = SlicerIFUCoAdd3D.get_current_skysub(
+        coadd, sci, 100.0, opts_skysub='image')
+    assert this_skysub == 'image' and np.allclose(skyImg, 5.0)
+    assert skyVar is None and skyBpm is None, \
+        'The sky model of the science frame should have no variance or bad-pixel mask'
+
+
 def test_add_grating_corr_requires_waveimg(tmp_path):
     # The grating correction uses the wavelength image of the pixel flat, and
     # an old Flat file without it must be regenerated

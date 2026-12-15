@@ -270,6 +270,13 @@ Instrument-specific Updates
   ``SpectralFlat`` (e.g. ``ICMSpectralFlat``), rather than one that starts with
   ``ArcLamp`` or equals ``SpectralFlat``.  These frames, and frames whose
   ``OBJECT`` contains ``Bias``, are not typed as ``science`` or ``standard``.
+- GTC/OSIRIS, GTC/OSIRIS+ and GTC/MAAT: pixels with low counts are no longer
+  masked (``mincounts`` is now -1e10, as for most spectrographs; it was 0).
+  Every processed pixel with a value of zero or less was flagged
+  ``MINCOUNTS`` and excluded, so that, wherever the sky is faint, the noise
+  was only masked on its low side.  This biased the sky model, the extracted
+  spectra and the datacubes of faint sources upwards.  For example, 22% of
+  the pixels of a short MAAT sky frame were masked.
 - Keck/LRIS: the traced slit edges of long-slit observations are now refined
   to the steepest flux gradient (``refine_edges = True``), since the spatial
   flexure of such frames (with one slit edge on each detector) is measured
@@ -453,6 +460,15 @@ Bug Fixes
   using the spatial flexure and wavelength image of the pixel flat, so it no
   longer depends on which science frame first used the Flat calibration file.
   See :ref:`coadd3d_spatflex`.
+- ``pypeit_coadd_datacube``: when a dedicated sky frame (``skysub_frame``) is
+  subtracted from a science frame, the variance of the sky frame is now added
+  to the variance of the science frame, and the bad pixels of the sky frame
+  (e.g., its cosmic rays) are now masked.  Before, the error cubes only
+  included the noise of the science frame, so they were too small (by up to a
+  factor of :math:`\sqrt{2}` where the sky dominates the noise), and the
+  cosmic rays of the sky frame were left in the datacube.  Pixels flagged
+  ``MINCOUNTS`` or ``EXTRACT`` in the sky frame are not masked (see
+  :func:`~pypeit.coadd3d.sky_frame_bpm`).
 - The spatial flexure is now measured relative to the unpadded traced slit
   edges.  For spectrographs that pad the slit edges (the ``pad`` parameter of
   :ref:`edgetracepar`; e.g., APF/Levy and ARC/ARCES), the cross-correlation

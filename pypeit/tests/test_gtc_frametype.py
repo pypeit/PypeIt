@@ -173,3 +173,13 @@ def test_vet_assigned_ftypes_standard_only():
         frametype = ','.join(bitmask.flagged_bits(bits))
         assert frametype == frame[1], \
             f'Frame {frame[0]} should be typed {frame[1]} after vetting, not {frametype}'
+
+
+def test_gtc_detectors_do_not_mask_low_counts():
+    # Processed pixels with low (e.g., negative) counts are valid measurements
+    # of a faint sky, and must not be flagged MINCOUNTS
+    for name, ndet in [('gtc_osiris', 2), ('gtc_osiris_plus', 1), ('gtc_maat', 1)]:
+        spec = load_spectrograph(name)
+        for det in range(1, ndet + 1):
+            assert spec.get_detector_par(det).mincounts == -1e10, \
+                f'{name} detector {det} should not mask pixels with low counts'

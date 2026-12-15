@@ -75,7 +75,7 @@ class GTCOSIRISPlusSpectrograph(spectrograph.Spectrograph):
             darkcurr        = 5.0,  #e-/hr/pixel
             saturation      = 65535, # ADU
             nonlinear       = 0.95,
-            mincounts       = 0,
+            mincounts       = -1e10,
             numamplifiers   = 1,
             gain            = np.atleast_1d([gain]),
             ronoise         = np.atleast_1d([ronoise]),
@@ -1071,7 +1071,7 @@ class GTCOSIRISSpectrograph(spectrograph.Spectrograph):
             darkcurr        = 0.0,  # e-/pixel/hour
             saturation      = 65535., # ADU
             nonlinear       = 0.95,
-            mincounts       = 0,
+            mincounts       = -1e10,
             numamplifiers   = 1,
             gain            = np.atleast_1d([0.95]),
             ronoise         = np.atleast_1d([4.5]),
@@ -1090,7 +1090,7 @@ class GTCOSIRISSpectrograph(spectrograph.Spectrograph):
             darkcurr        = 0.0,  # e-/pixel/hour
             saturation      = 65535., # ADU
             nonlinear       = 0.95,
-            mincounts       = 0,
+            mincounts       = -1e10,
             numamplifiers   = 1,
             gain            = np.atleast_1d([0.95]),
             ronoise         = np.atleast_1d([4.5]),

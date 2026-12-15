@@ -357,7 +357,12 @@ the relative path+file of the spec2d file that you would like to
 use. If you need a different sky frame for different science frames,
 then you can specify the ``skysub_frame`` in the ``spec2d`` block of the
 ``.coadd3d`` file, similar to the way ``scale_corr`` is set in the example
-above. If you have dedicated sky frames, then it is generally
+above. The processed image of the sky frame is scaled to the exposure time
+of the science frame and subtracted pixel by pixel.  Its variance is added
+to the variance of the science frame, and its bad pixels (e.g., cosmic rays)
+are masked in the datacube; pixels with low counts (``MINCOUNTS``) are not
+masked, because they are valid measurements of a faint sky.  If you have
+dedicated sky frames, then it is generally
 recommended to reduce these frames as if they are regular science
 frames, but add the following keyword arguments at the top of your
 :ref:`coadd3d_file`:
