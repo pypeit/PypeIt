@@ -43,6 +43,7 @@ bottom of the :doc:`../spectrographs/spectrographs` page.
    Keck MOSFIRE <mosfire_howto>
    Keck NIRES <nires_howto>
    Keck NIRSPEC <nirspec_high_howto>
+   LBT LUCI <luci_howto>
    LBT MODS <mods_howto>
    LDT DeVeny <deveny_howto>
    Shane Kast <kast_howto>
