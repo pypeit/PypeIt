@@ -31,7 +31,6 @@ class VISTA4MOSTLRSBRedSpectrograph(Spectrograph):
     ndet = 1
     allowed_extensions = ['.fits', '.fits.fz']
     supported = False
-    fiber_use_compact_profiles = True
     url = 'https://www.4most.eu/'
 
     @cached_property

@@ -855,7 +855,8 @@ class SpecObj(datamodel.DataContainer):
     
     def extract_optimal(
         self, imgminsky, ivar, mask, waveimg, skyimg, thismask, oprof, min_frac_use=0.9,
-        fwhmimg=None, flatimg=None, base_var=None, count_scale=None, noise_floor=None
+        fwhmimg=None, flatimg=None, base_var=None, count_scale=None, noise_floor=None,
+        spat_offset=0
     ):
         """
         Perform an optimal extraction on the provided image.
@@ -875,6 +876,10 @@ class SpecObj(datamodel.DataContainer):
         used to set the wavelength of an extracted pixel in the case when the
         optimal extraction leads to a fully masked pixel.
 
+        ``spat_offset`` is the detector column of the first spatial pixel of
+        the input images, for images cropped around this object; the trace
+        is shifted by it and is not changed.
+
         This fills the following properties: :attr:`OPT_WAVE`,
         :attr:`OPT_COUNTS`, :attr:`OPT_COUNTS_IVAR`, :attr:`OPT_COUNTS_SIG`,
         :attr:`OPT_COUNTS_NIVAR`, :attr:`OPT_MASK`, :attr:`OPT_FWHM`,
@@ -891,12 +896,12 @@ class SpecObj(datamodel.DataContainer):
             imgminsky, ivar, mask, waveimg, skyimg, thismask, oprof, min_frac_use=min_frac_use,
             fwhmimg=fwhmimg, flatimg=flatimg, base_var=base_var, count_scale=count_scale,
             noise_floor=noise_floor, box_radius=self.BOX_R_PIX, trace_spec=self.trace_spec,
-            trace_spat=self.TRACE_SPAT
+            trace_spat=self.TRACE_SPAT - spat_offset
         )
                     
     def extract_boxcar(
         self, imgminsky, ivar, mask, waveimg, skyimg, fwhmimg=None, flatimg=None, base_var=None,
-        count_scale=None, noise_floor=None,
+        count_scale=None, noise_floor=None, spat_offset=0
     ):
         """
         Perform a boxcar extraction on the provided image.
@@ -914,6 +919,10 @@ class SpecObj(datamodel.DataContainer):
         The function uses :attr:`BOX_R_PIX` and :attr:`TRACE_SPAT` to set the
         box width and center as a function of spectral pixel.
 
+        ``spat_offset`` is the detector column of the first spatial pixel of
+        the input images, for images cropped around this object; the trace
+        is shifted by it and is not changed.
+
         This fills the following properties: :attr:`BOX_WAVE`,
         :attr:`BOX_COUNTS`, :attr:`BOX_COUNTS_IVAR`, :attr:`BOX_COUNTS_SIG`,
         :attr:`BOX_COUNTS_NIVAR`, :attr:`BOX_MASK`, :attr:`BOX_FWHM`,
@@ -927,7 +936,7 @@ class SpecObj(datamodel.DataContainer):
             self.BOX_COUNTS_NIVAR, self.BOX_MASK, self.BOX_FWHM, self.BOX_FLAT,
             self.BOX_COUNTS_SKY, self.BOX_COUNTS_SIG_DET, self.BOX_NPIX
         ) = extract.extract_boxcar(
-            self.BOX_R_PIX, self.TRACE_SPAT, imgminsky, ivar, mask, waveimg, skyimg,
+            self.BOX_R_PIX, self.TRACE_SPAT - spat_offset, imgminsky, ivar, mask, waveimg, skyimg,
             fwhmimg=fwhmimg, flatimg=flatimg, base_var=base_var, count_scale=count_scale,
             noise_floor=noise_floor, trace_spec=self.trace_spec
         )

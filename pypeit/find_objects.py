@@ -1412,11 +1412,10 @@ class FiberFindObjects(FindObjects):
         # in individual blocks; without this refinement the end-fiber aperture
         # can miss its real peak and leave a large per-pixel residual at the
         # block edge.
-        get_traces = getattr(self.spectrograph, 'get_fiber_traces', None)
-        if get_traces is None:
+        traces = self.spectrograph.get_fiber_traces(self.det, [s.MASKDEF_ID for s in sobjs_obj])
+        if traces is None:
             self._refine_fiber_traces(sobjs_obj)
         else:
-            traces = get_traces(self.det, [s.MASKDEF_ID for s in sobjs_obj])
             if traces.shape != (len(sobjs_obj), self.sciImg.image.shape[0]):
                 raise PypeItError("Calibrated fiber traces do not match the science image.")
             for sobj, trace in zip(sobjs_obj, traces):
@@ -1461,10 +1460,6 @@ class FiberFindObjects(FindObjects):
         inter-block gaps; see :meth:`_fiber_apertures_within_slit`).
         """
         if len(sobjs) == 0:
-            return
-
-        if getattr(self.spectrograph, 'fiber_use_compact_profiles', False):
-            self._preextract_fibers_loop(sobjs)
             return
 
         if not self._fiber_apertures_within_slit(sobjs):
@@ -1569,9 +1564,9 @@ class FiberFindObjects(FindObjects):
                 spat_flexure=self.spat_flexure_shift)
 
         nspat = gpm.shape[1]
-        compact = getattr(self.spectrograph, 'fiber_use_compact_profiles', False)
         for sobj in sobjs:
-            columns = FiberExtract.fiber_footprint(sobj, nspat) if compact else slice(0, nspat)
+            # The footprint holds the whole aperture, so cropping is exact.
+            columns = FiberExtract.fiber_footprint(sobj.TRACE_SPAT, sobj.BOX_R_PIX, nspat)
             aperture_slits = slitmask[:, columns]
             other_slit = (aperture_slits != sobj.SLITID) & (aperture_slits != -1)
             inmask = gpm[:, columns] & ~other_slit
@@ -1969,11 +1964,9 @@ class FiberFindObjects(FindObjects):
             self._broaden_sky_per_fiber(sobjs)
 
         # Distribute each fiber's per-row sky total across its aperture using
-        # the empirical flat profile (unit sum per row).  Profiles are built
-        # per-fiber inside the loop and discarded immediately afterwards;
-        # caching a dense (nspec, nspat) profile per fiber would cost ~134 MB
-        # per fiber on a 4k detector.  Falls back to a uniform aperture stamp
-        # if the flat image isn't available or no fiber profile succeeds.
+        # the empirical flat profile (unit sum per row), which covers only
+        # the fiber's footprint.  Falls back to a uniform aperture stamp if
+        # the flat image isn't available or no fiber profile succeeds.
         flatimg = self._load_flatimg()
         if flatimg is None:
             log.warning("No flat image for empirical profiles; using uniform "
@@ -1986,29 +1979,14 @@ class FiberFindObjects(FindObjects):
             sky_spec = sobj.BOX_COUNTS_SKY
             if sky_spec is None:
                 continue
-            trace = sobj.TRACE_SPAT
-            columns = (
-                FiberExtract.fiber_footprint(sobj, nspat)
-                if getattr(self.spectrograph, 'fiber_use_compact_profiles', False)
-                else slice(0, nspat)
-            )
-            sobj.TRACE_SPAT = trace - columns.start
-            try:
-                prof = FiberExtract.build_empirical_profile(
-                    flatimg[:, columns], slitmask[:, columns], sobj,
-                    nspec, columns.stop - columns.start
-                )
-            finally:
-                sobj.TRACE_SPAT = trace
+            prof, columns = FiberExtract.build_empirical_profile(flatimg, slitmask, sobj)
             if prof is None:
                 continue
             good = np.isfinite(sky_spec)
             if not np.any(good):
-                del prof
                 continue
             sky_model[good, columns] += prof[good, :] * sky_spec[good, None]
             n_stamped += 1
-            del prof
 
         if n_stamped == 0:
             log.warning("No empirical flat profiles built; using uniform "

@@ -6,7 +6,10 @@ import pytest
 from astropy.io import fits
 from astropy.table import Table
 
+from pypeit.core import extract
+from pypeit.extraction import FiberExtract
 from pypeit.find_objects import FiberFindObjects
+from pypeit.specobj import SpecObj
 from pypeit.slittrace import SlitTraceSet
 from pypeit.spectrographs.mmt_binospec import MMTBINOSPECIFUSpectrograph
 
@@ -324,7 +327,6 @@ def _fake_preextract_findobj(radii, seed=2222):
     fobj.slits = SimpleNamespace(slit_img=lambda initial=False: slitmask)
     fobj.waveimg = waveimg
     fobj.wv_calib = None
-    fobj.spectrograph = SimpleNamespace(fiber_use_compact_profiles=False)
 
     def make_sobjs():
         return [SimpleNamespace(TRACE_SPAT=c + 0.004*(spec_pix - nspec/2),
@@ -354,21 +356,114 @@ def test_preextract_fast_path_matches_loop_with_nonuniform_radii():
         assert np.allclose(f.BOX_WAVE, l.BOX_WAVE, rtol=1e-12, atol=0)
 
 
-def test_compact_preextract_matches_full_detector_loop():
+def test_preextract_loop_matches_full_detector_boxcar():
     fobj, make_sobjs = _fake_preextract_findobj(np.linspace(3.2, 3.5, 10))
-    full = make_sobjs()
-    fobj._preextract_fibers_loop(full)
+    cropped = make_sobjs()
+    fobj._preextract_fibers_loop(cropped)
 
-    fobj.spectrograph.fiber_use_compact_profiles = True
-    compact = make_sobjs()
-    fobj._preextract_fibers(compact)
+    image, ivar = fobj.sciImg.image, fobj.sciImg.ivar
+    gpm = fobj.sciImg.select_flag(invert=True)
+    slitmask = fobj.slits.slit_img()
+    for sobj, expected in zip(cropped, make_sobjs()):
+        other_slit = (slitmask != expected.SLITID) & (slitmask != -1)
+        wave, flux, flux_ivar, _, _, box_gpm, _, _, _, _, _ = extract.extract_boxcar(
+            expected.BOX_R_PIX, expected.TRACE_SPAT, image, ivar, gpm & ~other_slit,
+            fobj.waveimg, np.zeros_like(image))
+        np.testing.assert_array_equal(sobj.BOX_MASK, box_gpm)
+        np.testing.assert_allclose(sobj.BOX_COUNTS, flux, rtol=1e-12, atol=0)
+        np.testing.assert_allclose(sobj.BOX_COUNTS_IVAR, flux_ivar, rtol=1e-12, atol=0)
+        np.testing.assert_allclose(sobj.BOX_WAVE, wave, rtol=1e-12, atol=0)
 
-    for actual, expected in zip(compact, full):
-        np.testing.assert_array_equal(actual.TRACE_SPAT, expected.TRACE_SPAT)
-        np.testing.assert_array_equal(actual.BOX_MASK, expected.BOX_MASK)
-        for field in ('BOX_COUNTS', 'BOX_COUNTS_IVAR', 'BOX_WAVE'):
-            np.testing.assert_allclose(getattr(actual, field), getattr(expected, field),
-                                       rtol=1e-12, atol=0)
+
+def _full_detector_profile(flatimg, slitmask, trace, radius, slitid):
+    """Row-by-row empirical profile over the whole detector."""
+    nspec, nspat = flatimg.shape
+    columns = np.arange(nspat)
+    profile = np.zeros((nspec, nspat))
+    for row in range(nspec):
+        aperture = ((np.abs(columns - trace[row]) <= radius)
+                    & ((slitmask[row] == slitid) | (slitmask[row] == -1)))
+        if not aperture.any():
+            continue
+        good = aperture & np.isfinite(flatimg[row]) & (flatimg[row] > 0)
+        if good.sum() >= max(3, aperture.sum() // 2):
+            profile[row, good] = flatimg[row, good] / flatimg[row, good].sum()
+        else:
+            profile[row, aperture] = 1 / aperture.sum()
+    return profile
+
+
+def _fake_fiber_frame(seed=7):
+    """A tilted fiber near a slit edge with a flat, science image and masked pixels."""
+    rng = np.random.default_rng(seed)
+    nspec, nspat = 120, 90
+    rows = np.arange(nspec)
+    trace = 57.6 + 0.03*(rows - nspec/2)
+    slitmask = np.full((nspec, nspat), -1, dtype=int)
+    slitmask[:, 25:58] = 1
+    slitmask[:, 61:] = 2
+    psf = np.exp(-0.5*((np.arange(nspat)[None, :] - trace[:, None]) / 1.6)**2)
+    flatimg = 5e3*psf + rng.normal(0, 5, size=psf.shape)
+    flatimg[rng.uniform(size=psf.shape) < 0.03] = np.nan
+    flatimg[40:44] = -1.
+    image = 800*psf + rng.normal(0, 3, size=psf.shape)
+    ivar = np.full(psf.shape, 1/9.)
+    gpm = rng.uniform(size=psf.shape) > 0.02
+    waveimg = np.where(slitmask != 2, 6000. + 0.3*rows[:, None] + 0.001*np.arange(nspat), 0.)
+    skyimg = np.full(psf.shape, 20.)
+    return trace, slitmask, flatimg, image, ivar, gpm, waveimg, skyimg
+
+
+def test_fiber_profile_matches_full_detector_profile():
+    trace, slitmask, flatimg, *_ = _fake_fiber_frame()
+    sobj = SimpleNamespace(TRACE_SPAT=trace, BOX_R_PIX=3.4, SLITID=1)
+    profile, columns = FiberExtract.build_empirical_profile(flatimg, slitmask, sobj)
+
+    embedded = np.zeros(flatimg.shape)
+    embedded[:, columns] = profile
+    expected = _full_detector_profile(flatimg, slitmask, trace, 3.4, 1)
+    np.testing.assert_allclose(embedded, expected, rtol=1e-12, atol=0)
+    # A sky stamp is this profile times the sky spectrum, so it is exact too.
+    sky = np.linspace(10., 30., flatimg.shape[0])
+    stamp = np.zeros(flatimg.shape)
+    stamp[:, columns] += profile * sky[:, None]
+    np.testing.assert_allclose(stamp, expected * sky[:, None], rtol=1e-12, atol=0)
+
+
+def test_cropped_fiber_extraction_matches_full_detector():
+    trace, slitmask, flatimg, image, ivar, gpm, waveimg, skyimg = _fake_fiber_frame()
+
+    def fiber():
+        sobj = SpecObj('Fiber', 'DET01', SLITID=1)
+        sobj.TRACE_SPAT = trace.copy()
+        sobj.BOX_R_PIX = 3.4
+        return sobj
+
+    full, cropped = fiber(), fiber()
+    profile, columns = FiberExtract.build_empirical_profile(flatimg, slitmask, cropped)
+    full_profile = np.zeros(image.shape)
+    full_profile[:, columns] = profile
+    thismask = (slitmask == 1) | (slitmask == -1)
+    mask = gpm & thismask
+
+    full.extract_boxcar(image, ivar, mask, waveimg, skyimg, flatimg=flatimg)
+    full.extract_optimal(image, ivar, mask, waveimg, skyimg, thismask, full_profile,
+                         flatimg=flatimg)
+    crop = lambda a: a[:, columns]
+    cropped.extract_boxcar(crop(image), crop(ivar), crop(mask), crop(waveimg), crop(skyimg),
+                           flatimg=crop(flatimg), spat_offset=columns.start)
+    cropped.extract_optimal(crop(image), crop(ivar), crop(mask), crop(waveimg), crop(skyimg),
+                            crop(thismask), profile, flatimg=crop(flatimg),
+                            spat_offset=columns.start)
+
+    np.testing.assert_array_equal(cropped.TRACE_SPAT, trace)
+    for prefix in ('BOX', 'OPT'):
+        np.testing.assert_array_equal(getattr(cropped, f'{prefix}_MASK'),
+                                      getattr(full, f'{prefix}_MASK'))
+        for field in ('WAVE', 'COUNTS', 'COUNTS_IVAR', 'COUNTS_SKY', 'FLAT'):
+            name = f'{prefix}_{field}'
+            np.testing.assert_allclose(getattr(cropped, name), getattr(full, name),
+                                       rtol=1e-12, atol=1e-12, err_msg=name)
 
 
 def test_preextract_fast_path_uses_each_fiber_radius():

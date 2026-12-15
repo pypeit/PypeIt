@@ -888,6 +888,45 @@ class Spectrograph:
         """
         return None
 
+    def get_fiber_traces(self, det, fiber_ids):
+        """
+        Return externally calibrated fiber traces for a fiber-fed spectrograph.
+
+        ``Fiber``-pypeline spectrographs that supply their own trace
+        calibration override this; otherwise the traces are refined from the
+        science image.
+
+        Parameters
+        ----------
+        det : :obj:`int`
+            1-indexed detector number.
+        fiber_ids : array-like
+            Instrument fiber identifiers, in the order of the returned traces.
+
+        Returns
+        -------
+        `numpy.ndarray`_ or None
+            Spatial trace positions with shape ``(nfiber, nspec)``, or
+            ``None`` to refine the traces from the science image.
+        """
+        return None
+
+    def calibrate_fiber_aperture(self, sobjs, image):
+        """
+        Apply an instrument-specific aperture correction to extracted fiber spectra.
+
+        Called once per science exposure after ``Fiber``-pypeline extraction.
+        The default does nothing.
+
+        Parameters
+        ----------
+        sobjs : :class:`~pypeit.specobjs.SpecObjs`
+            Extracted spectra, modified in place.
+        image : `numpy.ndarray`_
+            Sky-subtracted detector image.
+        """
+        pass
+
     def get_fiber_blocks(self, det):
         """
         Return the fiber block structure for a fiber-fed spectrograph.
