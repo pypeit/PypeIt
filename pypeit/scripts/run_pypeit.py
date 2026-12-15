@@ -61,6 +61,12 @@ class RunPypeIt(scriptbase.ScriptBase):
                             help='Overwrite any existing files/directories')
         parser.add_argument('-c', '--calib_only', default=False, action='store_true',
                             help='Only run on calibrations')
+        parser.add_argument(
+            '-g', '--calib_groups', type=str, default=None, metavar='GROUPS',
+            help='Run only these calibration groups. Use comma-separated IDs '
+                 'and half-open ranges, e.g. 8:11,13 runs groups 8, 9, 10, '
+                 'and 13. Applies to calibration-only and full reductions.'
+        )
         parser.add_argument('--ncpu', type=int, default=None,
                             help='Number of CPUs to use.  Overrides the [rdx] ncpu '
                                  'parameter.  The default (None) uses the parameter value, '
@@ -83,6 +89,22 @@ class RunPypeIt(scriptbase.ScriptBase):
         from pypeit import log
         from pypeit import qaWriter
         from pypeit import PypeItError
+        from pypeit.core import parse
+
+        calib_groups = None
+        if args.calib_groups is not None:
+            try:
+                calib_groups = parse.str2list(args.calib_groups)
+            except ValueError as error:
+                raise PypeItError(
+                    f'Invalid calibration group selection {args.calib_groups!r}. '
+                    'Use comma-separated IDs and bounded half-open ranges, e.g. 8:11,13.'
+                ) from error
+            if (
+                calib_groups is None or len(calib_groups) == 0
+                or any(group < 0 for group in calib_groups)
+            ):
+                raise PypeItError('Select at least one nonnegative calibration group ID.')
 
         # Set a default log file based on the name of the pypeit file, not the
         # name of the script
@@ -98,7 +120,7 @@ class RunPypeIt(scriptbase.ScriptBase):
         pypeIt = pypeit.PypeIt(
             args.pypeit_file, reuse_calibs=args.reuse_calibs, overwrite=args.overwrite,
             redux_path=args.redux_path, calib_only=args.calib_only, show=args.show,
-            ncpu=args.ncpu
+            ncpu=args.ncpu, calib_groups=calib_groups
         )
 
         if args.calib_only:

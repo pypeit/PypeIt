@@ -61,12 +61,23 @@ Instrument-specific Updates
 Script Changes
 --------------
 
-- placeholder
+- Added ``run_pypeit --calib_groups`` to process selected calibration groups
+  without editing the input PypeIt file. The option accepts comma-separated IDs
+  and half-open ranges such as ``8:11,13`` and applies to calibration-only and
+  full reductions. Selections are expanded and validated before pipeline
+  initialization; invalid selections raise :class:`~pypeit.PypeItError`.
+  When selecting groups, calibration checks and automatic
+  standard-star trace selection are restricted to those groups. The existing
+  ``std_spec1d`` parameter can supply a previously reduced standard spectrum
+  independently of the selection; see :ref:`findobjpar`.
 
 
 Testing
 -------
 
+- Added tests for calibration-group argument parsing, validation, and execution
+  in calibration-only and full reductions, including shared calibration frames,
+  incomplete unselected groups, and standard-star trace selection.
 - Added a unit test for 1D position matching when the measured positions are
   shifted relative to the nominal positions.
 
@@ -74,6 +85,8 @@ Testing
 Under-the-hood Improvements
 ---------------------------
 
+- Added :meth:`~pypeit.metadata.PypeItMetaData.standard_frames_in_groups` to
+  query standard-star frame indices across a selection of calibration groups.
 - Added an ``order_spat_width`` property to the base ``Spectrograph`` class,
   which returns None.  Fixed-format echelle spectrographs can override it to
   provide archived order widths for orders inserted by

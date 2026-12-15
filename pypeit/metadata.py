@@ -1298,6 +1298,33 @@ class PypeItMetaData:
         # Return
         return np.where(indx)[0] if index else indx
 
+    def standard_frames_in_groups(self, calib_groups=None):
+        """
+        Return indices of standard frames in the selected calibration groups.
+
+        Frame types and, when selecting groups, calibration groups must have
+        been assigned before calling this method.
+
+        Parameters
+        ----------
+        calib_groups : sequence of int, optional
+            Groups whose standards can supply a trace. None includes all
+            groups; an empty sequence selects no frames.
+
+        Returns
+        -------
+        :class:`numpy.ndarray`
+            Indices of eligible standard frames in metadata order. A frame
+            belonging to multiple selected groups is returned only once.
+        """
+        is_standard = self.find_frames('standard')
+        if calib_groups is not None:
+            in_selected = np.zeros(len(self), dtype=bool)
+            for group in calib_groups:
+                in_selected |= self.find_calib_group(group)
+            is_standard = is_standard & in_selected
+        return np.flatnonzero(is_standard)
+
     def find_frame_files(self, ftype, calib_ID=None):
         """
         Return the list of files with a given frame type.
