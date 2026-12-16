@@ -113,4 +113,10 @@ Bug Fixes
   arc lines by using a constant map of the configured FWHM.  Honor configured
   ``sigdetect`` and ``fwhm`` values when building FWHM maps, including
   validated per-slit detection thresholds (PR #2242).
-
+- Fixed a bug in the combination of multiple frames (e.g., with ``combine =
+  mean`` or ``median``) where the base-level variance of each frame, which
+  already includes the count scaling (e.g., the flat-field correction), was
+  multiplied by the count scaling a second time.  This mis-estimated the noise
+  model of combined frames wherever the flat-field correction differs from
+  unity.  Added a unit test for the variance propagation in
+  :class:`~pypeit.images.combineimage.CombineImage`.
