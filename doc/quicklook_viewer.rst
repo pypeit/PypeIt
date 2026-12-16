@@ -28,6 +28,47 @@ interface provided through Ginga.
    :depth: 1
    :local:
 
+.. _qlview-calibrations:
+
+Preparing Calibrations
+======================
+
+The viewer reduces science frames using calibrations that already exist; it
+does not make them.  Before using the viewer, process the calibration frames
+of each instrument configuration into a *calibration set*: a directory named
+after the spectrograph and setup (e.g. ``shane_kast_blue_A``) that holds a
+``Calibrations`` folder.  The "Reduced Calibrations" table is then pointed at
+the directory containing the calibration sets.
+
+The quickest way to make them is ``pypeit_ql`` with ``--calibs_only`` (see
+:doc:`quicklook`).  For example, for a night of Shane/Kast blue data with the
+raw frames in ``/data/kast/20150520``:
+
+.. code-block:: console
+
+    pypeit_ql shane_kast_blue --raw_path /data/kast/20150520 --calibs_only \
+        --redux_path /data/kast/calibs
+
+``pypeit_ql`` reads all the raw frames in ``--raw_path``, types them, groups
+them by instrument configuration, and processes the bias, arc, and flat frames
+into ``/data/kast/calibs/shane_kast_blue_A/Calibrations``; science and standard
+frames are not processed.  For the 25 frames of the Kast blue 600/4310 example
+in the PypeIt development suite, this takes about 15 seconds.  Then point the
+"Reduced Calibrations" table at ``/data/kast/calibs``.  Note that:
+
+- If the science or standard frames come from more than one configuration,
+  ``pypeit_ql`` stops with an error; list only the calibration frames with
+  ``--raw_files`` instead.
+- Running the command again skips calibration sets that already exist; add
+  ``--overwrite_calibs`` to rebuild them.
+
+``pypeit_ql`` types the frames automatically.  To check or correct the frame
+types first, use :ref:`pypeit_setup` to write a PypeIt file for the
+calibration frames, edit it, and process it with ``run_pypeit -c`` (see
+:ref:`run-pypeit`).
+
+.. _qlview-workflow:
+
 Typical Workflow
 ================
 
@@ -73,14 +114,19 @@ The following describes a typical workflow for using the GUI.
    you reduce a slit, the viewer offers to create it.
 #. Select a science frame for reducing by double clicking on a file, or pressing
    the "Go" button. This will draw the raw frame onto Ginga's Image Viewer. If
-   the file's ``INSTRUME`` header does not match the selected instrument, the
-   viewer asks whether to switch to the matching instrument, continue anyway,
-   or cancel. If you are observing using a dither pattern, the GUI can process
+   the file's header identifies a different instrument than the selected one
+   (e.g. its ``INSTRUME`` keyword, or ``VERSION`` for Shane/Kast), the viewer
+   asks whether to switch to the matching instrument, continue anyway, or
+   cancel. If you are observing using a dither pattern, the GUI can process
    AB frame pairs. Select "Detect AB Pair" to attempt to automatically pick an
    appropriate pair frame, or manually enter the path to the frame into the "B
-   frame (optional)" entry; "Clear" empties it. With a B frame set, check
-   "CoAdd2D" to also coadd the A and B frames in 2D.
-#. Pick your calibrations. If PypeIt was able to detect a matching configuration
+   frame (optional)" entry; "Clear" empties it. "Detect AB Pair" is only
+   available for instruments whose headers record the dither position
+   (currently MOSFIRE); for the others it is greyed out, and a B frame can
+   still be entered by hand. With a B frame set, check "CoAdd2D" to also coadd
+   the A and B frames in 2D.
+#. Pick your calibrations (see :ref:`qlview-calibrations` for how to make
+   them). If PypeIt was able to detect a matching configuration
    amongst the calibrations in the directory you selected, it will pre-select it for
    you. Otherwise, select the setup folder for your configuration (e.g.,
    ``keck_deimos_A``) or the ``Calibrations`` folder inside it; "Render Slits" and
@@ -109,8 +155,10 @@ The following describes a typical workflow for using the GUI.
 
 #. Select the slit you would like to process either by clicking directly on it,
    or selecting it from the drop-down menu next to "Reduce Slit." The selected
-   slit is drawn in blue. Use "Display Slits" to show or hide the slit outlines,
-   and "Show Labels" to show or hide the slit labels.
+   slit is drawn in blue. If there is only one slit (e.g. a long slit, as for
+   Shane/Kast), it is selected when the slits are rendered. Use "Display
+   Slits" to show or hide the slit outlines, and "Show Labels" to show or hide
+   the slit labels.
 #. Pick an option for object extraction. You can either specify an SNR threshold
    for PypeIt to use to automatically detect objects, or manually select an object.
    If you select "Set Manual Extraction," you can click directly on the raw image
@@ -146,21 +194,22 @@ The following describes a typical workflow for using the GUI.
       :alt: A reduction in progress in the reductions list
       :width: 40%
 
-      A reduction in progress.  The "Show Traces" and "Show" buttons are disabled
-      until the reduction finishes.
+      A reduction in progress.  The "Show Traces", "Show 2D" (not in this
+      figure), and "Show 1D" buttons are disabled until the reduction finishes.
 
 #. Wait for the entry's status to change from "Reducing" to "Reduced" and its
-   "Show" button to become enabled, indicating the reduction is complete. Press
-   the button to see the 1D spectra extracted. If "CoAdd2D" was checked, the
-   entry also has a "Show CoAdd2D" button for the coadded spectra. If the
-   reduction fails or runs longer than the reduction timeout, the entry is
-   marked as failed.
+   "Show 1D" button to become enabled, indicating the reduction is complete. Press
+   the button to see the 1D spectra extracted. Press "Show 2D" to see the 2D
+   reduction (see :ref:`qlview-show2d`). If "CoAdd2D" was checked, the entry
+   also has "Show CoAdd2D 2D" and "Show CoAdd2D" buttons for the coadded
+   results. If the reduction fails or runs longer than the reduction timeout,
+   the entry is marked as failed.
 
    .. figure:: figures/qlview_figures/qlview_reduced_buttons.png
       :alt: A completed reduction in the reductions list
       :width: 40%
 
-      A completed reduction, with the "Show Traces" and "Show" buttons enabled.
+      A completed reduction, with the "Show Traces" and "Show 1D" buttons enabled.
 
    .. figure:: figures/qlview_figures/qlview_spec1D_LRISR.png
       :alt: Spec1dView showing an extracted spectrum
@@ -170,7 +219,9 @@ The following describes a typical workflow for using the GUI.
       extracted from LRIS red slit S1706.
 
 #. In the Spec1D viewer, you can inspect all the object spectra that were
-   extracted. Select objects using the "Extension" drop down. If you swap back to
+   extracted. Select objects using the "Extension" drop down.  (See
+   :doc:`spec1d_viewer` for all of its controls, including the line lists,
+   smoothing, and line fitting.) If you swap back to
    the QUICKLOOK tab and press "Show Traces" in the reduction's entry, the
    locations of each object will be drawn onto the raw image. You can then
    iterate through the Spec1D viewer until you find the object you wish to
@@ -200,6 +251,50 @@ The following describes a typical workflow for using the GUI.
 #. When ready for the next file or slit to reduce, repeat these steps (using the
    same window).
 
+.. _qlview-show2d:
+
+Viewing the 2D Reduction
+------------------------
+
+"Show 2D" displays the reduction's ``spec2d`` file in the same Ginga window,
+exactly as :ref:`pypeit_show_2dspec` does: the science image, the
+sky-subtracted image, and the sky and full-model residuals, in the channels
+``sciimg-DET01``, ``skysub-DET01``, ``sky_resid-DET01``, and ``resid-DET01``
+(for a mosaic, ``MSC01``, etc.), with the slit edges and the object traces.
+The whole detector is shown, not only the reduced slit, and the images appear
+after a few seconds.  "Show CoAdd2D 2D" does the same for the coadded
+``spec2d`` file.
+
+The viewer runs
+
+.. code-block:: console
+
+    pypeit_show_2dspec <spec2d file> --no_clear --det DET01 --port <port>
+
+where ``<port>`` is the viewer's own remote-control port.  The script's output
+is written to ``show_2dspec.log`` (or ``show_2dspec_coadd2d.log``) in the
+reduction's directory; if the display fails, the entry's status reads "2D
+display failed" and the log says why.  Each display replaces the previous one:
+the four 2D channels of the detector are deleted first and recreated by the
+script.  The QuickLook and Spec1D channels are not touched.
+
+You can also run the script yourself on any ``spec2d`` file while the viewer
+is open:
+
+.. code-block:: console
+
+    pypeit_show_2dspec <spec2d file> --no_clear
+
+.. warning::
+   Without ``--no_clear``, ``pypeit_show_2dspec`` deletes **every** channel
+   in the Ginga window before drawing, including the QuickLook channel with
+   the viewer's panel and any Spec1D channels.  Restart the viewer with
+   ``pypeit_qlview`` if that happens.
+
+With the (experimental) remote backend, "Show 1D", "Show 2D", and their CoAdd2D
+counterparts read the output files on the machine running the viewer, so the
+reduction directory must be on a shared file system.
+
 
 Launching the Viewer
 ====================
@@ -209,6 +304,10 @@ open it will attach to that instance and open the plugin there, otherwise it
 will open a new instance. Sometimes the GUI takes too long to render, and times
 out. If this happens, re-run ``pypeit_qlview`` again and it will attach to the
 Ginga window.
+
+To start with the settings in a config file other than the default one (see
+:ref:`qlview-config`), run ``pypeit_qlview --config <file>``.  This also
+applies the file to a viewer that is already open.
 
 .. _qlview-config:
 
@@ -221,10 +320,12 @@ information, which can be stored in a file for the next time that the GUI is run
 Primarily, it tells the GUI where the default locations for the raw data
 (``raw_path``), calibrations (``reduced_path``), and extracted products
 (``redux_path``) should be.  It also stores the file filters for the "Raw Data"
-and "Reduced Calibrations" tables and the reduction timeout.  The backend and
+and "Reduced Calibrations" tables, the reduction timeout, and the font size of
+the labels drawn on the image (``label_fontsize``, in points).  The backend and
 poll cadence are set in the Settings dialog only, and are not saved.
 
-This file is stored in ``~/.pypeit/quicklook.cfg`` and looks like this:
+This file is stored in ``~/.pypeit/quicklook.cfg``, unless another file is
+given with ``pypeit_qlview --config <file>``.  It looks like this:
 
 .. code-block::
 
@@ -239,9 +340,14 @@ This file is stored in ``~/.pypeit/quicklook.cfg`` and looks like this:
     reduced_show_nonfits = False
     reduced_show_dirs = True
     reduction_timeout = 600.0
+    label_fontsize = 10.0
 
 To create a config file, open the GUI and click "Save Default Config." This will
 take the current status of the GUI and populate the configuration keys to match.
+The settings are saved to the file the viewer was started with: the file given
+with ``--config``, or ``~/.pypeit/quicklook.cfg``.  Keeping a config file per
+instrument or observing run, and starting the viewer with ``--config``, leaves
+your default settings untouched.
 
 Startup Paths and Date Templates
 ---------------------------------
@@ -289,11 +395,16 @@ The following instruments are currently supported:
 - Keck/LRIS red camera with the Mark4 detector, in use since May 2021
   (``keck_lris_red_mark4``).  Data taken with the earlier LRIS red detectors
   and the LRIS blue camera are not supported.  LRIS headers do not record a
-  dither pattern, so "Detect AB Pair" does not find B frames for LRIS; enter
-  the B frame path directly instead.  The image type shown in the file
+  dither pattern, so "Detect AB Pair" is not available for LRIS; enter the B
+  frame path directly instead.  The image type shown in the file
   browser is inferred from the lamp and trapdoor status, so standard stars
   are shown as science frames.
 - Keck/MOSFIRE (``keck_mosfire``)
+- Shane/Kast blue (``shane_kast_blue``) and red (``shane_kast_red``) cameras.
+  Data taken with the old red Reticon detector (``shane_kast_red_ret``) are
+  not supported.  The image type shown in the file browser is determined from
+  the lamp status and exposure time, exactly as PypeIt types the frames,
+  because the ``OBSTYPE`` keyword is ``OBJECT`` for every Kast frame.
 
 
 Settings Dialog
@@ -325,12 +436,26 @@ Poll Cadence (s)
 Reduction Timeout (s)
     How long, in seconds, a reduction may run before it is marked as failed.
 
+Label Font Size (pt)
+    The font size, in points, of the text drawn on the image: the slit
+    labels and the wavelength RMS lines (default: 10).  The object names
+    drawn by "Show Traces" are 2 points smaller, and at least 6 points.
+    Labels already on the image are resized when you click "OK".  The size
+    does not change when you zoom, so large sizes can run off the image when
+    zoomed out.
+
 File Filters
     Whether FITS files, non-FITS files, and directories are listed in the
     "Raw Data" and "Reduced Calibrations" tables.
 
-The reduction path, reduction timeout, and file filters can be saved for
-future sessions with "Save Default Config" (see :ref:`qlview-config`).
+The reduction path, reduction timeout, label font size, and file filters can
+be saved for future sessions with "Save Default Config" (see
+:ref:`qlview-config`).
+
+The font of the panel itself (buttons, tables, and status text) follows the
+Qt defaults and is not set by the viewer.  To enlarge the whole window, start
+the viewer with Qt's scale factor, e.g.
+``QT_SCALE_FACTOR=1.25 pypeit_qlview``.
 
 
 .. _qlview-troubleshooting:
@@ -379,7 +504,13 @@ responsibility:
     methods, and coordinates the other components.  Inherits from
     ``ginga.GingaPlugin.LocalPlugin`` and therefore follows the Ginga
     plugin lifecycle: ``build_gui`` → ``start`` → [user interaction] →
-    ``stop`` / ``close``.
+    ``stop`` / ``close``.  Its ``status()`` method reports the viewer's
+    state (instrument, raw file, calibration set, slits and selected slit,
+    and each reduction's status and output) as JSON-serializable values.  It
+    is meant for tests and remote control through the Ginga remote-control
+    shell, e.g. ``shell.call_local_plugin_method('QuickLook', 'QLView',
+    'status', [], {})``; note that the shell returns None as
+    ``"#UNDEFINED"``.
 
 ``QLViewState`` (``pypeit/display/qlview/state.py``)
     A lightweight dataclass that groups the current viewer state:
@@ -462,7 +593,14 @@ Data Flow
    argument list and calls ``ReductionBackend.submit`` on a daemon thread.
    A Ginga timer (``_register_reduction_timer``) polls for output files
    every ``reduction_cadence`` seconds on the GUI thread, enabling and
-   wiring the "Show" button when the ``spec1d`` file appears.
+   wiring the "Show 1D" button when the ``spec1d`` file appears, and the "Show
+   2D" button when the ``spec2d`` file appears.
+
+#. **2D display** — ``show_spec2d_cb`` deletes the detector's existing 2D
+   channels and runs ``pypeit_show_2dspec --no_clear --det <det> --port
+   <port>`` with ``subprocess.Popen``; a timer (``_check_spec2d_display``)
+   watches the process and reports a non-zero exit.  The port is read from
+   the RC plugin (``_rc_port``).
 
 #. **Trace overlay** — once reduction is complete, ``show_traces_cb``
    loads the ``SpecObjs`` from the ``spec1d`` file on a background thread
@@ -475,6 +613,12 @@ Configuration Keys
 
 ``~/.pypeit/quicklook.cfg`` (INI format, ``[DEFAULT]`` section) controls startup
 paths, file-filter defaults, and reduction timeout; see :ref:`qlview-config`.
+It is read by ``QLView.load_config``, which ``start`` calls for the active file;
+``pypeit_qlview --config`` calls it again with the given file through the
+Ginga remote-control shell, making that file the active one, which "Save
+Default Config" writes.  The file is read without ``configparser``
+interpolation, so that the template keys can contain ``strftime`` codes such as
+``%Y``.
 The ``*_path_template`` keys support ``strftime``-style format codes (e.g.
 ``raw_path_template = /data/raw/%Y%m%d``) that are expanded at startup, and
 take precedence over the plain path keys.  The "Save Default Config" button
@@ -501,7 +645,8 @@ instrument to the viewer requires:
 No changes to ``QLView``, ``QLViewUI``, ``FileBrowserController``, or any
 backend are needed.  Throughout the viewer, including the remote HTTP API,
 the instrument is identified by the spectrograph's PypeIt ``name`` (e.g.
-``keck_deimos``); the ``INSTRUME`` header check uses its ``header_name``.
+``keck_deimos``); the header check compares the value returned by
+``qlview_header_instrument(hdr)`` with its ``header_name``.
 
 The ``qlview_*`` methods are only used by the viewer, never by the
 reduction pipeline, and they must not modify the spectrograph instance.
@@ -532,6 +677,21 @@ Hooks
 ``qlview_reduced_info(hdr)``
     Return a ``dict`` of the reduced-tree column values for an individual
     reduced FITS file.  By default, this is empty.
+
+``qlview_header_instrument(hdr)``
+    A class method returning the value that identifies the instrument in the
+    primary header of a raw file, which the viewer compares (ignoring case)
+    with the class's ``header_name``.  By default, this is the ``INSTRUME``
+    keyword; Shane/Kast, whose raw files have no ``INSTRUME``, return
+    ``VERSION``.
+
+``qlview_frame_type(hdr)``
+    Return the frame type of a raw file (``"Bias"``, ``"Dark"``, ``"Arc"``,
+    ``"Flat"``, ``"Standard"``, ``"Science"``, or ``"N/A"``), determined by
+    applying the spectrograph's own ``check_frame_type`` to the primary-header
+    metadata.  Not used by the viewer directly; ``qlview_raw_info`` can use it
+    for an image-type column when the headers do not record a reliable one
+    (as for Shane/Kast).
 
 ``qlview_display_image(raw_path)``
     Return the 2-D ``numpy.ndarray`` displayed for a raw file.  It must be in

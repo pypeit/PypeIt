@@ -94,7 +94,7 @@ Data flow
    argument list and calls ``ReductionBackend.submit`` on a daemon thread.
    A Ginga timer (``_register_reduction_timer``) polls for output files
    every ``reduction_cadence`` seconds on the GUI thread, enabling and
-   wiring the "Show" button when the ``spec1d`` file appears.
+   wiring the "Show 1D" button when the ``spec1d`` file appears.
 
 6. **Trace overlay** — once reduction is complete, ``show_traces_cb``
    loads the ``SpecObjs`` from the ``spec1d`` file on a background thread
@@ -104,12 +104,14 @@ Data flow
 
 Configuration
 -------------
-``~/.pypeit/quicklook.cfg`` (INI format, ``[DEFAULT]`` section) controls startup
-paths, file-filter defaults, and reduction timeout.  The ``*_path_template``
+``~/.pypeit/quicklook.cfg`` (INI format, ``[DEFAULT]`` section), or the file
+given to ``pypeit_qlview --config``, controls startup paths, file-filter
+defaults, and reduction timeout; see :meth:`QLView.load_config`.  The ``*_path_template``
 keys support ``strftime``-style format codes (e.g.
 ``raw_path_template = /data/raw/%Y%m%d``) that are expanded at startup, and
 take precedence over the plain path keys.  The "Save Default Config" button
-overwrites the file with the current settings, without template keys.  The
+overwrites the active config file with the current settings, without template
+keys.  The
 backend and poll cadence are not read from or written to the file.
 """
 
@@ -119,10 +121,13 @@ import configparser
 import datetime
 import glob
 import os
+import shutil
+import subprocess
+import sys
 import threading
 import time
 from pathlib import Path
-from typing import Dict, Optional, Tuple
+from typing import Dict, List, Optional, Tuple
 
 import numpy as np
 from astropy.io import fits
@@ -130,8 +135,9 @@ from ginga import GingaPlugin
 from ginga.AstroImage import AstroImage
 from ginga.canvas.types.layer import DrawingCanvas
 from ginga.qtw.QtHelp import QtCore, QtGui
+from ginga.util import grc
 
-from pypeit import PypeItDataModelError, __version__ as pypeit_version
+from pypeit import PypeItDataModelError, PypeItError, __version__ as pypeit_version
 from pypeit.slittrace import SlitTraceSet
 
 from .backends import (
@@ -196,11 +202,16 @@ class QLView(GingaPlugin.LocalPlugin):
 
         self.state = QLViewState()
         self.gui_up = False
+        # Config file read at startup and written by "Save Default Config";
+        # replaced by load_config(path)
+        self.config_file = CONFIG_FILE
         # Names of the spectrographs offered in the instrument combo box, in
         # combo-box order.
         self.qlview_spectrographs = spectrograph_support.supported_spectrographs()
         self.spectrograph = None
         self.columns: Dict[str, list] = {}
+        # The "Detect AB Pair" button; set by QLViewUI.build
+        self.detect_ab_btn = None
         self._set_spectrograph(spectrograph_support.DEFAULT_SPECTROGRAPH)
 
         self.file_backend: FileBrowserBackend = LocalFileBrowserBackend()
@@ -231,6 +242,13 @@ class QLView(GingaPlugin.LocalPlugin):
         self.reduction_start_times: Dict[str, float] = {}
         self.reduction_timeout: float = 300.0  # 5 minutes
         self.reduction_cadence: float = 5.0
+        # Font size, in points, of the text drawn on the image (slit labels
+        # and wavelength-RMS lines; the object-trace names are 2 pt smaller).
+        # See set_label_fontsize.
+        self.label_fontsize: float = 10.
+        # The wavelength-RMS text objects on the slit canvas, kept so that
+        # their font size can be changed
+        self._rms_labels: List[object] = []
         # Per-reduction state, keyed by the reduction ID (the name of its
         # output directory; see reduce_slit_cb).
         self.reduction_control_elements: Dict[str, dict] = {}
@@ -246,6 +264,11 @@ class QLView(GingaPlugin.LocalPlugin):
         self._trace_paths: Dict[str, Dict[int, dict]] = {}
         self._trace_timers: Dict[str, object] = {}
         self._trace_last_exten: Dict[str, Optional[int]] = {}
+
+        # Running "Show 2D" displays (pypeit_show_2dspec processes), keyed by
+        # the reduction ID, with "_coadd2d" appended for the coadded spec2d;
+        # see show_spec2d_cb
+        self._spec2d_procs: Dict[str, dict] = {}
 
         # Configuration dict read from the currently rendered calibration dir.
         # Keys are PypeIt configuration_key names (e.g. "filter1", "decker");
@@ -285,7 +308,8 @@ class QLView(GingaPlugin.LocalPlugin):
     def _set_spectrograph(self, name: str) -> None:
         """Make *name* the active spectrograph and update the column definitions.
 
-        Does not touch the GUI; see :meth:`_rebuild_treeview_columns`.
+        The tree views are not rebuilt; see :meth:`_rebuild_treeview_columns`.
+        The "Detect AB Pair" button is updated; see :meth:`_update_ab_controls`.
 
         Parameters
         ----------
@@ -295,6 +319,45 @@ class QLView(GingaPlugin.LocalPlugin):
         self.spectrograph = spectrograph_support.load_qlview_spectrograph(name)
         self.columns = {mode: spectrograph_support.build_columns(self.spectrograph, mode)
                         for mode in ["raw", "reduced"]}
+        self._update_ab_controls()
+
+    def _can_detect_ab_pair(self) -> bool:
+        """
+        Check whether B frames can be found automatically for the active
+        spectrograph.
+
+        :meth:`_suggest_ab_partner` matches frames by dither position, so the
+        spectrograph must define the ``dithpos`` metadata.
+
+        Returns
+        -------
+        bool
+            True if the active spectrograph defines ``dithpos``.
+        """
+        return 'dithpos' in self.spectrograph.meta
+
+    def _update_ab_controls(self) -> None:
+        """
+        Enable the "Detect AB Pair" button only if the active spectrograph
+        records dither positions; see :meth:`_can_detect_ab_pair`.
+
+        The B-frame entry and its "Clear" button stay enabled, so that a B
+        frame can still be entered by hand (e.g. for DEIMOS or LRIS).  Does
+        nothing before the GUI is built.
+        """
+        if self.detect_ab_btn is None:
+            return
+        enabled = self._can_detect_ab_pair()
+        self.detect_ab_btn.set_enabled(enabled)
+        if enabled:
+            self.detect_ab_btn.set_tooltip(
+                "Scan the raw directory for the best-matching B-position frame"
+            )
+        else:
+            self.detect_ab_btn.set_tooltip(
+                f"{spectrograph_support.label(self.spectrograph)} headers do not record a "
+                "dither position; enter the B frame path directly"
+            )
 
     def _compute_name_col_indices(self) -> None:
         """Recompute the name-column indices for the current instrument's column defs.
@@ -347,16 +410,20 @@ class QLView(GingaPlugin.LocalPlugin):
                 f"build_gui failed; plugin will be non-functional: {exc}", exc_info=True
             )
             raise
+        self._update_ab_controls()
         self.gui_up = True
 
     # --- Callbacks ---
 
     def create_config_cb(self, w):
-        """Write the current settings to ``~/.pypeit/quicklook.cfg``.
+        """Write the current settings to the active config file.
+
+        The active file is ``~/.pypeit/quicklook.cfg``, unless another was
+        loaded by :meth:`load_config` (e.g. with ``pypeit_qlview --config``).
 
         Serialises the active raw path, reduced calibrations path, redux
-        output path, file-filter flags, and reduction timeout to a
-        :mod:`configparser` INI file.  Template keys (``*_path_template``)
+        output path, file-filter flags, reduction timeout, and label font
+        size to a :mod:`configparser` INI file.  Template keys (``*_path_template``)
         are intentionally omitted so that the saved file always uses plain
         absolute paths; template expansion occurs only when reading the file
         at startup.
@@ -366,8 +433,9 @@ class QLView(GingaPlugin.LocalPlugin):
         w : ginga.gw.Widgets.Button
             The "Save Default Config" button widget (unused).
         """
-        config_file = CONFIG_FILE
-        config = configparser.ConfigParser()
+        config_file = self.config_file
+        # No interpolation, so that paths may contain '%'
+        config = configparser.ConfigParser(interpolation=None)
 
         raw_path = self.raw_text_entry.get_text()
         if os.path.isfile(raw_path):
@@ -390,6 +458,7 @@ class QLView(GingaPlugin.LocalPlugin):
             "reduced_show_nonfits": str(self.reduced_filter_nonfits),
             "reduced_show_dirs": str(self.reduced_filter_dirs),
             "reduction_timeout": str(self.reduction_timeout),
+            "label_fontsize": str(self.label_fontsize),
         }
         config_file.parent.mkdir(parents=True, exist_ok=True)
         with open(config_file, "w") as f:
@@ -448,6 +517,15 @@ class QLView(GingaPlugin.LocalPlugin):
         reduction_form.addRow("Reduction Timeout (s):", timeout_edit)
         reduction_group.setLayout(reduction_form)
         outer.addWidget(reduction_group)
+
+        # ── Display ──────────────────────────────────────────────────────────
+        display_group = QtGui.QGroupBox("Display")
+        display_form = QtGui.QFormLayout()
+        fontsize_edit = QtGui.QLineEdit(str(self.label_fontsize))
+        fontsize_edit.setPlaceholderText("Size of the slit, RMS, and trace labels")
+        display_form.addRow("Label Font Size (pt):", fontsize_edit)
+        display_group.setLayout(display_form)
+        outer.addWidget(display_group)
 
         # ── File Filters ──────────────────────────────────────────────────────
         filters_group = QtGui.QGroupBox("File Filters")
@@ -557,6 +635,9 @@ class QLView(GingaPlugin.LocalPlugin):
                 f"Invalid timeout value {timeout_edit.text()!r}; "
                 f"keeping current value of {self.reduction_timeout}s"
             )
+
+        # ── Apply display settings ───────────────────────────────────────────
+        self.set_label_fontsize(fontsize_edit.text())
 
         # ── Apply file filters ────────────────────────────────────────────────
         self.raw_filter_fits = raw_fits_cb.isChecked()
@@ -1022,7 +1103,8 @@ class QLView(GingaPlugin.LocalPlugin):
         # timer.
         coadd2d = self.coadd2d_box.get_state()
         self._make_reduction_row(
-            redux_id, slit_key, raw_path, now.strftime("%H:%M:%S"), coadd2d=coadd2d
+            redux_id, slit_key, raw_path, now.strftime("%H:%M:%S"), coadd2d=coadd2d,
+            det_label=det_label, run_dir=run_dir
         )
         self._register_reduction_timer(
             redux_id, raw_path, run_dir, slit_key, log_path, coadd2d=coadd2d
@@ -1128,7 +1210,7 @@ class QLView(GingaPlugin.LocalPlugin):
         - **Phase 2** (coadd2d only) — once ``spec1d_found`` is set, glob
           for ``*/science_coadd/spec1d*.fits*``.
 
-        On success the relevant "Show" / "Show CoAdd2D" button is enabled.
+        On success the relevant "Show 1D" / "Show CoAdd2D" button is enabled.
         On timeout or logged exception the row label is set to an error
         string and the timer is cancelled.
 
@@ -1197,6 +1279,10 @@ class QLView(GingaPlugin.LocalPlugin):
                 self._set_reduction_status(timer_key, "done", f"Reduced {slit_key}")
                 control["coadd_path"] = coadd_path
                 control["btn_coadd2d"].set_enabled(True)
+                coadd_spec2d = self.file_backend.glob(run_dir, "*/science_coadd/spec2d*.fits*")
+                if coadd_spec2d:
+                    control["coadd_spec2d_path"] = coadd_spec2d[0]
+                    control["btn_coadd2d_2d"].set_enabled(True)
                 _stop_timer()
             else:
                 self.logger.info(
@@ -1219,6 +1305,11 @@ class QLView(GingaPlugin.LocalPlugin):
                 control["spec1d_path"] = spec1d_path
                 control["button"].set_enabled(True)
                 control["btn_traces"].set_enabled(True)
+                # The spec2d is written with the spec1d
+                spec2d_files = self.file_backend.glob(run_dir, "*/Science/spec2d*.fits*")
+                if spec2d_files:
+                    control["spec2d_path"] = spec2d_files[0]
+                    control["btn_2d"].set_enabled(True)
                 if coadd2d:
                     self._set_reduction_status(timer_key, "running", f"Coadd2D {slit_key}...")
                     if timer is not None:
@@ -1246,13 +1337,14 @@ class QLView(GingaPlugin.LocalPlugin):
 
     def _make_reduction_row(
         self, redux_id: str, slit_key: str, raw_path: str, start_time: str,
-        coadd2d: bool = False,
+        coadd2d: bool = False, det_label: str = "", run_dir: str = "",
     ) -> None:
         """Add a status row for one reduction to the top of the reductions list.
 
-        Displays the source filename, start time, a status label, a Show
-        button (initially disabled), an optional Show CoAdd2D button (when
-        coadd2d=True), and a Remove button.
+        Displays the source filename, start time, a status label, the Show
+        Traces, Show 2D, and Show 1D buttons (initially disabled), the optional
+        Show CoAdd2D 2D and Show CoAdd2D buttons (when coadd2d=True), and a
+        Remove button.
 
         Parameters
         ----------
@@ -1265,7 +1357,13 @@ class QLView(GingaPlugin.LocalPlugin):
         start_time : str
             Start time to display.
         coadd2d : bool, optional
-            Whether to add a Show CoAdd2D button.
+            Whether to add the Show CoAdd2D 2D and Show CoAdd2D buttons.
+        det_label : str, optional
+            Detector or mosaic of the reduced slit (e.g. ``"DET01"``), passed
+            to ``pypeit_show_2dspec --det`` by "Show 2D".
+        run_dir : str, optional
+            The reduction's output directory, where the "Show 2D" logs are
+            written.
         """
         from ginga.gw import Widgets as GWidgets
 
@@ -1278,21 +1376,33 @@ class QLView(GingaPlugin.LocalPlugin):
         hbox_info.add_widget(GWidgets.Label(f"{filename}  |  started {start_time}"), stretch=1)
         vbox.add_widget(hbox_info, stretch=0)
 
-        # Bottom line: status label, Show Traces, Show, [Show CoAdd2D], Remove
+        # Bottom line: status label, Show Traces, Show 2D, Show,
+        # [Show CoAdd2D 2D, Show CoAdd2D], Remove
         hbox_controls = GWidgets.HBox()
         label = GWidgets.Label(f"Reducing {slit_key}...")
         btn_traces = GWidgets.Button("Show Traces")
         btn_traces.set_enabled(False)
-        btn_show = GWidgets.Button("Show")
+        btn_2d = GWidgets.Button("Show 2D")
+        btn_2d.set_enabled(False)
+        btn_2d.set_tooltip("Show the 2D reduction (spec2d) with pypeit_show_2dspec")
+        btn_show = GWidgets.Button("Show 1D")
         btn_show.set_enabled(False)
         btn_remove = GWidgets.Button("Remove")
 
         hbox_controls.add_widget(label, stretch=1)
         hbox_controls.add_widget(btn_traces, stretch=0)
+        hbox_controls.add_widget(btn_2d, stretch=0)
         hbox_controls.add_widget(btn_show, stretch=0)
 
         btn_coadd2d = None
+        btn_coadd2d_2d = None
         if coadd2d:
+            btn_coadd2d_2d = GWidgets.Button("Show CoAdd2D 2D")
+            btn_coadd2d_2d.set_enabled(False)
+            btn_coadd2d_2d.set_tooltip(
+                "Show the coadded 2D reduction (spec2d) with pypeit_show_2dspec"
+            )
+            hbox_controls.add_widget(btn_coadd2d_2d, stretch=0)
             btn_coadd2d = GWidgets.Button("Show CoAdd2D")
             btn_coadd2d.set_enabled(False)
             hbox_controls.add_widget(btn_coadd2d, stretch=0)
@@ -1344,12 +1454,20 @@ class QLView(GingaPlugin.LocalPlugin):
             "button": btn_show,
             "btn_traces": btn_traces,
             "btn_coadd2d": btn_coadd2d,
+            "btn_2d": btn_2d,
+            "btn_coadd2d_2d": btn_coadd2d_2d,
             "spec1d_found": False,
             "spec1d_path": None,
             "coadd_path": None,
+            "spec2d_path": None,
+            "coadd_spec2d_path": None,
+            "det_label": det_label,
+            "run_dir": run_dir,
             "vbox": vbox,
             "status": "running",
             "remove": _remove,
+            "slit_key": slit_key,
+            "raw_path": raw_path,
         }
 
         def _show_spec1d(w):
@@ -1366,6 +1484,13 @@ class QLView(GingaPlugin.LocalPlugin):
 
         btn_show.add_callback("activated", _show_spec1d)
         btn_traces.add_callback("activated", _show_traces)
+        btn_2d.add_callback(
+            "activated", lambda w: self.show_spec2d_cb(w, redux_id=redux_id, coadd=False)
+        )
+        if btn_coadd2d_2d is not None:
+            btn_coadd2d_2d.add_callback(
+                "activated", lambda w: self.show_spec2d_cb(w, redux_id=redux_id, coadd=True)
+            )
 
         if btn_coadd2d is not None:
             def _show_coadd2d(w):
@@ -1430,7 +1555,7 @@ class QLView(GingaPlugin.LocalPlugin):
         immediately starts the ``Spec1dView`` Ginga plugin on that channel so
         the user can inspect extracted spectra interactively.
 
-        Called both by the "Show" button in a reduction status row (regular
+        Called both by the "Show 1D" button in a reduction status row (regular
         spec1d) and by the "Show CoAdd2D" button (coadded spec1d), with the
         *name* suffixed with ``"_coadd2d"`` in the latter case.
 
@@ -1453,6 +1578,156 @@ class QLView(GingaPlugin.LocalPlugin):
         ch_name = f"Spec1D_{name}" if name else "Spec1D"
         self.fv.load_file(path, chname=ch_name)
         self.fv.start_local_plugin(ch_name, "Spec1dView")
+
+    def _rc_port(self) -> int:
+        """
+        Return the remote-control port of this Ginga viewer.
+
+        Read from the RC global plugin; if it is not loaded, Ginga's default
+        port (``grc.default_rc_port``, which Ginga sets from ``--rcport``) is
+        returned.
+        """
+        try:
+            return int(self.fv.gpmon.get_plugin("RC").port)
+        except Exception as exc:
+            self.logger.debug(f"Could not read the RC plugin port: {exc}")
+            return int(grc.default_rc_port)
+
+    @staticmethod
+    def spec2d_channel_names(det_label: str) -> List[str]:
+        """
+        Names of the channels ``pypeit_show_2dspec`` makes for one detector,
+        without a ``--prefix``.
+
+        Parameters
+        ----------
+        det_label : str
+            Detector or mosaic name, e.g. ``"DET01"``.
+
+        Returns
+        -------
+        list
+            E.g. ``["sciimg-DET01", "skysub-DET01", "sky_resid-DET01",
+            "resid-DET01"]``.
+        """
+        return [f"{name}-{det_label}" for name in ("sciimg", "skysub", "sky_resid", "resid")]
+
+    def show_spec2d_cb(self, w, *, redux_id: str, coadd: bool = False) -> None:
+        """
+        Button callback: show a reduction's spec2d with ``pypeit_show_2dspec``.
+
+        Runs ``pypeit_show_2dspec <spec2d> --no_clear --det <det> --port
+        <port>`` in a subprocess, without waiting for it, so that the images
+        (science, sky-subtracted, and residuals, with the slit edges and
+        object traces) appear in this Ginga window, through its
+        remote-control port.  The QuickLook and Spec1D channels are not
+        touched (``--no_clear``).
+
+        The 2D channels have no prefix, so each display replaces the last.
+        Because the script adds its slit and trace overlays without clearing
+        the channel canvases, any existing 2D channels of the detector (see
+        :meth:`spec2d_channel_names`) are deleted first, and the script
+        recreates them.
+
+        The script's output is written to ``show_2dspec.log`` (or
+        ``show_2dspec_coadd2d.log``) in the reduction directory.  The button
+        is disabled while the script runs; a failure is logged and shown in
+        the reduction's status text (see :meth:`_check_spec2d_display`).
+
+        Parameters
+        ----------
+        w : ginga widget
+            The button that fired the callback.
+        redux_id : str
+            Reduction ID.
+        coadd : bool, optional
+            Show the CoAdd2D spec2d instead of the spec2d of the frame.
+        """
+        control = self.reduction_control_elements.get(redux_id)
+        if control is None:
+            return
+        key = f"{redux_id}_coadd2d" if coadd else redux_id
+        if key in self._spec2d_procs:
+            self.logger.info(f"The 2D display of {key} is still starting.")
+            return
+        path = control["coadd_spec2d_path" if coadd else "spec2d_path"]
+        if path is None or not os.path.isfile(path):
+            self.logger.error(f"No spec2d file available to show for {key}.")
+            return
+        button = control["btn_coadd2d_2d" if coadd else "btn_2d"]
+        det_label = control["det_label"]
+
+        # Remove the previous 2D display, so that its overlays are not drawn
+        # under the new ones
+        existing = {name.lower(): name for name in self.fv.get_channel_names()}
+        for name in self.spec2d_channel_names(det_label):
+            if name.lower() in existing:
+                self.fv.delete_channel(existing[name.lower()])
+
+        script = Path(sys.executable).parent / "pypeit_show_2dspec"
+        if not script.is_file():
+            found = shutil.which("pypeit_show_2dspec")
+            script = None if found is None else Path(found)
+        if script is None:
+            self.logger.error("Could not find the pypeit_show_2dspec script.")
+            return
+        cmd = [
+            str(script), str(path), "--no_clear", "--det", det_label, "--port",
+            str(self._rc_port()), "--log_file", "None"
+        ]
+        run_dir = Path(control["run_dir"] or Path(path).parent)
+        log_path = run_dir / ("show_2dspec_coadd2d.log" if coadd else "show_2dspec.log")
+        self.logger.info("Showing the 2D reduction: {0}".format(" ".join(cmd)))
+        log_file = open(log_path, "w")
+        try:
+            proc = subprocess.Popen(
+                cmd, stdout=log_file, stderr=subprocess.STDOUT, cwd=str(run_dir)
+            )
+        except OSError as exc:
+            log_file.close()
+            self.logger.error(f"Could not run pypeit_show_2dspec: {exc}")
+            return
+        button.set_enabled(False)
+        timer = self.fitsimage.make_timer()
+        self._spec2d_procs[key] = dict(
+            proc=proc, log_file=log_file, log_path=log_path, button=button, timer=timer,
+            redux_id=redux_id
+        )
+        timer.add_callback("expired", lambda t: self._check_spec2d_display(key))
+        timer.set(1.0)
+
+    def _check_spec2d_display(self, key: str) -> None:
+        """
+        Timer callback: check whether a "Show 2D" display has finished.
+
+        While ``pypeit_show_2dspec`` runs, the timer is restarted.  When it
+        exits, its log is closed and the button re-enabled; a non-zero exit
+        status is logged as an error naming the log, and the reduction's
+        status text is set to "2D display failed".
+
+        Parameters
+        ----------
+        key : str
+            Key in ``self._spec2d_procs``.
+        """
+        item = self._spec2d_procs.get(key)
+        if item is None:
+            return
+        returncode = item["proc"].poll()
+        if returncode is None:
+            item["timer"].set(1.0)
+            return
+        self._spec2d_procs.pop(key)
+        item["log_file"].close()
+        item["button"].set_enabled(True)
+        if returncode != 0:
+            self.logger.error(
+                f"pypeit_show_2dspec failed for {key} (exit status {returncode}); "
+                f"see {item['log_path']}"
+            )
+            control = self.reduction_control_elements.get(item["redux_id"])
+            if control is not None:
+                control["label"].set_text("2D display failed")
 
     def show_traces_cb(
         self, w, *, redux_id: str, slit_key: str, spec1d_path: str,
@@ -1551,7 +1826,8 @@ class QLView(GingaPlugin.LocalPlugin):
             name = sobj.NAME or str(i)
             lbl = self.dc.Text(
                 float(trace[mid]) + x_offset, float(mid), name,
-                color="orange", fontsize=8, rot_deg=90,
+                color="orange", fontsize=self._trace_fontsize(self.label_fontsize),
+                rot_deg=90,
             )
             canvas.add(lbl, redraw=False)
             paths[i] = {"path": path, "label": lbl}
@@ -1600,6 +1876,66 @@ class QLView(GingaPlugin.LocalPlugin):
         timer = self._trace_timers.get(redux_id)
         if timer is not None:
             timer.set(0.5)
+
+    @staticmethod
+    def _trace_fontsize(label_fontsize: float) -> float:
+        """
+        Font size of the object-trace names: 2 pt smaller than the other
+        labels, and at least 6 pt.
+        """
+        return max(6., label_fontsize - 2.)
+
+    def set_label_fontsize(self, value, source: Optional[str] = None) -> bool:
+        """
+        Set the font size of the text drawn on the image.
+
+        The size applies to the slit labels and the wavelength-RMS lines; the
+        object-trace names are 2 pt smaller (at least 6 pt).  Labels already
+        drawn are resized, and new labels use the new size.  Called by
+        :meth:`load_config` (``label_fontsize`` key) and by the Settings
+        dialog.
+
+        Parameters
+        ----------
+        value : float or str
+            The new size, in points.  A string is converted to a float.
+        source : str, optional
+            Where *value* came from (e.g. the config file), for the warning
+            issued if it is invalid.
+
+        Returns
+        -------
+        bool
+            True if the size was set; False if *value* is not a positive
+            number, in which case a warning is logged and the current size is
+            kept.
+        """
+        try:
+            fontsize = float(value)
+        except (TypeError, ValueError):
+            fontsize = None
+        if fontsize is None or not np.isfinite(fontsize) or fontsize <= 0:
+            where = "" if source is None else f" in {source}"
+            self.logger.warning(
+                f"Invalid label font size {value!r}{where}; "
+                f"keeping current value of {self.label_fontsize} pt"
+            )
+            return False
+        self.label_fontsize = fontsize
+
+        # Resize the labels already drawn
+        if self.slit_canvas is not None:
+            for txt in self._rms_labels:
+                txt.fontsize = fontsize
+            self.overlay.set_fontsize(fontsize, self.slit_canvas)
+        trace_fontsize = self._trace_fontsize(fontsize)
+        for redux_id, paths in self._trace_paths.items():
+            for item in paths.values():
+                item["label"].fontsize = trace_fontsize
+            canvas = self._trace_canvases.get(redux_id)
+            if canvas is not None:
+                canvas.update_canvas(whence=3)
+        return True
 
     def show_labels_box_cb(self, w, val):
         """Checkbox callback: toggle slit-label text visibility on the canvas.
@@ -1813,7 +2149,18 @@ class QLView(GingaPlugin.LocalPlugin):
         self.state.ab_partner_filepath = None
 
     def detect_ab_pair_cb(self, w) -> None:
-        """Button callback: search for a matching B frame in a background thread."""
+        """Button callback: search for a matching B frame in a background thread.
+
+        Does nothing if the active spectrograph does not record dither
+        positions (the button is then disabled; see :meth:`_update_ab_controls`),
+        e.g. when called through the remote-control shell.
+        """
+        if not self._can_detect_ab_pair():
+            self.logger.info(
+                f"{spectrograph_support.label(self.spectrograph)} does not record dither "
+                "positions; enter the B frame path directly."
+            )
+            return
         raw_path = self.state.raw_filepath or self.raw_text_entry.get_text().strip()
         if not raw_path or not os.path.isfile(raw_path):
             self.b_frame_entry.set_text("No raw file selected")
@@ -2045,39 +2392,51 @@ class QLView(GingaPlugin.LocalPlugin):
                 break
 
     def _check_instrument_match(self, path: str) -> bool:
-        """Check that the file's INSTRUME keyword matches the selected instrument.
+        """Check that the file was taken with the selected instrument.
 
-        Returns True when it is safe to proceed with opening the file (either
-        the instruments match, the keyword is absent, or the user chose to
-        continue / switch instruments).  Returns False when the user cancelled.
+        The instrument is identified by each spectrograph's
+        ``qlview_header_instrument`` hook (e.g. ``INSTRUME`` for the Keck
+        spectrographs, ``VERSION`` for Shane/Kast); see
+        :func:`~.spectrograph_support.header_matches`.
+
+        Returns True when it is safe to proceed with opening the file (the
+        header matches the active instrument, it identifies no instrument at
+        all, or the user chose to continue / switch instruments).  Returns
+        False when the user cancelled.
         """
         try:
             with fits.open(path) as hdul:
-                instrume = hdul[0].header.get("INSTRUME", None)
+                hdr = hdul[0].header
         except Exception as exc:
             # can't read header; proceed gracefully
             self.logger.warning(
-                f"Could not read INSTRUME from {path}; skipping instrument check: {exc}"
+                f"Could not read the header of {path}; skipping instrument check: {exc}"
             )
             return True
 
-        if instrume is None:
+        if self.spectrograph.header_name is None \
+                or spectrograph_support.header_matches(self.spectrograph, hdr):
             return True
 
-        instrume = instrume.strip().upper()
-        expected = (self.spectrograph.header_name or "").upper()
-
-        if not expected or instrume == expected:
+        # The value the active spectrograph reads, and the supported
+        # spectrograph (if any) that the header identifies.
+        instrument = self.spectrograph.qlview_header_instrument(hdr)
+        matching_name = spectrograph_support.match_header_name(hdr)
+        if instrument is None and matching_name is None:
+            # The header does not identify any instrument
             return True
-
-        # Find the supported spectrograph that matches the file's instrument.
-        matching_name = spectrograph_support.match_header_name(instrume)
 
         current_label = spectrograph_support.label(self.spectrograph)
-        msg = (
-            f"The selected file reports INSTRUME = '{instrume}',\n"
-            f"but the active instrument is '{current_label}'."
-        )
+        if matching_name is None:
+            msg = (
+                f"The selected file reports instrument '{str(instrument).strip()}',\n"
+                f"but the active instrument is '{current_label}'."
+            )
+        else:
+            msg = (
+                f"The selected file is from {spectrograph_support.label(matching_name)},\n"
+                f"but the active instrument is '{current_label}'."
+            )
 
         dialog = QtGui.QMessageBox()
         dialog.setWindowTitle("Instrument Mismatch")
@@ -2152,9 +2511,14 @@ class QLView(GingaPlugin.LocalPlugin):
             self.logger.warning("slit_canvas not initialised; cannot display slit overlay.")
             return
         self.slit_canvas.delete_all_objects()
+        self._rms_labels = []
+        # The previously selected slit belongs to the old overlay
+        self.state.active_slit_key = None
         show_labels = self.show_labels_box.get_state()
-        slit_polys = self.overlay.build(slitsets, self.slit_canvas,
-                                        slit_names=slit_names, show_labels=show_labels)
+        slit_polys = self.overlay.build(
+            slitsets, self.slit_canvas, slit_names=slit_names, show_labels=show_labels,
+            fontsize=self.label_fontsize
+        )
         self.state.slit_polys = slit_polys
         self.logger.info(f"Built {len(slit_polys)} slit polygons.")
 
@@ -2164,6 +2528,13 @@ class QLView(GingaPlugin.LocalPlugin):
             display = f"{slit_key} ({slit_names[slit_key]})" if slit_key in slit_names else slit_key
             self.slit_list_box.append_text(display)
             self._slit_combo_keys.append(slit_key)
+
+        # A single slit (e.g. a long slit) is selected as if the user had
+        # picked it.  Setting the index does not fire the combo box's
+        # "activated" callback, so call it directly.
+        if len(self._slit_combo_keys) == 1:
+            self.slit_list_box.set_index(0)
+            self.slit_list_box_cb(self.slit_list_box, None)
 
         # Snapshot the calibration configuration so we can detect setup changes
         # when the user selects a different raw file.
@@ -2298,7 +2669,9 @@ class QLView(GingaPlugin.LocalPlugin):
             nspec = waveimg.shape[0]
             # Place labels in the top-left corner of the image, stacked vertically
             x_pos = 5.0
-            line_height = max(12.0, nspec * 0.012)
+            # Scaled with the font size, so that larger labels do not overlap
+            # at the default zoom
+            line_height = max(12.0, nspec * 0.012) * self.label_fontsize / 10.
             y_start = line_height
             for i, (spat_id, rms) in enumerate(rms_data):
                 rms_str = f"{rms:.3f}" if rms is not None else "N/A"
@@ -2306,9 +2679,10 @@ class QLView(GingaPlugin.LocalPlugin):
                 y_pos = y_start + i * line_height
                 txt = self.dc.Text(
                     x_pos, y_pos, label,
-                    color="cyan", fontsize=10,
+                    color="cyan", fontsize=self.label_fontsize,
                 )
                 self.slit_canvas.add(txt, redraw=False)
+                self._rms_labels.append(txt)
             self.slit_canvas.update_canvas(whence=3)
 
     def raw_button_cb(self, w):
@@ -2736,11 +3110,71 @@ class QLView(GingaPlugin.LocalPlugin):
                 )
                 if self.slit_canvas is not None:
                     self.slit_canvas.delete_all_objects()
+                self._rms_labels = []
                 self.state.slittracesets = None
                 self.state.slit_polys = {}
                 self.slit_list_box.clear()
                 self._slit_combo_keys = []
                 self._rendered_cal_config = {}
+
+    # --- Status ---
+
+    def status(self) -> Dict[str, object]:
+        """
+        Report the state of the viewer.
+
+        Intended for tests and remote control: the result contains only
+        JSON-serializable values (``str``, ``bool``, ``list``, ``dict``, and
+        None), so it can be returned through the Ginga remote-control shell,
+        e.g. ``shell.call_local_plugin_method('QuickLook', 'QLView', 'status',
+        [], {})``.  Nothing is changed.  Must be called on the GUI thread, as
+        the remote-control shell does.
+
+        Returns
+        -------
+        dict
+            With the following keys:
+
+            - ``instrument``: PypeIt name of the active spectrograph.
+            - ``raw_file``: path of the displayed raw file, or None.  (While
+              browsing, the viewer's raw path can be a directory, which is
+              not reported.)
+            - ``b_frame``: path of the B frame, or None.
+            - ``detect_ab_enabled``: whether "Detect AB Pair" is available.
+            - ``calib_set``: the selected calibration-set directory (e.g.
+              ``.../shane_kast_blue_A``), or None.
+            - ``redux_path``: the reduction output directory.
+            - ``slits``: the slit keys in the slit list (e.g. ``["S175"]``).
+            - ``selected_slit``: the selected slit key, or None.
+            - ``reductions``: a dict keyed by reduction ID, each with the
+              ``status`` (``"running"``, ``"done"`` or ``"failed"``), the
+              status ``text``, the ``slit`` key, the ``raw_file``, and the
+              ``spec1d_path`` and ``coadd_path`` (None until found).
+        """
+        calib_dirs = self._current_calib_dirs()
+        raw_file = self.state.raw_filepath
+        if raw_file is not None and not Path(raw_file).is_file():
+            raw_file = None
+        reductions = {}
+        for redux_id, control in self.reduction_control_elements.items():
+            reductions[redux_id] = {
+                'status': control['status'], 'text': control['label'].get_text(),
+                'slit': control['slit_key'], 'raw_file': control['raw_path'],
+                'spec1d_path': control['spec1d_path'], 'coadd_path': control['coadd_path'],
+                'spec2d_path': control['spec2d_path'],
+                'coadd_spec2d_path': control['coadd_spec2d_path']
+            }
+        return {
+            'instrument': self.spectrograph.name,
+            'raw_file': raw_file,
+            'b_frame': self.state.ab_partner_filepath,
+            'detect_ab_enabled': self._can_detect_ab_pair(),
+            'calib_set': None if calib_dirs is None else str(calib_dirs[0]),
+            'redux_path': self.state.redux_path,
+            'slits': list(self._slit_combo_keys),
+            'selected_slit': self.state.active_slit_key,
+            'reductions': reductions,
+        }
 
     # --- Ginga plugin lifecycle ---
 
@@ -2774,29 +3208,50 @@ class QLView(GingaPlugin.LocalPlugin):
         """
         return datetime.datetime.now().strftime(raw)
 
-    def start(self):
-        """Ginga plugin lifecycle hook: initialize state and populate the UI.
+    def load_config(self, path: Optional[str] = None) -> None:
+        """Read a config file and apply its paths and settings.
 
-        Called by the Ginga framework when the plugin is started.  Reads
-        ``~/.pypeit/quicklook.cfg`` (if it exists) to seed the raw-data path,
-        reduced-calibrations path, reduction output path, file-filter flags,
-        and reduction timeout.  Template keys (``raw_path_template``,
+        Seeds the raw-data path, reduced-calibrations path, reduction output
+        path, file-filter flags, reduction timeout, and label font size (see
+        :meth:`set_label_fontsize`), then browses both file trees to the new
+        paths.  Template keys (``raw_path_template``,
         ``reduced_path_template``, ``redux_path_template``) take precedence
         over their plain counterparts and support ``strftime``-style format
-        codes expanded at startup via :meth:`_expand_path`.
+        codes, expanded via :meth:`_expand_path`.  If the file does not exist,
+        the raw and reduced paths are the current working directory and the
+        other settings are unchanged.
 
-        After applying configuration values, populates both file-browser
-        trees, creates the slit-overlay and manual-extraction ``DrawingCanvas``
-        objects, and registers :meth:`canvas_clicked_cb` on the main image
-        canvas.
+        Called by :meth:`start` for the active file
+        (``~/.pypeit/quicklook.cfg`` by default), and by ``pypeit_qlview
+        --config`` through the Ginga remote-control shell after the plugin
+        has started.
+
+        Parameters
+        ----------
+        path : str, optional
+            Config file to read.  It becomes the active file, which "Save
+            Default Config" writes (see :meth:`create_config_cb`).  If None,
+            the active file is read.
+
+        Raises
+        ------
+        PypeItError
+            If *path* is given and is not an existing file.
         """
-        config_file = CONFIG_FILE
+        if path is not None:
+            _path = Path(path).expanduser().absolute()
+            if not _path.is_file():
+                raise PypeItError(f"Config file not found: {_path}")
+            self.config_file = _path
+        config_file = self.config_file
         raw_path = os.getcwd()
         reduced_path = os.getcwd()
         redux_path = self.state.redux_path
 
         if config_file.exists():
-            config = configparser.ConfigParser()
+            # No interpolation: the templates use strftime codes such as %Y,
+            # which configparser would otherwise reject
+            config = configparser.ConfigParser(interpolation=None)
             config.read(config_file)
             defaults = config["DEFAULT"]
 
@@ -2807,13 +3262,16 @@ class QLView(GingaPlugin.LocalPlugin):
             # time at startup.  Absolute paths without any % characters work
             # identically with both the template and static keys.
             raw_tmpl = defaults.get("raw_path_template", "")
-            raw_path = self._expand_path(raw_tmpl) if raw_tmpl else defaults.get("raw_path", raw_path)
+            raw_path = self._expand_path(raw_tmpl) if raw_tmpl \
+                            else defaults.get("raw_path", raw_path)
 
             red_tmpl = defaults.get("reduced_path_template", "")
-            reduced_path = self._expand_path(red_tmpl) if red_tmpl else defaults.get("reduced_path", reduced_path)
+            reduced_path = self._expand_path(red_tmpl) if red_tmpl \
+                                else defaults.get("reduced_path", reduced_path)
 
             rdx_tmpl = defaults.get("redux_path_template", "")
-            redux_path = self._expand_path(rdx_tmpl) if rdx_tmpl else defaults.get("redux_path", redux_path)
+            redux_path = self._expand_path(rdx_tmpl) if rdx_tmpl \
+                            else defaults.get("redux_path", redux_path)
 
             self.raw_filter_fits = defaults.getboolean("raw_show_fits", True)
             self.raw_filter_nonfits = defaults.getboolean("raw_show_nonfits", False)
@@ -2822,13 +3280,17 @@ class QLView(GingaPlugin.LocalPlugin):
             self.reduced_filter_nonfits = defaults.getboolean("reduced_show_nonfits", False)
             self.reduced_filter_dirs = defaults.getboolean("reduced_show_dirs", True)
             try:
-                self.reduction_timeout = float(defaults.get("reduction_timeout", str(self.reduction_timeout)))
+                self.reduction_timeout = float(
+                    defaults.get("reduction_timeout", str(self.reduction_timeout))
+                )
             except ValueError:
                 raw_val = defaults.get("reduction_timeout", "")
                 self.logger.warning(
                     f"Invalid reduction_timeout {raw_val!r} in {config_file}; "
                     f"keeping current value of {self.reduction_timeout}s"
                 )
+            if "label_fontsize" in defaults:
+                self.set_label_fontsize(defaults["label_fontsize"], source=str(config_file))
             self.logger.info(f"Loaded config from {config_file}")
 
         self.state.redux_path = redux_path
@@ -2837,6 +3299,20 @@ class QLView(GingaPlugin.LocalPlugin):
 
         self._browse_and_update(raw_path, which_tree="raw")
         self._browse_and_update(reduced_path, which_tree="reduced")
+
+    def start(self):
+        """Ginga plugin lifecycle hook: initialize state and populate the UI.
+
+        Called by the Ginga framework when the plugin is started.  Reads the
+        active config file (``~/.pypeit/quicklook.cfg``, if it exists) with
+        :meth:`load_config`, which seeds the paths and settings and populates
+        both file-browser trees.
+
+        Then creates the slit-overlay and manual-extraction ``DrawingCanvas``
+        objects, and registers :meth:`canvas_clicked_cb` on the main image
+        canvas.
+        """
+        self.load_config()
         self.instrument_combo.make_callback("activated")
 
         self.slit_canvas = DrawingCanvas()
@@ -2875,6 +3351,11 @@ class QLView(GingaPlugin.LocalPlugin):
         for timer in self._trace_timers.values():
             timer.cancel()
         self._trace_timers.clear()
+        # Running 2D displays finish on their own; only stop watching them
+        for item in self._spec2d_procs.values():
+            item["timer"].cancel()
+            item["log_file"].close()
+        self._spec2d_procs.clear()
         if self.slit_canvas is not None:
             try:
                 self.fitsimage.get_canvas().delete_object(self.slit_canvas)

@@ -7,7 +7,7 @@
                               [--showmask [SHOWMASK ...]] [--removetrace] [--embed]
                               [--ignore_extract_mask] [--show_wave_rms]
                               [--channels CHANNELS] [--prefix PREFIX] [--no_clear]
-                              [--try_old]
+                              [--try_old] [--port PORT]
                               file
     
     Display sky subtracted, spec2d image in a ginga viewer.
@@ -65,4 +65,6 @@
       --no_clear            Do *not* clear all existing tabs (default: True)
       --try_old             Attempt to load old datamodel versions. A crash may
                             ensue.. (default: False)
+      --port PORT           Remote-control port of the Ginga viewer to use. If not
+                            set, Ginga's default port is used. (default: None)
     

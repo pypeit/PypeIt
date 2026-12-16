@@ -32,6 +32,7 @@ class SlitOverlay:
         canvas,
         slit_names: Optional[Dict[str, str]] = None,
         show_labels: bool = False,
+        fontsize: float = 10.,
     ) -> Dict[str, Polygon]:
         """Add slit polygons (and optionally labels) to *canvas*.
 
@@ -48,6 +49,8 @@ class SlitOverlay:
             Mapping of slit key → OBJNAME from mask design.
         show_labels : bool
             Whether labels are visible immediately after build.
+        fontsize : float, optional
+            Font size of the slit labels, in points.
 
         Returns
         -------
@@ -106,7 +109,7 @@ class SlitOverlay:
                 label = Text(
                     label_x, label_y, label_text,
                     color="yellow",
-                    fontsize=10,
+                    fontsize=fontsize,
                     rot_deg=90,
                 )
                 self.slit_labels[slit_key] = label
@@ -115,6 +118,22 @@ class SlitOverlay:
 
         canvas.update_canvas(whence=3)
         return dict(self.slit_polys)
+
+    def set_fontsize(self, fontsize: float, canvas) -> None:
+        """
+        Change the font size of all slit labels, including hidden ones.
+
+        Parameters
+        ----------
+        fontsize : float
+            New font size, in points.
+        canvas : DrawingCanvas
+            The Ginga canvas that holds the slit overlay objects; it is
+            redrawn.
+        """
+        for label in self.slit_labels.values():
+            label.fontsize = fontsize
+        canvas.update_canvas(whence=3)
 
     def set_labels_visible(self, visible: bool, canvas) -> None:
         """Toggle the visibility of all slit label ``Text`` objects on the canvas.

@@ -85,13 +85,47 @@ def label(spec: Spectrograph | str) -> str:
     return spec.qlview_label or spec.name
 
 
-def match_header_name(instrume: str) -> Optional[str]:
-    """Find the supported spectrograph whose ``header_name`` matches ``INSTRUME``.
+def header_matches(spec: Spectrograph | type, hdr: fits.Header) -> bool:
+    """
+    Check whether a raw primary header belongs to a spectrograph.
+
+    The value returned by the spectrograph's
+    :func:`~pypeit.spectrographs.spectrograph.Spectrograph.qlview_header_instrument`
+    is compared, ignoring case and surrounding white space, with its
+    ``header_name``.
 
     Parameters
     ----------
-    instrume : str
-        Value of the ``INSTRUME`` header keyword.
+    spec : Spectrograph or type
+        Spectrograph instance or class.
+    hdr : :class:`astropy.io.fits.Header`
+        Primary header of a raw file.
+
+    Returns
+    -------
+    bool
+        True if the header identifies the spectrograph; False if it does not,
+        or if either the header value or ``header_name`` is missing.
+    """
+    value = spec.qlview_header_instrument(hdr)
+    if value is None or spec.header_name is None:
+        return False
+    return str(value).strip().upper() == spec.header_name.strip().upper()
+
+
+def match_header_name(hdr: fits.Header) -> Optional[str]:
+    """
+    Find the supported spectrograph identified by a raw primary header.
+
+    Each supported spectrograph reads the header with its own
+    :func:`~pypeit.spectrographs.spectrograph.Spectrograph.qlview_header_instrument`
+    hook (e.g., ``INSTRUME`` for the Keck spectrographs, ``VERSION`` for
+    Shane/Kast); see :func:`header_matches`.
+
+    Parameters
+    ----------
+    hdr : :class:`astropy.io.fits.Header`
+        Primary header of a raw file.
 
     Returns
     -------
@@ -99,11 +133,9 @@ def match_header_name(instrume: str) -> Optional[str]:
         Name of the first matching supported spectrograph (in the order of
         :func:`supported_spectrographs`), or None if there is no match.
     """
-    instrume = instrume.strip().upper()
     classes = spectrograph_classes()
     for name in supported_spectrographs():
-        header_name = classes[name].header_name
-        if header_name is not None and header_name.upper() == instrume:
+        if header_matches(classes[name], hdr):
             return name
     return None
 

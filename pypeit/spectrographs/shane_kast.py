@@ -196,6 +196,75 @@ class ShaneKastSpectrograph(spectrograph.Spectrograph):
                                             if k in dome_lamp_stat]), axis=0)
         raise ValueError('No implementation for status = {0}'.format(status))
 
+    # ------------------------------------------------------------------
+    # Quicklook viewer (pypeit_qlview) hooks
+    #
+    # Shared by both arms; each arm sets qlview_supported and qlview_label.
+    # ------------------------------------------------------------------
+
+    @classmethod
+    def qlview_header_instrument(cls, hdr):
+        """
+        Read the value identifying the instrument from a raw primary header;
+        see
+        :func:`~pypeit.spectrographs.spectrograph.Spectrograph.qlview_header_instrument`.
+
+        Kast raw files have no ``INSTRUME`` keyword; the camera is given by
+        ``VERSION`` (``kastb`` or ``kastr``).
+        """
+        return hdr.get('VERSION')
+
+    def qlview_raw_columns(self):
+        """
+        Instrument-specific raw-file columns for the quicklook viewer; see
+        :func:`~pypeit.spectrographs.spectrograph.Spectrograph.qlview_raw_columns`.
+        """
+        return [('Frame No', 'FRAMENO'), ('Object', 'OBJECT'), ('Img Type', 'IMTYPE'),
+                ('Grism', 'DISPNAME'), ('Dichroic', 'DICHROIC'), ('Slit', 'SLIT'),
+                ('Exp Time', 'EXPTIME')]
+
+    def qlview_raw_info(self, hdr):
+        """
+        Read the quicklook-viewer raw-file column values; see
+        :func:`~pypeit.spectrographs.spectrograph.Spectrograph.qlview_raw_info`.
+
+        The frame number is ``OBSNUM``.  ``OBSTYPE`` is ``OBJECT`` for all
+        frames, so the image type is determined from the lamps and exposure
+        time by
+        :func:`~pypeit.spectrographs.spectrograph.Spectrograph.qlview_frame_type`.
+        The disperser is read from the keyword of the arm's ``dispname``
+        metadata.
+        """
+        return {
+            'FRAMENO': hdr.get('OBSNUM', 'N/A'),
+            'OBJECT': hdr.get('OBJECT', 'N/A'),
+            'IMTYPE': self.qlview_frame_type(hdr),
+            'DISPNAME': hdr.get(self.meta['dispname']['card'], 'N/A'),
+            'DICHROIC': hdr.get('BSPLIT_N', 'N/A'),
+            'SLIT': hdr.get('SLIT_N', 'N/A'),
+            'EXPTIME': hdr.get('EXPTIME', 'N/A'),
+        }
+
+    def qlview_reduced_columns(self):
+        """
+        Instrument-specific reduced-file columns for the quicklook viewer; see
+        :func:`~pypeit.spectrographs.spectrograph.Spectrograph.qlview_reduced_columns`.
+        """
+        return [('Grism', 'dispname'), ('Dichroic', 'dichroic')]
+
+    def qlview_reduced_info(self, hdr):
+        """
+        Read the quicklook-viewer reduced-file column values; see
+        :func:`~pypeit.spectrographs.spectrograph.Spectrograph.qlview_reduced_info`.
+
+        The raw configuration keywords are propagated to the reduced files;
+        see :func:`raw_header_cards`.
+        """
+        return {
+            'dispname': hdr.get(self.meta['dispname']['card'], 'N/A'),
+            'dichroic': hdr.get('BSPLIT_N', 'N/A'),
+        }
+
 
 class ShaneKastBlueSpectrograph(ShaneKastSpectrograph):
     """
@@ -206,6 +275,8 @@ class ShaneKastBlueSpectrograph(ShaneKastSpectrograph):
     camera = 'KASTb'
     supported = True
     header_name = 'kastb'
+    qlview_supported = True
+    qlview_label = 'Kast Blue'
 
     def get_detector_par(self, det, hdu=None):
         """
@@ -366,6 +437,8 @@ class ShaneKastRedSpectrograph(ShaneKastSpectrograph):
     camera = 'KASTr'
     supported = True
     header_name = 'kastr'
+    qlview_supported = True
+    qlview_label = 'Kast Red'
 
     def get_detector_par(self, det, hdu=None):
         """
@@ -509,6 +582,44 @@ class ShaneKastRedSpectrograph(ShaneKastSpectrograph):
             object.
         """
         return super().configuration_keys() + ['dispangle']
+
+    def qlview_raw_columns(self):
+        """
+        Instrument-specific raw-file columns for the quicklook viewer; see
+        :func:`~pypeit.spectrographs.spectrograph.Spectrograph.qlview_raw_columns`.
+
+        The red arm uses a grating, whose tilt is also shown.
+        """
+        return [('Frame No', 'FRAMENO'), ('Object', 'OBJECT'), ('Img Type', 'IMTYPE'),
+                ('Grating', 'DISPNAME'), ('Tilt', 'DISPANGLE'), ('Dichroic', 'DICHROIC'),
+                ('Slit', 'SLIT'), ('Exp Time', 'EXPTIME')]
+
+    def qlview_raw_info(self, hdr):
+        """
+        Read the quicklook-viewer raw-file column values; see
+        :func:`~pypeit.spectrographs.spectrograph.Spectrograph.qlview_raw_info`.
+
+        Adds the grating tilt (``GRTILT_P``) to the values read for both arms.
+        """
+        info = super().qlview_raw_info(hdr)
+        info['DISPANGLE'] = hdr.get('GRTILT_P', 'N/A')
+        return info
+
+    def qlview_reduced_columns(self):
+        """
+        Instrument-specific reduced-file columns for the quicklook viewer; see
+        :func:`~pypeit.spectrographs.spectrograph.Spectrograph.qlview_reduced_columns`.
+        """
+        return [('Grating', 'dispname'), ('Tilt', 'dispangle'), ('Dichroic', 'dichroic')]
+
+    def qlview_reduced_info(self, hdr):
+        """
+        Read the quicklook-viewer reduced-file column values; see
+        :func:`~pypeit.spectrographs.spectrograph.Spectrograph.qlview_reduced_info`.
+        """
+        info = super().qlview_reduced_info(hdr)
+        info['dispangle'] = hdr.get('GRTILT_P', 'N/A')
+        return info
 
     def raw_header_cards(self):
         """

@@ -162,12 +162,11 @@ class QLViewUI:
         )
         self.plugin.b_frame_entry.add_callback("activated", self.plugin.b_frame_entry_cb)
         hbox_bframe.add_widget(self.plugin.b_frame_entry, stretch=1)
-        btn_detect_ab = Widgets.Button("Detect AB Pair")
-        btn_detect_ab.set_tooltip(
-            "Scan the raw directory for the best-matching B-position frame"
-        )
-        btn_detect_ab.add_callback("activated", self.plugin.detect_ab_pair_cb)
-        hbox_bframe.add_widget(btn_detect_ab, stretch=0)
+        # Enabled, and its tooltip set, by QLView._update_ab_controls, because
+        # automatic detection needs the spectrograph's dither metadata.
+        self.plugin.detect_ab_btn = Widgets.Button("Detect AB Pair")
+        self.plugin.detect_ab_btn.add_callback("activated", self.plugin.detect_ab_pair_cb)
+        hbox_bframe.add_widget(self.plugin.detect_ab_btn, stretch=0)
         btn_clear_b = Widgets.Button("Clear")
         btn_clear_b.set_tooltip("Clear the B frame path")
         btn_clear_b.add_callback("activated", lambda w: self.plugin.clear_b_frame_cb(w))

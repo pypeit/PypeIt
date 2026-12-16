@@ -60,24 +60,30 @@ from pypeit.par.pypeitpar import PypeItPar
 from pypeit.calibframe import CalibFrame
 from pypeit.core.parse import parse_binning
 from pypeit.scripts import scriptbase
-from pypeit.spectrographs.util import available_spectrographs
+from pypeit.spectrographs.util import available_spectrographs, spectrograph_classes
 from pypeit.slittrace import SlitTraceSet 
 
 from pypeit.scripts.setup_coadd2d import SetupCoAdd2D
 from pypeit.scripts.coadd_2dspec import CoAdd2DSpec
 from pypeit.scripts.show_2dspec import Show2DSpec
 
-def get_files(raw_files, raw_path):
+def get_files(raw_files, raw_path, extension='.fits'):
     """
     Use the user-provided input to get the files to process.
 
     Args:
         raw_files (:obj:`list`):
             The list of strings parsed from the ``raw_files`` command line
-            argument.  Can be None.
+            argument.  Can be None, in which case all files in ``raw_path``
+            with one of the ``extension`` values are used.
         raw_path (:obj:`str`):
             The path to the raw files parsed from the ``raw_path`` command line
             argument.
+        extension (:obj:`str`, :obj:`list`, optional):
+            One or more file extensions (e.g. ``['.fits', '.fits.gz']``) of the
+            raw files to use when ``raw_files`` is None.  The script uses the
+            spectrograph's
+            :attr:`~pypeit.spectrographs.spectrograph.Spectrograph.allowed_extensions`.
 
     Returns:
         :obj:`list`: List of strings providing the full path to each raw file.
@@ -93,7 +99,8 @@ def get_files(raw_files, raw_path):
             pass
     if files is None: 
         try:
-            files = inputfiles.grab_rawfiles(raw_paths=[raw_path], list_of_files=raw_files)
+            files = inputfiles.grab_rawfiles(raw_paths=[raw_path], list_of_files=raw_files,
+                                             extension=extension)
         except PypeItError as e:
             raise PypeItError('Unable to parse provided input files.  Check --raw_files and '
                        '--raw_path input.')
@@ -785,8 +792,12 @@ class QL(scriptbase.ScriptBase):
 
         chk_version = not args.try_old
 
-        # Parse the raw files
-        files = get_files(args.raw_files, args.raw_path)
+        # Parse the raw files.  Without a list of files, all files in the raw
+        # path with one of the spectrograph's extensions are used (e.g.
+        # '.fits.gz', as well as '.fits').
+        extension = spectrograph_classes()[args.spectrograph].allowed_extensions
+        files = get_files(args.raw_files, args.raw_path,
+                          extension='.fits' if extension is None else extension)
         if len(files) == 0:
             raise PypeItError('No files to read!  Check --raw_files and --raw_path input.')
 

@@ -11,7 +11,13 @@ Breaking Changes
 Documentation Updates
 ---------------------
 
-- placeholder
+- Added a new page documenting the Spec1D viewer (the ``Spec1dView`` Ginga
+  plugin), which is used by the quicklook viewer and by
+  ``pypeit_show_1dspec``: how to open it, its controls, the line lists, and
+  the plot interactions, including line fitting.
+- Added a "Preparing Calibrations" section to the quicklook viewer
+  documentation, which shows how to make the calibrations the viewer needs
+  with ``pypeit_ql --calibs_only``, using Shane/Kast blue as the example.
 
 
 Dependency Changes
@@ -23,6 +29,21 @@ Dependency Changes
 Functionality/Performance Improvements and Additions
 ----------------------------------------------------
 
+- Quicklook viewer (``pypeit_qlview``): if the rendered calibrations have a
+  single slit (e.g. a long slit), it is now selected automatically.  "Detect
+  AB Pair" is now greyed out for instruments whose headers do not record the
+  dither position (all supported instruments except MOSFIRE); B frames can
+  still be entered by hand.  Added ``QLView.status()``, which reports the
+  viewer's state for tests and remote control.
+- Quicklook viewer: each finished reduction has a new "Show 2D" button (and
+  "Show CoAdd2D 2D" for CoAdd2D runs), which displays the ``spec2d`` file in
+  the same Ginga window with ``pypeit_show_2dspec``, leaving the QuickLook
+  and Spec1D channels in place.  The button that shows the extracted spectra
+  is renamed from "Show" to "Show 1D".
+- Quicklook viewer: the font size of the text drawn on the image (slit labels,
+  wavelength RMS lines, and object names) can now be set with
+  ``label_fontsize`` in the config file or "Label Font Size (pt)" in the
+  Settings dialog.
 - For fixed-format echelle spectrographs that do not provide archived order
   widths, ``[calibrations][[slitedges]] add_missed_orders`` now predicts the
   width of each missed order from a fit to the widths of the matched orders.
@@ -56,17 +77,32 @@ Instrument-specific Updates
   ``[calibrations][[slitedges]] add_missed_orders = True`` by default, so
   orders that are not detected (e.g., the faint bluest orders) are inserted at
   their archived positions.
+- Shane/Kast: The blue and red cameras are now supported by the quicklook
+  viewer (``pypeit_qlview``).  The file browser shows the frame number, object,
+  image type, grism or grating (and tilt), dichroic, slit, and exposure time;
+  the image type follows PypeIt's frame typing, because ``OBSTYPE`` is not
+  informative for Kast.
 
 
 Script Changes
 --------------
 
-- placeholder
+- ``pypeit_show_2dspec`` has a new ``--port`` option, to display in a Ginga
+  viewer whose remote-control port is not the default.
+- ``pypeit_qlview`` has a new ``--config`` option, to start the quicklook
+  viewer with a config file other than ``~/.pypeit/quicklook.cfg``.  "Save
+  Default Config" then writes to that file.
 
 
 Testing
 -------
 
+- Added unit tests of the quicklook viewer's AB-pair controls, automatic
+  slit selection, status report, and config-file handling (including
+  ``pypeit_qlview --config``).
+- Added unit tests of the quicklook-viewer hooks for Shane/Kast, of the
+  instrument identification from raw headers, and of the instrument check made
+  when a raw file is opened in the viewer.
 - Added a unit test for 1D position matching when the measured positions are
   shifted relative to the nominal positions.
 
@@ -79,11 +115,25 @@ Under-the-hood Improvements
   provide archived order widths for orders inserted by
   ``[calibrations][[slitedges]] add_missed_orders``; currently only Keck/ESI
   does.
+- Added the ``qlview_header_instrument`` and ``qlview_frame_type`` quicklook
+  viewer hooks to the base ``Spectrograph`` class.  The viewer's instrument
+  check now reads the instrument through ``qlview_header_instrument`` (by
+  default, ``INSTRUME``), so files from spectrographs that record it in a
+  different keyword are recognized, and a file is checked against every
+  supported spectrograph even when it lacks the active one's keyword.
 
 
 Bug Fixes
 ---------
 
+- ``pypeit_ql``: without ``--raw_files``, the raw files are now found using the
+  spectrograph's allowed extensions, so compressed files (e.g. ``.fits.gz``)
+  are included.  Previously only ``.fits`` files were found, and the script
+  stopped with "No files to read!" for, e.g., Shane/Kast data.
+- Quicklook viewer: config files with template keys containing ``strftime``
+  codes (e.g. ``raw_path_template = /data/%Y/%m/%d``), as documented, are now
+  read.  Previously the viewer failed to start with an interpolation error.
+  Paths containing ``%`` can now also be saved with "Save Default Config".
 - MMT/Binospec IFU: Fixed the spatial scale of the fiber positions, which was 3
   times too large.  This changes the dimensions and WCS of all Binospec IFU
   datacubes, the fiber coordinates used by ``pypeit_binospec_ifu_extract``, and

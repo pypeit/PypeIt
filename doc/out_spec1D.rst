@@ -89,7 +89,8 @@ pypeit_show_1dspec
 
 The spectra may be viewed with the `pypeit_show_1dspec`_ script.  This script
 can be used to view both 1D extractions from a basic run of the reductions or 1D
-coadds.
+coadds.  It opens the file in the Spec1D viewer, a Ginga plugin; see
+:doc:`spec1d_viewer` for its controls.
 
 The script usage can be displayed by calling the script with the
 ``-h`` option:

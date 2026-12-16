@@ -2673,6 +2673,100 @@ class Spectrograph:
         """
         return {}
 
+    @classmethod
+    def qlview_header_instrument(cls, hdr):
+        """
+        Read the value identifying the instrument from a raw primary header.
+
+        The quicklook viewer compares this value, case-insensitively, with
+        :attr:`header_name` to check that a raw file belongs to the active
+        spectrograph and to find the spectrograph to switch to if it does not.
+        This is a class method so that the viewer can test a header against
+        every supported spectrograph without instantiating them.
+
+        Parameters
+        ----------
+        hdr : :class:`astropy.io.fits.Header`
+            Primary header of a raw file.
+
+        Returns
+        -------
+        str or None
+            The value of the ``INSTRUME`` keyword, or None if it is absent.
+            Spectrographs that record the instrument in a different keyword
+            override this method.
+        """
+        return hdr.get('INSTRUME')
+
+    def qlview_frame_type(self, hdr):
+        """
+        Determine the frame type of a raw file for the quicklook viewer.
+
+        A one-row metadata table is built from the primary-header cards of the
+        metadata defined in :attr:`meta` and passed to
+        :func:`check_frame_type`, with the exposure-time ranges of the default
+        parameters (:func:`default_pypeit_par`), as done by
+        :func:`~pypeit.metadata.PypeItMetaData.get_frame_types`.  This keeps
+        the type shown by the viewer consistent with PypeIt's own typing.
+
+        Only primary-header cards are read: metadata from other extensions or
+        that requires more than one header are None, as are compound metadata
+        that cannot be constructed from the header.  The header is read
+        directly, not with :func:`get_meta_value`, so that missing keywords
+        are not reported while browsing.
+
+        Parameters
+        ----------
+        hdr : :class:`astropy.io.fits.Header`
+            Primary header of a raw file.
+
+        Returns
+        -------
+        str
+            The first type matched, checked in the order bias, dark, arc,
+            pixel flat, standard, and science, given as ``'Bias'``,
+            ``'Dark'``, ``'Arc'``, ``'Flat'``, ``'Standard'``, or
+            ``'Science'``.  ``'N/A'`` if no type matches or the type cannot be
+            determined (e.g., the exposure time is missing).
+        """
+        model = meta.get_meta_data_model()
+        values = {}
+        for key, card in self.meta.items():
+            value = None
+            if card.get('compound', False):
+                try:
+                    value = self.compound_meta([hdr], key)
+                except Exception:
+                    value = None
+            elif card.get('ext', 0) == 0 and card.get('card') is not None:
+                value = hdr.get(card['card'])
+            if value is None:
+                value = card.get('default')
+            dtype = model[key]['dtype'] if key in model else None
+            if value is not None and dtype in [int, float]:
+                try:
+                    value = dtype(value)
+                except (TypeError, ValueError):
+                    value = None
+            values[key] = value
+        if values.get('exptime') is None:
+            return 'N/A'
+
+        tbl = Table(rows=[list(values.values())], names=list(values.keys()))
+        par = self.default_pypeit_par()
+        for ftype, label in [('bias', 'Bias'), ('dark', 'Dark'), ('arc', 'Arc'),
+                             ('pixelflat', 'Flat'), ('standard', 'Standard'),
+                             ('science', 'Science')]:
+            exprng = par['scienceframe']['exprng'] if ftype == 'science' \
+                        else par['calibrations'][f'{ftype}frame']['exprng']
+            try:
+                is_type = self.check_frame_type(ftype, tbl, exprng=exprng)
+            except Exception:
+                return 'N/A'
+            if np.any(is_type):
+                return label
+        return 'N/A'
+
     def qlview_display_image(self, raw_path):
         """
         Construct the image of a raw file displayed by the quicklook viewer.

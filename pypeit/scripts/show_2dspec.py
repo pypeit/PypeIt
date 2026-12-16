@@ -172,6 +172,11 @@ class Show2DSpec(scriptbase.ScriptBase):
                             help='Do *not* clear all existing tabs')
         parser.add_argument('--try_old', default=False, action='store_true',
                             help='Attempt to load old datamodel versions.  A crash may ensue..')
+        parser.add_argument(
+            '--port', type=int, default=None,
+            help='Remote-control port of the Ginga viewer to use.  If not set, Ginga\'s '
+                 'default port is used.'
+        )
         return parser
 
     @classmethod
@@ -381,14 +386,14 @@ class Show2DSpec(scriptbase.ScriptBase):
         maskdef_id = None if slit_mask_id is None else slit_mask_id[slit_gpm]
 
         # Connect to an open ginga window, or open a new one
-        display.connect_to_ginga(raise_err=True, allow_new=True)
+        display.connect_to_ginga(raise_err=True, allow_new=True, port=args.port)
 
         # Show the bitmask?
         if args.showmask is not None and bpmmask is not None:
             _mask = bpmmask.mask if len(args.showmask) == 0 \
                         else bpmmask.flagged(flag=args.showmask)
             viewer, ch_mask = display.show_image(_mask, chname='MASK', waveimg=waveimg,
-                                                 rms_img=rms_img, clear=_clear)
+                                                 rms_img=rms_img, clear=_clear, port=args.port)
             _clear = False
 
         channel_names = []
@@ -401,7 +406,7 @@ class Show2DSpec(scriptbase.ScriptBase):
 
             # Clear all channels at the beginning
             viewer, ch_sci = display.show_image(sciimg, chname=chname_sci, waveimg=waveimg,
-                                                rms_img=rms_img, clear=_clear,
+                                                rms_img=rms_img, clear=_clear, port=args.port,
                                                 cuts=(cut_min, cut_max))
             _clear=False
             if show_overlays:
@@ -422,7 +427,7 @@ class Show2DSpec(scriptbase.ScriptBase):
             viewer, ch_skysub = display.show_image(image, chname=chname_skysub,
                                                    waveimg=waveimg, rms_img=rms_img,
                                                    clear=_clear, cuts=(cut_min, cut_max),
-                                                   wcs_match=True)
+                                                   wcs_match=True, port=args.port)
             _clear = False
             if show_overlays:
                 if not args.removetrace and sobjs is not None:
@@ -458,7 +463,7 @@ class Show2DSpec(scriptbase.ScriptBase):
             image = (sciimg - skymodel) * np.sqrt(ivarmodel) * model_gpm.astype(float)
             viewer, ch_sky_resids = display.show_image(image, chname_skyresids, waveimg=waveimg,
                                                        rms_img=rms_img, clear=_clear,
-                                                       cuts=(-5.0, 5.0))
+                                                       cuts=(-5.0, 5.0), port=args.port)
             _clear = False
             if show_overlays:
                 if not args.removetrace and sobjs is not None:
@@ -473,7 +478,7 @@ class Show2DSpec(scriptbase.ScriptBase):
             # full model residual map
             image = (sciimg - skymodel - objmodel) * np.sqrt(ivarmodel) * img_gpm.astype(float)
             viewer, ch_resids = display.show_image(image, chname=chname_resids, waveimg=waveimg,
-                                                   rms_img=rms_img, clear=_clear,
+                                                   rms_img=rms_img, clear=_clear, port=args.port,
                                                    cuts=(-5.0, 5.0), wcs_match=True)
             _clear = False
             if show_overlays:
