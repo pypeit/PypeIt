@@ -18,6 +18,7 @@ from pypeit import PypeItError
 from pypeit import telescopes
 from pypeit.core import parse
 from pypeit.core import framematch
+from pypeit.core import meta
 from pypeit.spectrographs import spectrograph
 from pypeit.images import detector_container
 from pypeit.par import parset
@@ -886,6 +887,69 @@ class GTCMAATSpectrograph(GTCOSIRISPlusSpectrograph):
 
         return type_bits
 
+    def sky_position_angle(self, hdr):
+        r"""
+        Position angle of the MAAT field on the sky.
+
+        This is the angle, from North through East, of the long axis of the
+        slices (i.e., the direction of increasing spatial pixel).  The slice
+        number increases toward this angle minus 90 degrees.
+
+        The angle is zero when the instrument position angle (the ``IPA``
+        card) is 127.215 degrees, as in the WCS that the telescope writes to
+        the raw OSIRIS+ headers:
+
+        .. math::
+
+            {\rm PA} = {\rm IPA} - 127.215^\circ
+
+        If the rotator is held at a fixed mechanical angle, instead of
+        following a position angle on the sky, ``IPA`` is a copy of the
+        rotator angle (the ``ROTANG`` card).  It is therefore compared to the
+        instrument position angle given by the rotator and parallactic angles
+        at the start of the exposure,
+
+        .. math::
+
+            {\rm IPA} = {\rm ROTANG} + q + 180^\circ,
+
+        and the latter is used, with a warning, if they differ by more than
+        1 degree.  In exposures that follow a position angle, the two agree to
+        within 0.2 degrees.
+
+        Parameters
+        ----------
+        hdr : :class:`astropy.io.fits.Header`
+            The header of the raw frame.
+
+        Returns
+        -------
+        posang : :obj:`float`
+            The position angle in degrees, in the range :math:`[-180, 180)`.
+            If the header has no ``IPA`` card (e.g., simulated data), the
+            angle is set to 0, with a warning.
+        """
+        if 'IPA' not in hdr:
+            log.warning('No IPA card in the header; assuming that North is along the slices.')
+            return 0.
+        ipa = hdr['IPA']
+        if 'ROTANG' in hdr:
+            ra, dec, obstime, _ = self._exposure_pointing([hdr], obstime=Time(hdr['DATE-OBS']))
+            parangle = meta.parallactic_angle(
+                ra, dec, obstime, self.telescope['longitude'], self.telescope['latitude'],
+                self.telescope['elevation']
+            )
+            ipa_rot = hdr['ROTANG'] + np.degrees(parangle) + 180.
+            if np.abs((ipa - ipa_rot + 180.) % 360. - 180.) > 1.:
+                log.warning(
+                    f'The instrument position angle in the header (IPA = {ipa:.2f} deg) is not '
+                    'consistent with the rotator and parallactic angles, e.g., because the '
+                    f'rotator was held at a fixed angle.  Using {ipa_rot % 360.:.2f} deg instead.'
+                )
+                ipa = ipa_rot
+        # Rounded, so that an angle of 0 in the headers (127.215000000001) is 0
+        return np.round((ipa - 127.215 + 180.) % 360. - 180., 6)
+
     def get_wcs(self, hdr, slits, platescale, wave0, dwv, spatial_scale=None):
         """
         Construct/Read a World-Coordinate System for a frame.
@@ -934,21 +998,9 @@ class GTCMAATSpectrograph(GTCOSIRISPlusSpectrograph):
         # Create a coordinate
         coord = SkyCoord(raval, decval, unit=(units.deg, units.deg))
 
-        # Get rotator position
-        # TODO :: This needs to be implemented
-        log.warning("HACK FOR MAAT SIMS --- NEED TO FIGURE OUT RPOS and RREF FOR MAAT FROM HEADER INFO")
-        if 'ROTPOSN' in hdr:
-            rpos = hdr['ROTPOSN']
-        else:
-            rpos = 0.
-        if 'ROTREFAN' in hdr:
-            rref = hdr['ROTREFAN']
-        else:
-            rref = 0.
-        # Get the offset and PA
-        rotoff = 0.0  # IFU-SKYPA offset (degrees)
-        skypa = rpos + rref  # IFU position angle (degrees)
-        crota = np.radians(-(skypa + rotoff))
+        # Get the position angle of the IFU (degrees)
+        skypa = self.sky_position_angle(hdr)
+        crota = np.radians(-skypa)
 
         # Calculate the fits coordinates
         cdelt1 = -slscl

@@ -1248,6 +1248,10 @@ class Coadd3DFile(InputFile):
                     [[cube]]
                         skysub_frame = spec2d_alternative.fits
 
+          Instead of a file name, the keywords ``none`` (no sky subtraction),
+          ``image`` (use the sky model of the science frame), and ``default``
+          (use the value set by the default command) can be used.
+
         - ``ra_offset``: The RA offset to apply to the WCS of the cube.
 
         - ``dec_offset``: The DEC offset to apply to the WCS of the cube.
@@ -1290,7 +1294,14 @@ class Coadd3DFile(InputFile):
             opts['grating_corr'] = grating_corr
 
         # Get the skysub files
+        # NOTE: Keywords that select a sky subtraction mode are not files, so the
+        # path must not be added to them.
         skysub_frame = self.path_and_files('skysub_frame', skip_blank=False, check_exists=False)
+        if skysub_frame is not None:
+            skysub_frame = [
+                Path(frame).name if Path(frame).name.lower() in ['default', 'image', 'none']
+                else frame for frame in skysub_frame
+            ]
         if skysub_frame is None:
             opts['skysub_frame'] = ["default"]*len(self.filenames)
         elif len(skysub_frame) == 1 and len(self.filenames) > 1:

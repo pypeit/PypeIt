@@ -117,3 +117,29 @@ out in the :ref:`pypeit_file`:
 Check the selected frames before running the reduction.  In particular, the
 twilight flat should be bright but not saturated.
 
+.. _gtc_maat_wcs:
+
+Orientation of the datacubes
+++++++++++++++++++++++++++++
+
+Datacubes have North up and East to the left, whatever the position angle of
+the instrument.  The exceptions are the datacubes at the native sampling
+(``save_native``), which keep the axes of the instrument: their WCS contains
+the rotation.
+
+The position angle of the field is measured from North through East, along the
+slices, and the slice number increases toward this angle minus 90 degrees.  It
+is ``IPA`` - 127.215 degrees, where ``IPA`` is the instrument position angle in
+the header.  If the rotator is held at a fixed mechanical angle, ``IPA`` is a
+copy of the rotator angle (``ROTANG``), not an angle on the sky.  In this case,
+``gtc_maat`` prints a warning and uses ``ROTANG`` + the parallactic angle + 180
+degrees instead of ``IPA``.
+
+In on-sky tests with data from October and December 2026 (the images of the
+lensed supernova SN2025wny, and a *Gaia* star), the position angles of the
+datacubes were right to about 2 degrees on average.
+
+The RA and Dec in the headers are the pointing of the telescope, and MAAT is
+about 2 arcmin from it.  The absolute coordinates of the datacubes are
+therefore offset from the true ones by this amount; only relative positions are
+reliable.

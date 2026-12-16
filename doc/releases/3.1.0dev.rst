@@ -262,6 +262,14 @@ Instrument-specific Updates
   MAAT mask, including standard stars and sky frames, are typed ``science``,
   whatever their exposure time.  Frames taken with other masks or in
   ``OsirisDark`` mode are not typed.  See :doc:`../spectrographs/gtc_osiris`.
+- GTC/MAAT: The WCS of the datacubes now includes the position angle of the
+  instrument (the ``IPA`` card, or the rotator and parallactic angles if the
+  rotator was held at a fixed angle).  Previously, the position angle was
+  always 0, which is only right for ``IPA = 127.215``.  At any other angle, the
+  datacubes were not aligned with North and East, the differential atmospheric
+  refraction correction was applied along the wrong direction, and frames taken
+  at different angles could not be combined.  Datacubes of such frames should
+  be remade from the spec2d files.  See :ref:`gtc_maat_wcs`.
 - GTC/OSIRIS+: The parallactic angle is now also computed (at the exposure
   midpoint) for ``gtc_osiris_plus``.  For both ``gtc_osiris_plus`` and
   ``gtc_maat``, the ``PARANGLE`` card of a spec2d header is never read; this
@@ -347,6 +355,10 @@ Under-the-hood Improvements
 Bug Fixes
 ---------
 
+- ``pypeit_coadd_datacube``: The ``none``, ``image`` and ``default`` keywords
+  can now be used in the ``skysub_frame`` column of the ``spec2d`` block of a
+  :ref:`coadd3d_file`, to select the sky subtraction of each frame.  Previously,
+  they were treated as file names, which raised an error.
 - ``pypeit_setup``: Frames assigned only the ``standard`` type no longer lose
   it (and are left untyped) when another frame, assigned both the ``science``
   and ``standard`` types, is found to be a standard star.  Only the frames

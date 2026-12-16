@@ -665,6 +665,30 @@ def test_coadd3d_basic():
     c3.vet()
 
 
+def test_coadd3d_skysub_keywords(tmp_path):
+    sky = tmp_path / 'spec2d_sky.fits'
+    sky.touch()
+    frames = ['none', 'image', 'default', 'None', sky.name]
+    tbl = Table()
+    tbl['filename'] = [f'spec2d_{i}.fits' for i in range(len(frames))]
+    for name in tbl['filename']:
+        (tmp_path / name).touch()
+    tbl['skysub_frame'] = frames
+    c3 = inputfiles.Coadd3DFile(
+        config={'rdx': {'spectrograph': 'gtc_maat'}}, file_paths=[str(tmp_path)], data_table=tbl,
+        setup=None, vet=True
+    )
+    options = c3.options['skysub_frame']
+    assert options[:4] == frames[:4], \
+        'The path should not be added to keywords that select the sky subtraction mode'
+    assert options[4] == str(sky), 'The path should be added to the name of a sky frame'
+
+    # A single value applies to all frames
+    c3.data['skysub_frame'] = ['none'] + ['#']*(len(frames) - 1)
+    assert c3.options['skysub_frame'] == ['none']*len(frames), \
+        'A single keyword should be used for all frames'
+
+
 def test_telluric_basic():
     root = Path(tstutils.data_output_path('')).absolute()
     tfile = inputfiles.TelluricFile(config={'rdx': {}}, file_paths=[str(root)], data_table=None, setup=None, vet=False)
