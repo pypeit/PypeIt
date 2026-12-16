@@ -651,6 +651,39 @@ def trace_tilts(arcimg, lines_spec, lines_spat, thismask, slit_cen, inmask=None,
                                 max_badpix_frac=max_badpix_frac, show_tracefits=show_tracefits)
 
 
+def _grow_mask(mask, pad_spec, pad_spat):
+    """
+    Grow the True regions of a 2D mask by a rectangular footprint.
+
+    The result is identical to convolving the mask with a uniform kernel of
+    shape ``(2*pad_spec, 2*pad_spat)`` using :func:`scipy.ndimage.convolve` and
+    selecting the pixels that are greater than 0.  A maximum filter is much
+    faster because it is applied to each axis in turn.
+
+    Parameters
+    ----------
+    mask : :class:`numpy.ndarray`
+        Boolean mask to grow.  Shape is (nspec, nspat).
+    pad_spec : :obj:`int`
+        Half the size of the footprint along the spectral (first) axis.  Must
+        be greater than 0.
+    pad_spat : :obj:`int`
+        Half the size of the footprint along the spatial (second) axis.  Must
+        be greater than 0.
+
+    Returns
+    -------
+    :class:`numpy.ndarray`
+        The grown boolean mask, with the same shape as ``mask``.
+    """
+    # The footprint has an even number of pixels along each axis, so it cannot
+    # be centered on a pixel.  The origin of -1 selects the same pixels as
+    # scipy.ndimage.convolve does.
+    return ndimage.maximum_filter(
+        mask, size=(2*pad_spec, 2*pad_spat), origin=(-1, -1), mode='nearest'
+    )
+
+
 def fit_tilts(trc_tilt_dict, thismask, slit_cen, spat_order=3, spec_order=4, maxdev=0.2,
               maxiter=100, sigrej=3.0, pad_spec=30, pad_spat=5, func2d='legendre2d',
               minmax_extrap=(150.,1000.)):
@@ -768,8 +801,7 @@ def fit_tilts(trc_tilt_dict, thismask, slit_cen, spat_order=3, spec_order=4, max
     # Embed the old thismask in the new larger padded thismask
     thismask_pad[ind_spec + pad_spec, ind_spat + pad_spat] = thismask[ind_spec, ind_spat]
     # Now grow the thismask_pad
-    kernel = np.ones((2 * pad_spec, 2 * pad_spat)) / float(4 * pad_spec * pad_spat)
-    thismask_grow = ndimage.convolve(thismask_pad.astype(float), kernel, mode='nearest') > 0.0
+    thismask_grow = _grow_mask(thismask_pad, pad_spec, pad_spat)
     # Evaluate the tilts on the padded image grid
     tiltpix = spec_img_pad[thismask_grow] + xnspecmin1 \
               * pypeitFit.eval(spec_img_nrm[thismask_grow], x2=dspat_img_nrm[thismask_grow])
