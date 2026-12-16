@@ -1338,11 +1338,18 @@ def trim_frame(frame, mask):
             Error raised if the trimmed image includes masked values
             because the shape of the valid region is odd.
     """
+    # NOTE: Selecting the rows and columns in a single indexing operation returns
+    # a C-contiguous array.  Selecting the rows and then the columns returns a
+    # Fortran-contiguous array, which is very slow to convert to C order if the
+    # image dimensions are powers of 2 (e.g., 4096).
+    indx = np.ix_(
+        np.logical_not(np.all(mask, axis=1)), np.logical_not(np.all(mask, axis=0))
+    )
     # TODO: Should check for this failure mode earlier
-    if np.any(mask[np.logical_not(np.all(mask,axis=1)),:][:,np.logical_not(np.all(mask,axis=0))]):
+    if np.any(mask[indx]):
         raise PypeItError('Data section is oddly shaped.  Trimming does not exclude all '
                    'pixels outside the data sections.')
-    return frame[np.logical_not(np.all(mask,axis=1)),:][:,np.logical_not(np.all(mask,axis=0))]
+    return frame[indx]
 
 
 def base_variance(rn_var, darkcurr=None, exptime=None, proc_var=None, count_scale=None):

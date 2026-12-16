@@ -44,6 +44,10 @@ Functionality/Performance Improvements and Additions
   extrapolates) every row of a 2D array at once, giving the same result (to
   within rounding errors) as applying ``scipy.interpolate.interp1d`` to each
   row.
+- Reduced the time needed to build the calibrations, without changing the
+  results, by speeding up how the slit mask is grown when fitting the arc-line
+  tilts (:func:`~pypeit.core.tracewave.fit_tilts`) and how raw images are
+  trimmed (:func:`~pypeit.core.procimg.trim_frame`).
 
 
 Instrument-specific Updates
