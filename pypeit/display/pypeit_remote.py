@@ -38,6 +38,7 @@ import threading
 from ginga import GingaPlugin
 
 from pypeit import __version__
+from pypeit.display import remote
 from pypeit.display import remote_handlers
 from pypeit.display import remote_jobs
 
@@ -74,9 +75,10 @@ class PypeItRemote(GingaPlugin.GlobalPlugin):
         Returns
         -------
         :obj:`dict`
-            The PypeIt ``version`` and the process ID (``pid``) of the viewer.
+            The PypeIt ``version``, the process ID (``pid``), and the ``user``
+            of the viewer.
         """
-        return dict(version=__version__, pid=os.getpid())
+        return dict(version=__version__, pid=os.getpid(), user=remote.get_user())
 
     def submit(self, command, args, version, notify=False, replace=True):
         """

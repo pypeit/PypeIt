@@ -46,7 +46,8 @@ class PypeIt:
             Reuse any pre-existing calibration files
         show: (:obj:`bool`, optional):
             Show reduction steps via plots and PypeIt's ginga viewer.
-            Execution is blocked until the plot or viewer window is closed.
+            Execution is blocked until the user closes the plot or
+            presses Continue in the viewer.
         redux_path (:obj:`str`, optional):
             Over-ride reduction path in PypeIt file (e.g. Notebook usage)
         calib_only: (:obj:`bool`, optional):
@@ -345,7 +346,8 @@ def reduce_calibID(spectrograph, par, fitstbl, calib_ID:str,
             Overwrite any existing files.
         show (:obj:`bool`, optional):
             Show reduction steps via plots and PypeIt's ginga viewer.
-            Execution is blocked until the plot or viewer window is closed.
+            Execution is blocked until the user closes the plot or
+            presses Continue in the viewer.
         run_state (:class:`~pypeit.state.run_state.RunPypeItState`, optional):
             The current state of the reduction.
         reuse_calibs (:obj:`bool`, optional):

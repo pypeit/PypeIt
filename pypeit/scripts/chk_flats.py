@@ -11,7 +11,7 @@ The images are read and displayed inside the ginga viewer by the
 from pypeit.scripts import scriptbase
 
 
-class ChkFlats(scriptbase.ScriptBase):
+class ChkFlats(scriptbase.PypeItDisplayScript):
 
     @classmethod
     def get_parser(cls, width=None):
@@ -23,8 +23,6 @@ class ChkFlats(scriptbase.ScriptBase):
                             help="Which flats to display.")
         parser.add_argument('--try_old', default=False, action='store_true',
                             help='Attempt to load old datamodel versions.  A crash may ensue..')
-        scriptbase.add_ginga_no_clear_argument(parser)
-        scriptbase.add_ginga_timeout_argument(parser)
         return parser
 
     @classmethod
@@ -37,5 +35,6 @@ class ChkFlats(scriptbase.ScriptBase):
 
         # Read and show the flats in the PypeIt viewer
         remote.send_command(
-            'chk_flats', args, path_args=['file'], replace=args.clear, timeout=args.timeout
+            'chk_flats', args, path_args=['file'], replace=args.clear, timeout=args.timeout,
+            port=args.port
         )

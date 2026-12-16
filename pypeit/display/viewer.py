@@ -43,22 +43,15 @@ def get_ginga_home():
     """
     Return the directory with the ginga preferences used by PypeIt's viewer.
 
-    PypeIt's viewer keeps its own ginga preferences (layout, plugin
-    settings, etc.), separate from those of a standalone ginga (in
-    ``~/.ginga``).  The directory is ``ginga`` in PypeIt's astropy
-    configuration directory (see ``astropy.config.paths.get_config_dir``;
-    e.g., ``~/.pypeit/config/ginga`` or ``~/.config/pypeit/ginga``) unless the
-    ``PYPEIT_GINGA_HOME`` environment variable is defined.
+    PypeIt's viewer keeps its own ginga preferences, separate from those of a
+    standalone ginga (in ``~/.ginga``).
 
     Returns
     -------
     `Path`_
-        Directory with the ginga preferences.
+        Directory with the ginga preferences, ``~/.pypeit/ginga``.
     """
-    if 'PYPEIT_GINGA_HOME' in os.environ:
-        return Path(os.environ['PYPEIT_GINGA_HOME']).expanduser()
-    from astropy.config.paths import get_config_dir
-    return Path(get_config_dir('pypeit')) / 'ginga'
+    return Path.home() / '.pypeit' / 'ginga'
 
 
 def wait_for_user():
@@ -66,9 +59,6 @@ def wait_for_user():
     Check if displays should wait for the user to press **Continue**.
 
     Displays do not wait when nobody can press it:
-
-        - when the ``PYPEIT_VIEWER_NOWAIT`` environment variable is set to
-          ``1``, ``true``, or ``yes``,
 
         - when running under ``pytest``, or
 
@@ -80,8 +70,6 @@ def wait_for_user():
     :obj:`bool`
         True if displays should wait for the user.
     """
-    if os.environ.get('PYPEIT_VIEWER_NOWAIT', '').lower() in ['1', 'true', 'yes']:
-        return False
     if 'PYTEST_CURRENT_TEST' in os.environ:
         return False
     platform = os.environ.get('QT_QPA_PLATFORM', '')
@@ -195,6 +183,63 @@ def wrap_shell(fv):
     return GingaShellViewer(fv)
 
 
+def _open_server(port=None):
+    """
+    Open the socket on which the PypeIt viewer listens.
+
+    Parameters
+    ----------
+    port : :obj:`int`, optional
+        Local port to listen on.  If None, use the first free port in
+        :func:`~pypeit.display.remote.get_ports`.
+
+    Returns
+    -------
+    :class:`socket.socket`
+        The listening socket.
+
+    Raises
+    ------
+    :class:`~pypeit.PypeItError`
+        Raised if ``port`` is already used or, if ``port`` is None, if this
+        user already runs a PypeIt viewer or no port is free.
+    """
+    if port is None:
+        running, reply = remote.find_viewer()
+        if running is not None:
+            raise PypeItError(f'A PypeIt viewer (process {reply.get("pid")}) is already running '
+                              f'on port {running}.  Use --port to open another one.')
+    ports = remote.get_ports() if port is None else [port]
+    for _port in ports:
+        server = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        # NOTE: Allow binding to the port as soon as a previous viewer has
+        # closed it (i.e., while the closed connection is in the TIME_WAIT
+        # state).  On Linux and macOS, this does not allow two viewers to
+        # listen on the same port.
+        if sys.platform != 'win32':
+            server.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        try:
+            server.bind(('127.0.0.1', _port))
+            server.listen(16)
+            return server
+        except OSError:
+            server.close()
+        # The port is used, possibly by a viewer of this user that started
+        # since the search above
+        try:
+            reply = remote.ping(_port)
+        except PypeItError:
+            continue
+        if reply is not None and remote.is_own_viewer(reply):
+            raise PypeItError(f'A PypeIt viewer (process {reply.get("pid")}) is already running '
+                              f'on port {_port}.  Use --port to open another one.')
+    if port is None:
+        raise PypeItError(f'Ports {ports[0]} to {ports[-1]} are all used by other programs; use '
+                          '--port to choose another port.')
+    raise PypeItError(f'Port {port} is used by another program (or user); use --port to choose '
+                      'another port.')
+
+
 def run_server(port=None):
     """
     Run the PypeIt viewer and serve the requests of the PypeIt scripts until
@@ -205,35 +250,19 @@ def run_server(port=None):
     Parameters
     ----------
     port : :obj:`int`, optional
-        Local port to listen on.  If None, use
-        :func:`~pypeit.display.remote.get_port`.
+        Local port to listen on.  If None, use the first free port in
+        :func:`~pypeit.display.remote.get_ports`; this is only allowed if this
+        user does not already run a PypeIt viewer.
 
     Raises
     ------
     :class:`~pypeit.PypeItError`
-        Raised if a PypeIt viewer (or another program) already uses the port.
+        Raised if the viewer cannot listen on the port; see
+        :func:`_open_server`.
     """
-    _port = remote.get_port() if port is None else port
     # Bind the port *before* building the viewer, so that a second viewer
     # never opens a window.
-    server = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
-    # NOTE: Allow binding to the port as soon as a previous viewer has closed
-    # it (i.e., while the closed connection is in the TIME_WAIT state).  On
-    # Linux and macOS, this does not allow two viewers to listen on the same
-    # port.
-    if sys.platform != 'win32':
-        server.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-    try:
-        server.bind(('127.0.0.1', _port))
-    except OSError as e:
-        server.close()
-        reply = remote.ping(port=_port)
-        if reply is not None:
-            raise PypeItError(f'A PypeIt viewer (process {reply.get("pid")}) is already '
-                              f'running on port {_port}.') from e
-        raise PypeItError(f'Port {_port} is used by another program; use --port or set '
-                          'PYPEIT_GINGA_PORT to choose another port.') from e
-    server.listen(16)
+    server = _open_server(port=port)
 
     global _viewer
     _viewer = PypeItViewer(standalone=True)
@@ -241,7 +270,7 @@ def run_server(port=None):
         plugin = _viewer.get_global_plugin('PypeItRemote')
         plugin.jobs.waiting_callback = _viewer.set_waiting
         plugin.serve(server)
-        log.info(f'PypeIt viewer listening on port {_port}.')
+        log.info(f'PypeIt viewer listening on port {server.getsockname()[1]}.')
         _viewer.run_forever()
     finally:
         _viewer.shutdown()

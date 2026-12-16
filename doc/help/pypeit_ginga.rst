@@ -2,13 +2,13 @@
 
     $ pypeit_ginga -h
     usage: pypeit_ginga [-h] [-v VERBOSITY] [--log_file LOG_FILE]
-                        [--log_level LOG_LEVEL] [--port PORT] [--background]
+                        [--log_level LOG_LEVEL] [--port PORT]
     
     Start the PypeIt viewer: a ginga viewer that shows the displays of the PypeIt
     scripts (e.g., pypeit_show_2dspec, pypeit_chk_edges) and the debugging displays
     of the reduction, until its window is closed. The scripts start a viewer
-    themselves if none is running; use this script to start one by hand, e.g. with a
-    different port.
+    themselves if none is running; use this script to start one by hand, e.g. to
+    open another one with a different port.
     
     options:
       -h, --help            show this help message and exit
@@ -25,10 +25,9 @@
                             produce and this is None, the file log will match the
                             console stream log. (default: None)
       --port PORT           Local port on which the viewer accepts displays from the
-                            PypeIt scripts. If not provided, use the
-                            PYPEIT_GINGA_PORT environment variable, or 9919 if it is
-                            not defined. The scripts use the same environment
-                            variable to find the viewer. (default: None)
-      --background          Start the viewer in a separate process and return
-                            immediately. (default: False)
+                            PypeIt scripts, preferably between 9919 and 9928. Only
+                            needed to open more than one viewer; use the same --port
+                            in the display scripts to show their data in this
+                            viewer. If not provided, use the first of these ports
+                            that is free. (default: None)
     

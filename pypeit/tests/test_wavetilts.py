@@ -7,7 +7,10 @@ from pathlib import Path
 import numpy as np
 
 from pypeit.tests.tstutils import data_output_path
+from pypeit import PypeItDataModelError
+from pypeit import slittrace
 from pypeit import wavetilts
+from pypeit.images.buildimage import TiltImage
 
 
 # Test WaveTilts
@@ -85,3 +88,38 @@ def test_fit2tiltimg_negative_spat_id():
     # Off-slit pixels remain zero.
     assert np.all(tilts[slitmask == -1] == 0.), 'Off-slit pixels should be zero'
 
+
+def test_ginga_products(tmp_path, monkeypatch):
+    nspec, nspat = 50, 60
+    tiltimg = TiltImage(np.random.default_rng(42).normal(size=(nspec, nspat)), PYP_SPEC='dummy')
+    tiltimg.set_paths(str(tmp_path), 'A', '1', 'DET01')
+    tiltimg.to_file()
+    edges = np.full((nspec, 1), 10.)
+    slits = slittrace.SlitTraceSet(
+        edges, edges + 20., 'MultiSlit', nspat=nspat, PYP_SPEC='dummy'
+    )
+    slits.set_paths(str(tmp_path), 'A', '1', 'DET01')
+    slits.to_file()
+    tilts = wavetilts.WaveTilts(
+        coeffs=np.ones((6,4,1)), nslit=1, spat_order=np.array([3]), spec_order=np.array([5]),
+        spat_id=slits.spat_id, func2d='legendre2d',
+        slits_filename=Path(slits.get_path()).name,
+        tiltimg_filename=Path(tiltimg.get_path()).name
+    )
+    tilts.calib_key = tiltimg.calib_key
+
+    data = tilts.ginga_products(calib_dir=tmp_path)
+    assert np.allclose(data.left, edges) and np.allclose(data.right, edges + 20.), \
+        'The slit edges should be shown'
+    assert np.array_equal(data.slit_ids, slits.spat_id), 'The slits should have their IDs'
+    assert np.all(data.image[:,:9] == 0.), 'The image should be masked outside the slits'
+
+    # A Slits file written by a different version of PypeIt
+    def fail(*args, **kwargs):
+        raise PypeItDataModelError('wrong version')
+
+    monkeypatch.setattr(slittrace.SlitTraceSet, 'from_file', fail)
+    data = tilts.ginga_products(calib_dir=tmp_path)
+    assert data.left is None and data.right is None and data.slit_ids is None, \
+        'The tilts should be shown without the slits if these cannot be read'
+    assert np.array_equal(data.image, tiltimg.image), 'The image should not be masked'

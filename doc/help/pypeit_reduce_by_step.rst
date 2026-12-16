@@ -35,6 +35,6 @@
                             string, e.g. "(1,2)". Required, but the list of options
                             is provided if nothing is provided.
       --show                Show reduction steps via plots and PypeIt's ginga
-                            viewer. Execution is blocked until the plot or viewer
-                            window is closed.
+                            viewer. Execution is blocked until you close the plot or
+                            press Continue in the viewer.
     

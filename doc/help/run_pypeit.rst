@@ -56,8 +56,8 @@
                             Do not load previously generated calibrations, even ones
                             made during the run.
       -s, --show            Show reduction steps via plots and PypeIt's ginga
-                            viewer. Execution is blocked until the plot or viewer
-                            window is closed.
+                            viewer. Execution is blocked until you close the plot or
+                            press Continue in the viewer.
       -o, --overwrite       Overwrite any existing files/directories
       -c, --calib_only      Only run on calibrations
       --ncpu NCPU           Number of CPUs to use. Overrides the [rdx] ncpu

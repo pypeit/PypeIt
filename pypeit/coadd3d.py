@@ -1682,7 +1682,8 @@ class SlicerIFUCoAdd3D(CoAdd3D):
                     popt, pcov, model, init_obj_position, flux_opt, sigma_opt = \
                         datacube.fitGaussian2D(
                             wl_imgs[:, :, ff], ivar=utils.inverse(np.square(sig_imgs[:,:, ff])),
-                            gpm=np.logical_not(bpm_imgs[:, :, ff]), fwhm=fwhm/dspat, norm=False
+                            gpm=np.logical_not(bpm_imgs[:, :, ff]), fwhm=fwhm/dspat, norm=False,
+                            show_qa=show_qa
                         )
                     gaussian_position = popt[1], popt[2]
                     if show_qa and dd == numiter-1:

@@ -37,8 +37,9 @@ class ReducebyStep(scriptbase.ScriptBase):
         )
         parser.add_argument(
             '--show', default=False, action='store_true',
-            help='Show reduction steps via plots and PypeIt\'s ginga viewer.  Execution is '
-                 'blocked until the plot or viewer window is closed.'
+            help='Show reduction steps via plots and PypeIt\'s ginga viewer.  '
+                 'Execution is blocked until you close the plot or press Continue in '
+                 'the viewer.'
         )
         return parser
 

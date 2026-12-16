@@ -121,7 +121,7 @@ PypeIt will map the slit edges using the trace frames.
 Wavelengths
 +++++++++++
 
-One should inspect the :doc:`../qa` for the wavelength
+One should inspect the :ref:`qa` for the wavelength
 calibration.  These are PNGs in the QA/PNG/ folder.
 
 Note:  there are multiple files generated for every order.

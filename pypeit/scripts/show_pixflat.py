@@ -9,7 +9,7 @@ from pypeit.scripts import scriptbase
 from IPython import embed
 
 
-class ShowPixFlat(scriptbase.ScriptBase):
+class ShowPixFlat(scriptbase.PypeItDisplayScript):
 
     @classmethod
     def get_parser(cls, width=None):
@@ -19,8 +19,6 @@ class ShowPixFlat(scriptbase.ScriptBase):
         parser.add_argument('--det', default=None, type=int, nargs='+',
                             help='Detector(s) to show.  If more than one, list the detectors as, e.g. --det 1 2 '
                                  'to show detectors 1 and 2. If not provided, all detectors will be shown.')
-        scriptbase.add_ginga_no_clear_argument(parser)
-        scriptbase.add_ginga_timeout_argument(parser)
         return parser
 
     @classmethod
@@ -41,5 +39,6 @@ class ShowPixFlat(scriptbase.ScriptBase):
         # The PypeIt viewer reads and shows the detector images
         args.file = str(file_path)
         remote.send_command(
-            'show_pixflat', args, path_args=['file'], replace=args.clear, timeout=args.timeout
+            'show_pixflat', args, path_args=['file'], replace=args.clear, timeout=args.timeout,
+            port=args.port
         )

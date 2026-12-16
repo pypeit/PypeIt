@@ -8,7 +8,7 @@ This script enables the viewing of a raw FITS file
 from pypeit.scripts import scriptbase
 
 
-class ViewFits(scriptbase.ScriptBase):
+class ViewFits(scriptbase.PypeItDisplayScript):
 
     @classmethod
     def get_parser(cls, width=None):
@@ -40,8 +40,6 @@ class ViewFits(scriptbase.ScriptBase):
         parser.add_argument('--chname', type=str, default='Image', help='Name of Ginga tab')
         parser.add_argument('--showmask', default=False, help='Overplot masked pixels',
                             action='store_true')
-        scriptbase.add_ginga_no_clear_argument(parser)
-        scriptbase.add_ginga_timeout_argument(parser)
         return parser
 
     @classmethod
@@ -51,6 +49,7 @@ class ViewFits(scriptbase.ScriptBase):
 
         from pypeit import PypeItError
         from pypeit import io
+        from pypeit.display import remote
 
         # List only?
         if args.list:
@@ -64,8 +63,6 @@ class ViewFits(scriptbase.ScriptBase):
         if not Path(args.file).is_file():
             raise PypeItError(f'{args.file} does not exist!')
 
-        from pypeit.display import remote
-
         # The PypeIt viewer reads and shows the image
         remote.send_command('view_fits', args, path_args=['file', 'bkg_file'],
-                            replace=args.clear, timeout=args.timeout)
+                            replace=args.clear, timeout=args.timeout, port=args.port)

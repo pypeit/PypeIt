@@ -175,7 +175,7 @@ class TraceAlignment:
                Generate QA showing peaks identified by alignment profile tracing
              show_trace (bool, optional):
                Show the traces identified in PypeIt's ginga viewer.  Execution
-               continues when the viewer window is closed.
+               continues when the user presses Continue.
              debug (bool, optional):
                Debug the alignment tracing algorithm
 

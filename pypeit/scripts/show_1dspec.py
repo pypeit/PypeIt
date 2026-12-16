@@ -9,7 +9,7 @@ from IPython import embed
 from pypeit.scripts import scriptbase
 
 
-class Show1DSpec(scriptbase.ScriptBase):
+class Show1DSpec(scriptbase.PypeItDisplayScript):
 
     @classmethod
     def get_parser(cls, width=None):
@@ -48,12 +48,6 @@ class Show1DSpec(scriptbase.ScriptBase):
             help='Name of the ginga channel (tab).  By default, the name of the file is used, '
                  'and showing the same file again reuses its channel.'
         )
-        parser.add_argument(
-            '--no_clear', dest='clear', default=True, action='store_false',
-            help='Do *not* clear all existing channels of the PypeIt viewer; the spectrum is '
-                 'shown in a new channel, in addition to what the viewer already shows.'
-        )
-        scriptbase.add_ginga_timeout_argument(parser)
 #        parser.add_argument('--jdaviz', default=False, action='store_true',
 #                            help='Open the spectrum in jdaviz (requires specutils and jdaviz '
 #                                 'to be installed)')
@@ -66,9 +60,11 @@ class Show1DSpec(scriptbase.ScriptBase):
         """
         from pathlib import Path
 
+        from pypeit import log
+        from pypeit import onespec
         from pypeit import PypeItError
         from pypeit import specobjs
-        from pypeit import onespec
+        from pypeit.display import remote
 
         # Initialize the log
         cls.init_log(args)
@@ -76,37 +72,36 @@ class Show1DSpec(scriptbase.ScriptBase):
         if not Path(args.file).is_file():
             raise PypeItError(f'{args.file} does not exist!')
 
-        # A single spectrum (e.g., from pypeit_coadd_1dspec)?
-        if onespec.is_onespec_file(args.file):
-            if args.list:
-                spec = onespec.OneSpec.from_file(args.file, chk_version=False)
-                print(f'{args.file} contains a single spectrum (OneSpec): '
-                      f'extraction={spec.ext_mode}, fluxed={spec.fluxed}, npix={spec.npix}')
-                return
-            cls.show(args)
-            return
-
         if not args.list:
-            cls.show(args)
+            # The PypeIt viewer reads and shows the spectrum
+            remote.send_command(
+                'show_1dspec', args, path_args=['file'], replace=args.clear, timeout=args.timeout,
+                port=args.port
+            )
             return
 
-        # List only
+        # List only.  First check for a single spectrum (e.g., from
+        # pypeit_coadd_1dspec).
+        if onespec.is_onespec_file(args.file):
+            spec = onespec.OneSpec.from_file(args.file, chk_version=False)
+            log.info(
+                f'{args.file} contains a single spectrum (OneSpec): extraction={spec.ext_mode}, '
+                f'fluxed={spec.fluxed}, npix={spec.npix}'
+            )
+            return
+
         sobjs = specobjs.SpecObjs.from_fitsfile(args.file, chk_version=False)
-        print("Showing object names for input file...")
-        for ii in range(len(sobjs)):
-            line = "EXT{:07d} = {}".format(ii + 1, sobjs[ii].NAME)
-            if sobjs[ii].RA is not None:
-                line += " {:0.5f} {:0.5f} {:s}".format(
-                    sobjs[ii].RA,
-                    sobjs[ii].DEC,
-                    sobjs[ii].MASKDEF_OBJNAME)
-            if sobjs[ii].MASKDEF_EXTRACT is not None and sobjs[ii].MASKDEF_EXTRACT is True:
-                line += " maskdef_extract"
-            if sobjs[ii].hand_extract_flag is True:
-                line += " manual_extract"
-            #
-            print(line)
-        return
+        lines = [f'Object names in {args.file}:']
+        for i, sobj in enumerate(sobjs):
+            line = f'EXT{i+1:07d} = {sobj.NAME}'
+            if sobj.RA is not None:
+                line += f' {sobj.RA:0.5f} {sobj.DEC:0.5f} {sobj.MASKDEF_OBJNAME}'
+            if sobj.MASKDEF_EXTRACT is True:
+                line += ' maskdef_extract'
+            if sobj.hand_extract_flag is True:
+                line += ' manual_extract'
+            lines += [line]
+        log.info('\n'.join(lines))
 
         # TODO: Keep this for now, assuming jdaviz ever allows users to
         # instantiate from within a python script.
@@ -144,18 +139,3 @@ class Show1DSpec(scriptbase.ScriptBase):
 #
 #            # If we get here, the file couldn't be parsed
 #            raise PypeItError(f'Could not parse input file: {args.file}')
-
-
-    @classmethod
-    def show(cls, args):
-        """
-        Show the spectrum in the PypeIt viewer.
-
-        Parameters
-        ----------
-        args : `argparse.Namespace`_
-            The parsed command-line arguments.
-        """
-        from pypeit.display import remote
-        remote.send_command('show_1dspec', args, path_args=['file'], replace=args.clear,
-                            timeout=args.timeout)

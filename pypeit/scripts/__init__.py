@@ -15,7 +15,6 @@ __all__ = [
     'chk_for_calibs',
     'chk_noise_1dspec',
     'chk_noise_2dspec',
-    'chk_plugins',
     'chk_scattlight',
     'chk_tilts',
     'chk_wavecalib',

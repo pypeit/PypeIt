@@ -205,8 +205,8 @@ Launching the Viewer
 ====================
 
 The viewer can be launched with ``pypeit_qlview``, which always opens the
-plugin in a new window of its own.  The command returns to the prompt
-immediately; the viewer exits when its window is closed.  The other PypeIt
+plugin in a new window of its own.  The command runs until this window is
+closed; use ``pypeit_qlview &`` to keep using the terminal.  The other PypeIt
 display scripts (e.g., :ref:`pypeit_show_2dspec`) do not use this window: they
 show their data in the PypeIt viewer (see :ref:`pypeit_ginga_viewer`).
 

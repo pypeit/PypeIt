@@ -559,12 +559,14 @@ def test_inspect_output_commands(tmp_path):
     non-uniform cases.
     """
     m = _multidet_model(tmp_path)
-    # Processed calibration image → opened directly in ginga.
+    # Processed calibration image → pypeit_show_calib.
     bias = dash_inspect.output_command(m, 'bias', 0, 1)
-    assert bias[0] == 'ginga'
+    assert bias[0] == 'pypeit_show_calib', \
+        'Processed images should be shown in the PypeIt viewer'
     assert bias[1].endswith('Bias_A_0_DET01.fits')
     arc = dash_inspect.output_command(m, 'arc', 0, 1)
-    assert arc[0] == 'ginga' and arc[1].endswith('Arc_A_0_DET01.fits')
+    assert arc[0] == 'pypeit_show_calib' and arc[1].endswith('Arc_A_0_DET01.fits'), \
+        'The Arc file should be shown in the PypeIt viewer'
     # slits → pypeit_chk_edges on the Edges file, not the Slits output.
     slits = dash_inspect.output_command(m, 'slits', 0, 1)
     assert slits[0] == 'pypeit_chk_edges'

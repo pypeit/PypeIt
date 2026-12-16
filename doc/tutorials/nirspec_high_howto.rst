@@ -187,9 +187,6 @@ The results of the trace can be checked using
     
     pypeit_chk_edges Calibrations/Edges_A_0_DET01.fits.gz
 
-if there is any trouble with ``ginga``, include a ``--mpl`` flag to see the
-output in a ``matplotlib`` Figure instead. 
-
 In the case of the example dataset given here, there should be no trouble with
 this step.  However, there are several cases in our other example datasets
 provided here (especially in the redder K and L band orders) where the trace

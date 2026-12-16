@@ -25,6 +25,11 @@ from pypeit.display import pypeit_remote
 from pypeit.display import remote_handlers
 from pypeit.display import remote_jobs
 from pypeit.display import remote
+from pypeit.display import viewer
+from pypeit.scripts.ginga import PypeItGinga
+from pypeit.scripts.scriptbase import PypeItDisplayScript
+from pypeit.scripts.show_2dspec import Show2DSpec
+from pypeit.scripts.util import script_classes
 
 
 class FakeShell:
@@ -309,6 +314,112 @@ def test_ping(server):
         remote.request(dict(method='nope'), port=port)
 
 
+def _other_user():
+    return dict(version=__version__, pid=1, user='another user')
+
+
+def test_find_viewer(server, monkeypatch):
+    other, other_port = server({})
+    other.ping = _other_user
+    _, port1 = server({})
+    _, port2 = server({})
+    ports = [_free_port(), other_port, port1, port2]
+    monkeypatch.setattr(remote, 'get_ports', lambda: ports)
+    assert remote.find_viewer()[0] == port1, \
+        'The first viewer of this user should be found, skipping those of other users'
+    assert remote.connect(start=False) == port1, 'The viewer found should be used by default'
+    assert remote.connect(port=port2, start=False) == port2, \
+        'The port provided should be used instead of the first viewer'
+    with pytest.raises(PypeItError, match='another user'):
+        remote.connect(port=other_port, start=False)
+    monkeypatch.setattr(remote, 'get_ports', lambda: ports[:2])
+    assert remote.find_viewer() == (None, None), \
+        'No viewer should be found if only other users have one'
+    with pytest.raises(remote.ViewerNotRunning):
+        remote.connect(start=False)
+
+
+def test_two_viewers(server, monkeypatch):
+    received = []
+    _, port1 = server({'show': lambda fv, args, job: received.append('first')})
+    _, port2 = server({'show': lambda fv, args, job: received.append('second')})
+    monkeypatch.setattr(remote, 'get_ports', lambda: [port1, port2])
+    remote.send_command('show', {}, start=False)
+    remote.send_command('show', {}, port=port2, start=False)
+    remote.send_command('show', {}, start=False)
+    assert received == ['first', 'second', 'first'], \
+        'Commands should go to the first viewer, unless the port is provided'
+
+
+def test_spawn_viewer_port(monkeypatch):
+    cmds = []
+    monkeypatch.setattr(remote.subprocess, 'Popen', lambda cmd, **kwargs: cmds.append(cmd))
+    remote.spawn_viewer()
+    remote.spawn_viewer(port=9920)
+    assert '--port' not in cmds[0], 'By default, the new viewer should find a free port'
+    assert cmds[1][-2:] == ['--port', '9920'], 'The new viewer should use the port provided'
+
+
+def test_connect_while_waiting(monkeypatch):
+    # The new viewer answers the second time it is searched for
+    replies = [(None, None), (None, None), (9919, dict(user=remote.get_user()))]
+    monkeypatch.setattr(remote, 'find_viewer', lambda: replies.pop(0))
+    monkeypatch.setattr(remote, 'spawn_viewer', lambda port=None: None)
+    calls = []
+    port = remote.connect(while_waiting=lambda: calls.append(1))
+    assert port == 9919, 'The port of the new viewer should be returned'
+    assert len(calls) == 2, 'The function should be called each time while waiting'
+
+
+def test_display_scripts():
+    scripts = script_classes()
+    assert 'pypeit_scriptbase' not in scripts, 'The base classes are not scripts'
+    display_scripts = [c for c in scripts.values() if issubclass(c, PypeItDisplayScript)]
+    # Each command, except for the displays of the reduction code, has a script
+    commands = {f'pypeit_{command}' for command in remote_handlers.get_handlers()}
+    assert {c.name() for c in display_scripts} == commands - {'pypeit_debug'}, \
+        'All the scripts that send displays to the viewer should share the same options'
+    for script in display_scripts:
+        options = script.get_parser()._option_string_actions
+        assert {'--no_clear', '--timeout', '--port'} <= set(options), \
+            f'{script.name()} should have the options of the display scripts'
+
+
+def test_port_help():
+    ports = remote.get_ports()
+    expected = f'between {ports[0]} and {ports[-1]}'
+    for script in [PypeItGinga, Show2DSpec]:
+        help_text = ' '.join(script.get_parser().format_help().split())
+        assert expected in help_text, \
+            f'The help of {script.name()} should give the ports that are searched'
+
+
+def test_open_server(server, monkeypatch):
+    other, other_port = server({})
+    other.ping = _other_user
+    free = _free_port()
+    monkeypatch.setattr(remote, 'get_ports', lambda: [other_port, free])
+    sock = viewer._open_server()
+    assert sock.getsockname()[1] == free, \
+        'A new viewer should use the first port that is not used'
+    sock.close()
+    with pytest.raises(PypeItError, match='another program'):
+        viewer._open_server(port=other_port)
+    monkeypatch.setattr(remote, 'get_ports', lambda: [other_port])
+    with pytest.raises(PypeItError, match='all used'):
+        viewer._open_server()
+
+    _, port = server({})
+    monkeypatch.setattr(remote, 'get_ports', lambda: [free, port])
+    with pytest.raises(PypeItError, match='already running'):
+        viewer._open_server()
+    with pytest.raises(PypeItError, match='already running'):
+        viewer._open_server(port=port)
+    sock = viewer._open_server(port=free)
+    assert sock.getsockname()[1] == free, 'A second viewer should be allowed with a given port'
+    sock.close()
+
+
 def test_send_command_done(server, caplog):
     received = {}
 
@@ -376,8 +487,8 @@ def test_send_command_waits_for_continue(server):
 
 def test_handlers_are_registered():
     handlers = remote_handlers.get_handlers()
-    for command in ['show_1dspec', 'show_2dspec', 'show_calib', 'chk_edges', 'chk_flats',
-                    'chk_tilts', 'view_fits', 'show_pixflat', 'chk_scattlight', 'debug']:
+    for command in ['show_1dspec', 'show_2dspec', 'show_calib', 'chk_alignments', 'chk_edges',
+                    'chk_flats', 'chk_tilts', 'view_fits', 'show_pixflat', 'chk_scattlight', 'debug']:
         assert command in handlers, f'{command} should have a handler'
     assert 'qlview' not in handlers, 'pypeit_qlview should open its own window'
     assert all(callable(h) for h in handlers.values()), 'Every handler should be callable'

@@ -12,7 +12,7 @@ from pypeit import io
 from pypeit.scripts import scriptbase
 
 
-class Show2DSpec(scriptbase.ScriptBase):
+class Show2DSpec(scriptbase.PypeItDisplayScript):
 
     @classmethod
     def get_parser(cls, width=None):
@@ -58,10 +58,8 @@ class Show2DSpec(scriptbase.ScriptBase):
                             help='Only show a subset of the channels (0-indexed), e.g. 1,3')
         parser.add_argument('--prefix', type=str, default='',
                             help='Channel name prefix [lets you display more than one set]')
-        scriptbase.add_ginga_no_clear_argument(parser)
         parser.add_argument('--try_old', default=False, action='store_true',
                             help='Attempt to load old datamodel versions.  A crash may ensue..')
-        scriptbase.add_ginga_timeout_argument(parser)
         return parser
 
     @classmethod
@@ -84,4 +82,4 @@ class Show2DSpec(scriptbase.ScriptBase):
 
         # The PypeIt viewer reads and shows the file
         remote.send_command('show_2dspec', args, path_args=['file'], replace=args.clear,
-                            timeout=args.timeout)
+                            timeout=args.timeout, port=args.port)

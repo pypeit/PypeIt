@@ -9,12 +9,14 @@ the first script that needs one), which reads the files and displays them.
 The script waits until the display is done, reports any warnings or errors
 from the viewer in the terminal, and returns.
 
-Scripts and viewer talk over a local TCP port (``PYPEIT_GINGA_PORT``, by
-default 9919; see :func:`~pypeit.display.viewer.get_port`).  Each request is a
-single line of JSON, answered by a single line of JSON:
+Scripts and viewer talk over a local TCP port.  A viewer listens on the first
+free port in :func:`get_ports`, and the scripts search the same ports for a
+viewer of the same user (see :func:`find_viewer`), unless the port is set with
+``--port``.  Each request is a single line of JSON, answered by a single line
+of JSON:
 
 - ``{"method": "ping"}``: check that a viewer is listening; the reply
-  includes the PypeIt version it runs.
+  includes the PypeIt version it runs and its user.
 
 - ``{"method": "submit", "command": ..., "args": {...}, "version": ...,
   "replace": ...}``: queue a display command; the reply is the status of the
@@ -32,8 +34,8 @@ This module does not import ginga, so the scripts start quickly.
 .. include common links, assuming primary doc root is up one directory
 .. include:: ../include/links.rst
 """
+import getpass
 import json
-import os
 from pathlib import Path
 import socket
 import subprocess
@@ -45,16 +47,34 @@ from pypeit import log
 from pypeit import PypeItError
 
 
-def get_port():
+def get_ports():
     """
-    Return the local port used to talk to the PypeIt viewer.
+    Return the local ports searched for a PypeIt viewer.
 
     Returns
     -------
-    :obj:`int`
-        ``PYPEIT_GINGA_PORT`` if defined, otherwise 9919.
+    :obj:`range`
+        The ports, in the order in which they are searched.
     """
-    return int(os.environ.get('PYPEIT_GINGA_PORT', 9919))
+    return range(9919, 9929)
+
+
+def get_user():
+    """
+    Return the name of the user running this process.
+
+    Scripts only use the viewers of the same user, because all the users of a
+    computer share its local ports.
+
+    Returns
+    -------
+    :obj:`str`
+        The user name, or ``'unknown'`` if it cannot be determined.
+    """
+    try:
+        return getpass.getuser()
+    except (OSError, KeyError, ImportError):
+        return 'unknown'
 
 
 class ViewerNotRunning(PypeItError):
@@ -64,7 +84,7 @@ class ViewerNotRunning(PypeItError):
     pass
 
 
-def request(message, port=None, timeout=10.):
+def request(message, port, timeout=10.):
     """
     Send one request to the PypeIt viewer and return its reply.
 
@@ -72,8 +92,8 @@ def request(message, port=None, timeout=10.):
     ----------
     message : :obj:`dict`
         The request; must include the ``method``.  Must be JSON serializable.
-    port : :obj:`int`, optional
-        Port of the viewer.  If None, use :func:`get_port`.
+    port : :obj:`int`
+        Port of the viewer.
     timeout : :obj:`float`, optional
         Number of seconds to wait for the reply.
 
@@ -89,11 +109,10 @@ def request(message, port=None, timeout=10.):
     :class:`~pypeit.PypeItError`
         Raised if the viewer rejects the request or does not answer.
     """
-    _port = get_port() if port is None else port
     try:
-        sock = socket.create_connection(('127.0.0.1', _port), timeout=1.)
+        sock = socket.create_connection(('127.0.0.1', port), timeout=1.)
     except OSError as e:
-        raise ViewerNotRunning(f'No PypeIt viewer is listening on port {_port}.') from e
+        raise ViewerNotRunning(f'No PypeIt viewer is listening on port {port}.') from e
     with sock:
         sock.settimeout(timeout)
         try:
@@ -107,40 +126,81 @@ def request(message, port=None, timeout=10.):
         except OSError as e:
             # Includes timeouts
             raise PypeItError(
-                f'The PypeIt viewer on port {_port} is not responding ({e}).  If it is stuck, '
+                f'The PypeIt viewer on port {port} is not responding ({e}).  If it is stuck, '
                 'close it and try again.'
             ) from e
     try:
         reply = json.loads(reply.decode())
     except json.JSONDecodeError as e:
         raise PypeItError(
-            f'Unexpected reply from port {_port}; is another program using it?  Set '
-            'PYPEIT_GINGA_PORT to use a different port.'
+            f'Unexpected reply from port {port}; is another program using it?  Use --port to '
+            'choose a different port.'
         ) from e
     if not reply.get('ok', False):
         raise PypeItError(f'The PypeIt viewer rejected the request: {reply.get("error")}')
     return reply.get('result')
 
 
-def ping(port=None):
+def ping(port):
     """
     Check if a PypeIt viewer is listening.
 
     Parameters
     ----------
-    port : :obj:`int`, optional
-        Port of the viewer.  If None, use :func:`get_port`.
+    port : :obj:`int`
+        Port of the viewer.
 
     Returns
     -------
     :obj:`dict`
-        The viewer's reply (with its PypeIt ``version`` and process ``pid``),
-        or None if no viewer is listening.
+        The viewer's reply (with its PypeIt ``version``, process ``pid``, and
+        ``user``), or None if no viewer is listening.
     """
     try:
-        return request(dict(method='ping'), port=port, timeout=5.)
+        return request(dict(method='ping'), port, timeout=5.)
     except ViewerNotRunning:
         return None
+
+
+def find_viewer():
+    """
+    Find a running PypeIt viewer of this user.
+
+    The ports returned by :func:`get_ports` are searched in order.  Ports used
+    by other programs, or by the viewers of other users, are skipped.
+
+    Returns
+    -------
+    :obj:`tuple`
+        The port of the first viewer found (:obj:`int`) and its reply to
+        :func:`ping` (:obj:`dict`).  Both are None if there is no viewer.
+    """
+    for port in get_ports():
+        try:
+            reply = ping(port)
+        except PypeItError:
+            # Used by another program
+            continue
+        if reply is not None and is_own_viewer(reply):
+            return port, reply
+    return None, None
+
+
+def is_own_viewer(reply):
+    """
+    Check if a viewer belongs to the user running this process.
+
+    Parameters
+    ----------
+    reply : :obj:`dict`
+        Reply of the viewer to :func:`ping`.
+
+    Returns
+    -------
+    :obj:`bool`
+        True if the viewer belongs to this user.
+    """
+    return isinstance(reply, dict) and reply.get('user') == get_user()
 
 
 def spawn_viewer(port=None):
@@ -155,59 +215,75 @@ def spawn_viewer(port=None):
     Parameters
     ----------
     port : :obj:`int`, optional
-        Port for the viewer.  If None, use :func:`get_port`.
+        Port for the viewer.  If None, the viewer uses the first free port in
+        :func:`get_ports`.
     """
-    _port = get_port() if port is None else port
     cmd = [sys.executable, '-c', 'from pypeit.scripts.ginga import PypeItGinga; '
-                                 'PypeItGinga.entry_point()', '--port', str(_port)]
+                                 'PypeItGinga.entry_point()']
+    if port is not None:
+        cmd += ['--port', str(port)]
     try:
         subprocess.Popen(cmd, stdin=subprocess.DEVNULL, start_new_session=True)
     except OSError as e:
         raise PypeItError(f'Could not start the PypeIt viewer: {e}') from e
 
 
-def connect(port=None, start=True, start_timeout=60.):
+def connect(port=None, start=True, start_timeout=60., while_waiting=None):
     """
     Make sure a PypeIt viewer is listening, starting one if needed.
 
     Parameters
     ----------
     port : :obj:`int`, optional
-        Port of the viewer.  If None, use :func:`get_port`.
+        Port of the viewer.  If None, use the first viewer found by
+        :func:`find_viewer`.
     start : :obj:`bool`, optional
         Start a viewer (see :func:`spawn_viewer`) if none is listening.
     start_timeout : :obj:`float`, optional
         Number of seconds to wait for a new viewer to start.
+    while_waiting : callable, optional
+        Function, called without arguments, to run repeatedly while a new
+        viewer starts, e.g. to keep a GUI responsive.
 
     Returns
     -------
-    :obj:`dict`
-        Reply of the viewer to :func:`ping`.
+    :obj:`int`
+        Port of the viewer.
 
     Raises
     ------
     :class:`~pypeit.PypeItError`
-        Raised if no viewer is listening and none could be started.
+        Raised if no viewer is listening and none could be started, or if
+        ``port`` is used by the viewer of another user.
     """
-    _port = get_port() if port is None else port
-    reply = ping(port=_port)
+    _port, reply = find_viewer() if port is None else (port, ping(port))
     if reply is not None:
+        if not is_own_viewer(reply):
+            raise PypeItError(f'The PypeIt viewer on port {_port} belongs to another user; use '
+                              'a different --port.')
         if reply.get('version') != __version__:
             log.warning(f'The PypeIt viewer runs PypeIt {reply.get("version")}, but this '
                         f'script is from PypeIt {__version__}.  Close the viewer to use the '
                         'same version.')
-        return reply
+        return _port
     if not start:
-        raise ViewerNotRunning(f'No PypeIt viewer is listening on port {_port}.')
+        raise ViewerNotRunning('No PypeIt viewer is running.' if port is None
+                               else f'No PypeIt viewer is listening on port {port}.')
 
     log.info('Starting the PypeIt viewer (pypeit_ginga).')
-    spawn_viewer(port=_port)
+    spawn_viewer(port=port)
     deadline = time.monotonic() + start_timeout
     while time.monotonic() < deadline:
-        time.sleep(0.2)
-        reply = ping(port=_port)
+        time.sleep(0.1)
+        if while_waiting is not None:
+            while_waiting()
+        try:
+            _port, reply = find_viewer() if port is None else (port, ping(port))
+        except PypeItError:
+            # The new viewer has opened the port, but does not answer yet
+            continue
         if reply is not None:
-            return reply
+            return _port
     raise PypeItError(
         f'Timed out after {start_timeout:.0f} s waiting for the PypeIt viewer to start.  You '
         'can also start it by hand with "pypeit_ginga".'
@@ -244,7 +320,7 @@ def args_to_dict(args, path_args=None):
 
 def send_command(
     command, args, path_args=None, replace=True, timeout=120., poll_interval=0.1, port=None,
-    start=True
+    start=True, on_waiting=None
 ):
     """
     Run a PypeIt display command in the PypeIt viewer and wait for it to finish.
@@ -274,9 +350,14 @@ def send_command(
     poll_interval : :obj:`float`, optional
         Number of seconds between status checks.
     port : :obj:`int`, optional
-        Port of the viewer.  If None, use :func:`get_port`.
+        Port of the viewer.  If None, use the first viewer found by
+        :func:`find_viewer`.
     start : :obj:`bool`, optional
         Start a viewer if none is running.
+    on_waiting : callable, optional
+        Function, called without arguments, to run once when the display is
+        done and starts waiting for the user.  Not called if the command does
+        not wait for the user.
 
     Returns
     -------
@@ -289,13 +370,13 @@ def send_command(
     :class:`~pypeit.PypeItError`
         Raised if the command fails, or if the viewer cannot be reached.
     """
-    connect(port=port, start=start)
+    _port = connect(port=port, start=start)
     message = dict(method='submit', command=command,
                    args=args_to_dict(args, path_args=path_args), version=__version__,
                    replace=replace)
     status = None
     try:
-        status = request(message, port=port)
+        status = request(message, _port)
         deadline = None if timeout is None else time.monotonic() + timeout
         waiting_logged = False
         while status['state'] in ('queued', 'running', 'waiting'):
@@ -303,14 +384,16 @@ def send_command(
                 log.info('PypeIt viewer: press Continue in the viewer (or Ctrl+Return) to '
                          'continue.')
                 waiting_logged = True
+                if on_waiting is not None:
+                    on_waiting()
             if deadline is not None and time.monotonic() > deadline:
                 break
             time.sleep(poll_interval)
-            status = request(dict(method='status', job_id=status['id']), port=port)
+            status = request(dict(method='status', job_id=status['id']), _port)
     except KeyboardInterrupt:
         if status is not None:
             try:
-                request(dict(method='cancel', job_id=status['id']), port=port)
+                request(dict(method='cancel', job_id=status['id']), _port)
             except PypeItError:
                 pass
         raise

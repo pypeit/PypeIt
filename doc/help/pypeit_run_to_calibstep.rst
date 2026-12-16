@@ -41,6 +41,6 @@
                             Path to directory for the reduction. Only advised for
                             testing
       -s, --show            Show reduction steps via plots and PypeIt's ginga
-                            viewer. Execution is blocked until the plot or viewer
-                            window is closed.
+                            viewer. Execution is blocked until you close the plot or
+                            press Continue in the viewer.
     

@@ -102,7 +102,7 @@ Calibrations
 
 The first set are :doc:`../calibrations/calibrations`.
 What follows are a series of screen shots
-and :doc:`../qa` PNGs produced by PypeIt.
+and :ref:`qa` PNGs produced by PypeIt.
 
 
 Bias
@@ -170,7 +170,7 @@ See :doc:`../calibrations/edges` for further details.
 Wavelengths
 +++++++++++
 
-One should inspect the :doc:`../qa` for the wavelength
+One should inspect the :ref:`qa` for the wavelength
 calibration.  These are PNGs in the ``QA/PNG/`` folder.
 
 1D

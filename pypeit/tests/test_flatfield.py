@@ -10,6 +10,7 @@ import numpy as np
 from astropy.io import fits
 
 from pypeit import flatfield
+from pypeit import slittrace
 from pypeit.core.bspline import Knots
 from pypeit.containers.bspline import BSplineContainer
 from pypeit.spectrographs.util import load_spectrograph
@@ -114,3 +115,48 @@ def test_load_pixflat_preserves_calib_key(tmp_path):
     assert Path(merged.get_path()).name == 'Flat_B_1_DET01.fits'
 
 
+def test_ginga_products_slits(monkeypatch):
+    shape = (50, 60)
+    edges = np.full((50, 1), 10.)
+    given = slittrace.SlitTraceSet(edges, edges + 20., 'MultiSlit', nspat=60, PYP_SPEC='dummy')
+    on_disk = slittrace.SlitTraceSet(edges, edges + 40., 'MultiSlit', nspat=60, PYP_SPEC='dummy')
+    flats = flatfield.FlatImages(
+        pixelflat_norm=np.ones(shape), pixelflat_waveimg=np.full(shape, 5000.),
+        PYP_SPEC='shane_kast_blue', spat_id=given.spat_id,
+        pixelflat_bpm=given.bitmask.turn_on(given.mask, 'BADFLATCALIB')
+    )
+    flats.calib_key, flats.calib_dir = 'A_0_DET01', 'Calibrations'
+    monkeypatch.setattr(
+        slittrace.SlitTraceSet, 'from_file', classmethod(lambda cls, *args, **kwargs: on_disk)
+    )
+    monkeypatch.setattr(
+        flatfield.FlatImages, 'fit2illumflat', lambda self, *args, **kwargs: np.ones(shape)
+    )
+    monkeypatch.setattr(
+        flatfield.FlatImages, 'get_spat_bsplines', lambda self, *args, **kwargs: [None]
+    )
+
+    images, slits, waveimg = flats.ginga_products(frametype='pixel', slits=given)
+    assert 'pixelflat_norm' in [name for _, name, _ in images], 'The flat should be shown'
+    assert np.array_equal(slits.right_init, given.right_init), \
+        'The slits provided should be used, not those in the file'
+    assert waveimg is flats.pixelflat_waveimg, 'The wavelength image should be returned'
+    assert slits.mask[0] != 0, 'The slits with a bad flat should be masked'
+    assert given.mask[0] == 0, 'The slits provided should not change'
+
+    _, slits, _ = flats.ginga_products(frametype='pixel')
+    assert np.array_equal(slits.right_init, on_disk.right_init), \
+        'The slits should be read from the file if they are not provided'
+
+
+def test_ginga_products_no_spatial_fit():
+    # Flats without a fit to the spatial profile, e.g., for JWST/NIRSpec
+    edges = np.full((50, 1), 10.)
+    slits = slittrace.SlitTraceSet(edges, edges + 20., 'MultiSlit', nspat=60, PYP_SPEC='dummy')
+    flats = flatfield.FlatImages(
+        pixelflat_norm=np.ones((50, 60)), PYP_SPEC='jwst_nirspec', spat_id=slits.spat_id,
+        pixelflat_bpm=slits.mask
+    )
+    images, _, _ = flats.ginga_products(slits=slits)
+    assert [name for _, name, _ in images] == ['pixelflat_norm'], \
+        'The flat should be shown without the images that need the spatial fit'

@@ -40,6 +40,7 @@ import numpy as np
 
 from astropy.io import fits
 
+from pypeit import alignframe
 from pypeit import edgetrace
 from pypeit import flatfield
 from pypeit import scattlight
@@ -70,7 +71,8 @@ def get_handlers():
         Handler functions keyed by command name.
     """
     return {
-        'chk_edges': chk_edges, 'chk_flats': chk_flats, 'show_1dspec': show_1dspec,
+        'chk_alignments': chk_alignments, 'chk_edges': chk_edges, 'chk_flats': chk_flats,
+        'show_1dspec': show_1dspec,
         'show_2dspec': show_2dspec, 'show_calib': show_calib, 'chk_tilts': chk_tilts,
         'view_fits': view_fits, 'show_pixflat': show_pixflat, 'chk_scattlight': chk_scattlight,
         'debug': debug
@@ -876,19 +878,20 @@ def chk_flats(fv, args, job):
     slits_file = find_slits_file(flats.calib_key, flats.calib_dir, Path(args.file).parent)
     slits = read_slits(slits_file, chk_version=chk_version)
     job.check_cancel()
-    products = flats.ginga_products(frametype=args.type, slits=slits, chk_version=chk_version)
-    if len(products['images']) == 0:
+    images, slits, waveimg = flats.ginga_products(
+        frametype=args.type, slits=slits, chk_version=chk_version
+    )
+    if len(images) == 0:
         raise PypeItError(f'{args.file} has no {args.type} flat-field images to show.')
 
     state = ViewState('chk_flats', args, args.file)
-    state.waveimg = products['waveimg']
-    if products['slits'] is not None:
-        overlay, state.slits = slit_overlay(products['slits'],
-                                            shape=products['images'][0][0].shape)
+    state.waveimg = waveimg
+    if slits is not None:
+        overlay, state.slits = slit_overlay(slits, shape=images[0][0].shape)
         if overlay is not None:
             state.overlays.append(overlay)
     channels = [dict(image=img, chname=chname, cuts=cuts, overlays=['Slit edges'])
-                for img, chname, cuts in products['images']]
+                for img, chname, cuts in images]
     display_view(fv, job, state, channels, plugin_name='FlatsView')
 
 
@@ -925,9 +928,8 @@ def chk_edges(fv, args, job):
     slits = read_slits(slits_file, chk_version=chk_version)
 
     job.check_cancel()
-    products = edges.ginga_products(thin=10, slits=slits)
+    images, slit_kwargs = edges.ginga_products(thin=10, slits=slits)
     state = ViewState('chk_edges', args, args.trace_file)
-    slit_kwargs = products['overlay']
     if slit_kwargs is not None:
         state.overlays.append(Overlay('Slit edges', 'pypeit_slits', display.show_slits,
                                       **slit_kwargs))
@@ -938,7 +940,7 @@ def chk_edges(fv, args, job):
                                     maskdef_ids=slit_kwargs.get('maskdef_ids'),
                                     id_name=id_name)
     channels = [dict(image=img, chname=chname, cuts=None, overlays=['Slit edges'])
-                for img, chname in products['images']]
+                for img, chname in images]
     display_view(fv, job, state, channels, plugin_name='EdgesView')
 
 
@@ -1089,6 +1091,38 @@ def show_calib(fv, args, job):
     display_view(fv, job, state, channels, plugin_name='CalibView')
 
 
+def chk_alignments(fv, args, job):
+    """
+    Show the alignment image with the alignment traces.
+
+    Handler for ``pypeit_chk_alignments``; see
+    :class:`~pypeit.scripts.chk_alignments.ChkAlignments` for the arguments.
+    The display is controlled by the ``FileView`` plugin.
+
+    Parameters
+    ----------
+    fv : ``ginga.rv.Control.GingaShell``
+        The ginga reference viewer shell.
+    args : `argparse.Namespace`_
+        Arguments parsed by ``pypeit_chk_alignments``.
+    job : :class:`~pypeit.display.remote_jobs.RemoteJob`
+        The job running the command.
+    """
+    alignments = alignframe.Alignments.from_file(args.file, chk_version=not args.try_old)
+    job.check_cancel()
+
+    state = ViewState('chk_alignments', args, args.file)
+    # Show the traces of all the slits together
+    traces = alignments.traces.reshape(alignments.traces.shape[0], -1)
+    state.overlays.append(
+        Overlay('Alignment traces', 'pypeit_alignments', display.show_trace, trace=traces)
+    )
+    channels = [
+        dict(image=alignments.alignframe, chname=args.chname, overlays=['Alignment traces'])
+    ]
+    display_view(fv, job, state, channels, plugin_name='FileView')
+
+
 def chk_tilts(fv, args, job):
     """
     Show the tilt image with the traced and fitted arc-line tilts.
@@ -1108,22 +1142,25 @@ def chk_tilts(fv, args, job):
     """
     chk_version = not args.try_old
     tilts = wavetilts.WaveTilts.from_file(args.file, chk_version=chk_version)
-    products = tilts.ginga_products(calib_dir=Path(args.file).parent, chk_version=chk_version)
+    data = tilts.ginga_products(calib_dir=Path(args.file).parent, chk_version=chk_version)
     job.check_cancel()
 
     state = ViewState('chk_tilts', args, args.file)
-    state.waveimg = products['waveimg']
+    state.waveimg = data.waveimg
     state.overlays.append(Overlay('Tilts', 'pypeit_tilts', display.show_tilts,
                                   tilt_traces=tilts.tilt_traces, points=args.show_traces))
-    if products['left'] is not None:
-        state.overlays.append(Overlay('Slit edges', 'pypeit_slits', display.show_slits,
-                                      left=products['left'], right=products['right'],
-                                      slit_ids=products['slit_ids']))
-        if products['left'].shape[1] > 0:
-            state.slits = SlitTable(products['left'], products['right'],
-                                    slit_ids=products['slit_ids'])
-    channels = [dict(image=products['image'], chname='Tilts', cuts=products['cuts'],
-                     overlays=['Tilts', 'Slit edges'])]
+    if data.left is not None:
+        state.overlays.append(
+            Overlay(
+                'Slit edges', 'pypeit_slits', display.show_slits, left=data.left,
+                right=data.right, slit_ids=data.slit_ids
+            )
+        )
+        if data.left.shape[1] > 0:
+            state.slits = SlitTable(data.left, data.right, slit_ids=data.slit_ids)
+    channels = [
+        dict(image=data.image, chname='Tilts', cuts=data.cuts, overlays=['Tilts', 'Slit edges'])
+    ]
     display_view(fv, job, state, channels, plugin_name='TiltsView')
 
 

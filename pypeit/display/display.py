@@ -22,6 +22,7 @@ import atexit
 import json
 import os
 from pathlib import Path
+import shutil
 import sys
 import tempfile
 
@@ -242,6 +243,9 @@ def _send_recorded(message=None, block=True):
     Send the recorded displays to the PypeIt viewer and, if ``block`` is
     True, wait for the user to press **Continue**.
 
+    The arrays are sent through temporary files, which are only written if
+    there is a viewer, and are deleted as soon as the viewer has read them.
+
     Problems reaching the viewer are logged as warnings; they never stop the
     calling code.
     """
@@ -251,16 +255,22 @@ def _send_recorded(message=None, block=True):
     if 'PYTEST_CURRENT_TEST' in os.environ:
         log.info('Not sending displays to the PypeIt viewer while running tests.')
         return
-    wait = block and wait_for_user()
-    with tempfile.TemporaryDirectory(prefix='pypeit_display_') as tmpdir:
-        manifest = write_recorded(ops, tmpdir)
-        try:
-            # NOTE: A new viewer is only started if someone can use it
-            remote.send_command('debug', dict(manifest=str(manifest), message=message,
-                                              wait=wait),
-                                replace=False, timeout=None, start=wait_for_user())
-        except PypeItError as e:
-            log.warning(f'Could not show the display in the PypeIt viewer: {e}')
+    start = wait_for_user()
+    try:
+        # Make sure there is a viewer before writing any files.
+        # NOTE: A new viewer is only started if someone can use it
+        port = remote.connect(start=start)
+        with tempfile.TemporaryDirectory(prefix='pypeit_display_') as tmpdir:
+            manifest = write_recorded(ops, tmpdir)
+            # The viewer has read the files once it waits for the user, so
+            # delete them then, instead of when the user presses Continue
+            remote.send_command(
+                'debug', dict(manifest=str(manifest), message=message, wait=block and start),
+                replace=False, timeout=None, port=port, start=start,
+                on_waiting=lambda: shutil.rmtree(tmpdir, ignore_errors=True)
+            )
+    except PypeItError as e:
+        log.warning(f'Could not show the display in the PypeIt viewer: {e}')
 
 
 def _send_at_exit():

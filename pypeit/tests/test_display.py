@@ -13,12 +13,16 @@ from astropy.io import fits
 from astropy.table import Table
 
 from pypeit import __version__
+from pypeit import alignframe
 from pypeit.display import plugins_available
 from pypeit.display import display
 from pypeit.display import remote
+from pypeit.display import remote_handlers
+from pypeit.display import remote_jobs
 from pypeit.display import spec2d_data
 from pypeit.display import viewer
 from pypeit.display.spec2d_data import wave_rms_image
+from pypeit.scripts.chk_alignments import ChkAlignments
 from pypeit.slittrace import SlitTraceSet
 
 
@@ -200,6 +204,12 @@ def test_spec2d_make_channel():
     assert chan.name == 'A_MASK' and not chan.show_slits
 
 
+def test_ginga_home(monkeypatch, tmp_path):
+    monkeypatch.setattr(viewer.Path, 'home', lambda: tmp_path)
+    assert viewer.get_ginga_home() == tmp_path / '.pypeit' / 'ginga', \
+        'The ginga preferences should be with the other PypeIt settings of the user'
+
+
 def test_viewer_headless():
     # Smoke test of the in-process viewer.  Under pytest (and without a
     # display), show() must not wait for the window to be closed.
@@ -342,6 +352,70 @@ def test_viewer_round_trip(tmp_path):
         plugin._thread = None
 
 
+def _record_display(monkeypatch, tmp_path, port, wait):
+    """
+    Record a display to be sent with ``display._send_recorded`` to the given
+    port, with the temporary files written in ``tmp_path``.
+    """
+    # Displays are not sent while running under pytest
+    monkeypatch.delenv('PYTEST_CURRENT_TEST')
+    monkeypatch.setattr(remote, 'get_ports', lambda: [port])
+    monkeypatch.setattr(display, 'wait_for_user', lambda: wait)
+    monkeypatch.setattr(display.tempfile, 'tempdir', str(tmp_path))
+    rec = display.RecordingViewer()
+    display.show_image(np.ones((40, 30)), chname='tmpfiles', clear=True, viewer=rec)
+    monkeypatch.setattr(display, '_recorder', rec)
+    return rec
+
+
+def test_no_files_without_viewer(tmp_path, monkeypatch):
+    # Get a port that nobody is listening on
+    with socket.socket() as sock:
+        sock.bind(('127.0.0.1', 0))
+        port = sock.getsockname()[1]
+    rec = _record_display(monkeypatch, tmp_path, port, False)
+    written = []
+    monkeypatch.setattr(display, 'write_recorded', lambda *args: written.append(args))
+    display._send_recorded()
+    assert len(written) == 0, 'No files should be written if there is no viewer'
+    assert not rec.pending, 'The displays that cannot be shown should be dropped'
+
+
+def test_files_deleted_while_waiting(tmp_path, monkeypatch):
+    pv = viewer.get_viewer()
+    plugin = pv.get_global_plugin('PypeItRemote')
+    plugin.jobs.waiting_callback = pv.set_waiting
+    sock = socket.socket()
+    sock.bind(('127.0.0.1', 0))
+    sock.listen(4)
+    _record_display(monkeypatch, tmp_path, sock.getsockname()[1], True)
+    plugin.serve(sock)
+    try:
+        thread = threading.Thread(target=display._send_recorded, daemon=True)
+        thread.start()
+        written = False
+        for i in range(1000):
+            pv._update(0.01)
+            nfiles = len(list(tmp_path.iterdir()))
+            written |= nfiles > 0
+            if len(plugin.jobs.waiting_jobs()) > 0 and nfiles == 0:
+                break
+        assert written, 'The display should be sent through temporary files'
+        assert nfiles == 0, 'The files should be deleted once the viewer has read them'
+        assert thread.is_alive(), 'The client should still wait for the user'
+        assert 'tmpfiles' in pv.channel_names(), 'The display should be shown'
+        pv.continue_()
+        for i in range(1000):
+            pv._update(0.01)
+            if not thread.is_alive():
+                break
+        assert not thread.is_alive(), \
+            'The client should continue after the user presses Continue'
+    finally:
+        plugin.stop_serving()
+        plugin._thread = None
+
+
 def test_is_onespec_file(tmp_path):
     from pypeit.onespec import OneSpec, is_onespec_file
     wave = np.linspace(4000., 5000., 100)
@@ -420,7 +494,6 @@ def test_slit_table_selection():
     pv = viewer.get_viewer()
     # The plugin modules need the viewer (and its GUI toolkit) to exist
     import argparse
-    from pypeit.display import remote_handlers
     display.show_image(np.zeros((200, 600)), chname='slit_table', viewer=pv)
     ch = pv.channel('slit_table')
     fi = ch.fitsimage
@@ -533,3 +606,35 @@ def test_align_channels():
     pv._update(0.05)
     assert np.allclose(pv.channel('al_b1').fitsimage.get_pan()[:2], (5., 5.)), \
         f'{pv.align_key} should align the channels'
+
+
+def test_chk_alignments(tmp_path):
+    nspec, nspat, nalign, nslits = 60, 80, 3, 2
+    traces = np.tile(10.*np.arange(1, nalign*nslits + 1), (nspec, 1))
+    alignments = alignframe.Alignments(
+        alignframe=np.ones((nspec, nspat)), nspec=nspec, nalign=nalign, nslits=nslits,
+        traces=traces.reshape(nspec, nalign, nslits), PYP_SPEC='keck_kcwi',
+        spat_id=np.arange(nslits)
+    )
+    alignments.set_paths(str(tmp_path), 'A', '1', 'DET01')
+    alignments.to_file()
+
+    pv = viewer.get_viewer()
+    args = ChkAlignments.parse_args([str(alignments.get_path()), '--chname', 'my_align'])
+    job = remote_jobs.RemoteJob(1, 'chk_alignments', args)
+    remote_handlers.chk_alignments(pv.shell, args, job)
+    pv._update(0.05)
+    assert 'my_align' in pv.channel_names(), 'The image should be shown in the channel requested'
+    ch = pv.channel('my_align')
+    assert ch.fitsimage.get_image().get_data().shape == (nspec, nspat), \
+        'The alignment image should be shown'
+    overlays = [
+        overlay for state in pv.get_global_plugin('PypeItRemote').views
+        for overlay in state.overlays if 'my_align' in state.chnames
+    ]
+    assert [overlay.name for overlay in overlays] == ['Alignment traces'], \
+        'The alignment traces should be an overlay that can be hidden'
+    assert overlays[0].kwargs['trace'].shape == (nspec, nalign*nslits), \
+        'The traces of all the slits should be drawn'
+    assert len(ch.fitsimage.get_canvas().get_tags_by_tag_pfx('pypeit_alignments')) > 0, \
+        'The alignment traces should be drawn on the image'

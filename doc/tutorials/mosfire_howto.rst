@@ -237,7 +237,7 @@ Calibrations
 ------------
 
 The first set are :doc:`../calibrations/calibrations`. What follows are a series of screenshots
-and :doc:`../qa` PNGs produced by PypeIt.
+and :ref:`qa` PNGs produced by PypeIt.
 
 
 Slit Edges
@@ -318,7 +318,7 @@ See :doc:`../calibrations/arc` for further details.
 Wavelengths
 +++++++++++
 
-It is important to inspect the :doc:`../qa` for the wavelength calibration.  These are PNGs in the ``QA/PNG/`` folder.
+It is important to inspect the :ref:`qa` for the wavelength calibration.  These are PNGs in the ``QA/PNG/`` folder.
 
 Note:  there are multiple files generated for every slit. When the reduction is complete, you may prefer to scan
 through them by opening the HTML file under ``QA/``.
@@ -402,7 +402,7 @@ See :doc:`../calibrations/flat` for further details.
 Object finding
 --------------
 
-We can also inspect the :doc:`../qa` for the object finding process. Plots saved in *PNG* files with suffix
+We can also inspect the :ref:`qa` for the object finding process. Plots saved in *PNG* files with suffix
 *"_obj_prof"* show the object profile collapse along the spectral direction. Here is an example for
 an ``A-B`` frame and a ``B-A`` frame:
 

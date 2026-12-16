@@ -155,8 +155,7 @@ cursor on the plot.**  The listing opens in a new tab ("HELP: Spec1d keys")
 next to the ``Spec1dView`` tab, so the plot stays visible; close it with its
 "Close" button.  If the key bindings don't
 seem to work, you may have exited the mode.  To restart the mode, hit the
-space-bar and then the 1 key.  If you're still having trouble, please submit an
-issue via GitHub or post a question to the Users Slack.
+space-bar and then the 1 key.
 
 The key-bindings below are copied from the relevant docstring; if anything is
 different from the listing shown in ginga, you should defer to what is shown

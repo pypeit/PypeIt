@@ -1,6 +1,6 @@
 """
-This script displays a calibration file (e.g. Bias, Arc, Dark, Tiltimg,
-Alignment, Edges, Flat or Tilts) in the PypeIt viewer.
+This script displays a single-image calibration file (e.g. Bias, Arc, Dark,
+Tiltimg or Alignment) in the PypeIt viewer.
 
 The file is read and displayed inside the PypeIt viewer by the ``PypeItRemote``
 plugin; see :mod:`pypeit.display.remote`.
@@ -11,7 +11,7 @@ plugin; see :mod:`pypeit.display.remote`.
 from pypeit.scripts import scriptbase
 
 
-class ShowCalib(scriptbase.ScriptBase):
+class ShowCalib(scriptbase.PypeItDisplayScript):
 
     @classmethod
     def get_parser(cls, width=None):
@@ -35,8 +35,6 @@ class ShowCalib(scriptbase.ScriptBase):
         parser.add_argument('--try_old', default=False, action='store_true',
                             help='Attempt to load old datamodel versions.  If the file cannot '
                                  'be parsed, its first image is shown.')
-        scriptbase.add_ginga_no_clear_argument(parser)
-        scriptbase.add_ginga_timeout_argument(parser)
         return parser
 
     @classmethod
@@ -49,5 +47,6 @@ class ShowCalib(scriptbase.ScriptBase):
 
         # The PypeIt viewer reads and shows the calibration file
         remote.send_command(
-            'show_calib', args, path_args=['file'], replace=args.clear, timeout=args.timeout
+            'show_calib', args, path_args=['file'], replace=args.clear, timeout=args.timeout,
+            port=args.port
         )

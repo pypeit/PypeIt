@@ -121,12 +121,6 @@ The script usage can be displayed by calling the script with the ``-h`` option:
 
 .. include:: help/pypeit_install_extinctfile.rst
 
-pypeit_chk_plugins
-------------------
-
-This is a simple script to check if all `ginga`_ plugins are successfully
-installed.  The script takes no arguments.
-
 pypeit_version
 --------------
 
@@ -503,68 +497,9 @@ Inspection Scripts
 ==================
 
 PypeIt provides numerous scripts for helping you inspect its outputs, mostly by
-loading and displaying the data in a `ginga`_ viewer.  The provided scripts are
-as follows.
-
-.. _ginga_viewer_workflow:
-
-Using one ginga viewer for all inspections
-------------------------------------------
-
-The `ginga`_ inspection scripts do not read the data themselves.  Each sends
-its command-line options to the PypeIt viewer (see :ref:`pypeit_ginga_viewer`),
-which reads the file and displays it.  This applies to
-:ref:`pypeit_show_1dspec`, :ref:`pypeit_show_2dspec`, :ref:`pypeit_chk_edges`,
-:ref:`pypeit_chk_flats`, :ref:`pypeit_chk_tilts`, :ref:`pypeit_show_calib`,
-:ref:`pypeit_view_fits`, :ref:`pypeit_show_pixflat` and
-``pypeit_chk_scattlight``.  (``pypeit_qlview`` always opens a window of its
-own; see :doc:`quicklook_viewer`.)  The viewer stays open, so you can inspect
-many files in a row:
-
-.. code-block:: console
-
-    pypeit_show_1dspec Science/spec1d_file1.fits
-    pypeit_show_1dspec Science/spec1d_file2.fits --no_clear
-
-If no viewer is running, the first script starts one (or start it yourself
-with :ref:`pypeit_ginga`).  Each command clears the channels in the viewer
-before showing the new data, unless you use ``--no_clear``.  With ``--no_clear``, showing the same file again
-reuses its channels, and if channels of another file have the same names, the
-new channel names get a suffix (e.g., ``sciimg-DET01 (2)``).  The channels of
-each display are locked together in pan and zoom, independently of the other
-displays.  To compare displays, press **Align channels**, in the toolbar
-above the images (or Ctrl+Shift+A; Cmd+Shift+A on macOS): all channels with an
-image of the same shape as the channel in view get its pan, zoom, and
-orientation.  This is done once; the
-displays are not locked together.  The script waits for the display to finish and reports any
-warnings or errors in your terminal; use ``--timeout`` to change how long it
-waits (120 seconds by default).
-
-Except for :ref:`pypeit_show_1dspec`, which uses the ``Spec1dView`` plugin,
-these scripts also open a control panel (e.g. the ``Spec2dView`` plugin for
-:ref:`pypeit_show_2dspec`) on the right side of the viewer, one for each
-display.  It has:
-
-- **File**: the path of the file shown, and a **Reload** button to read it
-  again, e.g. after re-running a reduction step; to show another file in its
-  place, with the same options, enter its path and press Return or
-  **Reload**;
-- **Overlays**: check boxes to show or hide each overlay (e.g. slit edges and
-  IDs, object traces and names, or tilt fits) in all channels at once;
-- **Channels** (:ref:`pypeit_show_2dspec` only): check boxes to add or remove
-  each channel, without changing the others;
-- **Options**: options of the script, e.g. the detector shown by
-  :ref:`pypeit_show_2dspec` or the flats shown by :ref:`pypeit_chk_flats`;
-  **Show** displays the file again with the new options;
-- **Slits** (or **Orders**, for echelle data): a table of the slits; clicking
-  one (or selecting it with the arrow keys) pans all channels of the display
-  across to it, keeping the spectral position and the zoom.  If you are
-  zoomed out so far that the widest slit fills less than about a third of
-  the window, the display first zooms in to that level, which is the same for
-  all slits.  Click a column header to sort the table.
-
-The **Help** button describes the panel.  Errors from **Reload** and **Show**
-are reported in the ginga Errors tab.
+loading and displaying the data in a `ginga`_ viewer.  See :ref:`inspection` for
+how to use the viewer and which script to use for each output.  The provided
+scripts are as follows.
 
 .. _pypeit_ginga:
 
@@ -573,13 +508,13 @@ pypeit_ginga
 
 This script starts the PypeIt viewer (see :ref:`pypeit_ginga_viewer`).  The
 display scripts start it if it is not running, so you only need this script
-to start it by hand, e.g. on another port:
+to start it by hand, e.g. to open an empty viewer.  Use ``--port`` to open
+another viewer, and to show a file in it:
 
 .. code-block:: console
 
     pypeit_ginga --port 9920 &
-    export PYPEIT_GINGA_PORT=9920
-    pypeit_show_2dspec Science/spec2d_file.fits
+    pypeit_show_2dspec Science/spec2d_file.fits --port 9920
 
 The script usage can be displayed by calling the script with the
 ``-h`` option:
@@ -624,8 +559,9 @@ The script usage can be displayed by calling the script with the
 pypeit_chk_alignments
 ---------------------
 
-This script simply shows the ``Alignments`` file for visual inspection;
-see :doc:`calibrations/align`.
+This script shows the image in an ``Alignment`` file, with the alignment traces,
+in the PypeIt viewer; see :doc:`calibrations/align` and
+:ref:`ginga_viewer_workflow`.
 
 The script usage can be displayed by calling the script with the
 ``-h`` option:
@@ -754,8 +690,8 @@ The script usage can be displayed by calling the script with the
 pypeit_chk_flats
 ----------------
 
-Inspect the flat field images produced by PypeIt in a RC Ginga
-window.  This includes the stacked 'raw' image, the pixel flat,
+Inspect the flat field images produced by PypeIt in the PypeIt
+viewer (see :ref:`pypeit_ginga_viewer`).  This includes the stacked 'raw' image, the pixel flat,
 the illumination flat, and the flat model.
 
 The script usage can be displayed by calling the script with the

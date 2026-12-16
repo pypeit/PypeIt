@@ -28,6 +28,7 @@ from pypeit.gui.setup_gui.text_viewer import TextViewerWindow
 from pypeit.gui.setup_gui.dialog_helpers import prompt_to_save, display_error, FileDialog, FileType
 from pypeit.gui.setup_gui.model import PypeItSetupGUIModel, ModelState, PypeItFileModel
 from pypeit import log
+from pypeit import PypeItError
 from pypeit.display import remote
 from pypeit import io as pypeit_io
 
@@ -414,12 +415,12 @@ class PypeItMetadataController(QObject):
                 action.updateEnabledStatus()
                     
     def view_file(self, n=None):
-        """View the selected files in the metadata using Ginga.
+        """
+        View the selected files in the metadata using Ginga.
 
-        The files are shown by ``pypeit_view_fits``, which runs in a separate
-        process.  The first file opens a PypeIt viewer; the others are sent to
-        that viewer (see the ``--no_clear`` option of ``pypeit_view_fits``) so
-        that all files are shown in the same window, each in its own channel.
+        The files are shown by ``pypeit_view_fits``, which runs in separate
+        processes, in the PypeIt viewer, each in its own channel.  A viewer is
+        started if there is none.
         """
         if n == None:
             # Default to detector 1
@@ -441,24 +442,21 @@ class PypeItMetadataController(QObject):
                 return
             files.append(file)
 
-        for i, file in enumerate(files):
-            cmd = ['pypeit_view_fits', self._model.spectrograph.name, str(file), '--det', str(n),
-                   '--chname', f"{file.name} {det_name}", '--no_clear']
-            try:
-                subprocess.Popen(cmd)
-            except Exception as e:
-                display_error(self._main_controller.main_window, f"Could not start pypeit_view_fits to view {file.name}: {e}")
-                log.warning(f"Failed to start pypeit_view_fits:\n" + traceback.format_exc())
-                return
-            if i == 0 and len(files) > 1 and remote.ping() is None:
-                # Wait for the PypeIt viewer started by the first script to
-                # accept files before sending it the others, so that a
-                # single viewer is started.
-                for _ in range(600):
-                    QApplication.processEvents()
-                    if remote.ping() is not None:
-                        break
-                    QThread.msleep(100)
+        try:
+            # Start the viewer before sending the files, so that they are all
+            # shown in the same one
+            remote.connect(while_waiting=QApplication.processEvents)
+            for file in files:
+                subprocess.Popen([
+                    'pypeit_view_fits', self._model.spectrograph.name, str(file), '--det', str(n),
+                    '--chname', f'{file.name} {det_name}', '--no_clear'
+                ])
+        except (PypeItError, OSError) as e:
+            display_error(
+                self._main_controller.main_window,
+                f'Could not show the files in the PypeIt viewer: {e}'
+            )
+            log.warning(f'Failed to show the files:\n{traceback.format_exc()}')
 
     def view_header(self):
         """ Display the header of one or more selected files in the metadata.

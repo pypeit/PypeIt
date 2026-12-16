@@ -9,7 +9,8 @@ Plugin Type: Local
 first channel of a display made by ``pypeit_show_2dspec``,
 ``pypeit_chk_edges``, ``pypeit_chk_flats``, ``pypeit_show_calib`` or
 ``pypeit_chk_tilts``, respectively; ``FileView`` is used by
-``pypeit_view_fits``, ``pypeit_show_pixflat`` and ``pypeit_chk_scattlight``.
+``pypeit_view_fits``, ``pypeit_show_pixflat``, ``pypeit_chk_scattlight`` and
+``pypeit_chk_alignments``.
 They are not meant to be opened by hand.  Each display has its own panel, so
 files shown with ``--no_clear`` can be controlled independently.
 
@@ -998,8 +999,8 @@ class TiltsView(PypeItView):
 class FileView(PypeItView):
     """
     Controls the displays made by ``pypeit_view_fits``,
-    ``pypeit_show_pixflat`` and ``pypeit_chk_scattlight``, which have no
-    options in the panel.
+    ``pypeit_show_pixflat``, ``pypeit_chk_scattlight`` and
+    ``pypeit_chk_alignments``, which have no options in the panel.
 
     - ``pypeit_view_fits`` shows a raw image (or a processed one, with
       ``--proc``), optionally with its bad-pixel mask (``BPM``).
@@ -1008,6 +1009,8 @@ class FileView(PypeItView):
     - ``pypeit_chk_scattlight`` shows the scattered-light data, model and
       data-model residuals, locked together in pan and zoom, with the slit
       edges and IDs as overlays.
+    - ``pypeit_chk_alignments`` shows the alignment image, with the alignment
+      traces as an overlay.
 
     Use **Reload** to read the file again with the same options.
     """
