@@ -140,3 +140,17 @@ def test_io_single():
     ofile.unlink()
 
 
+def test_show_data():
+    left = np.column_stack([np.full(50, 10.), np.full(50, 40.)])
+    slits = SlitTraceSet(
+        left, left + 20., 'MultiSlit', nspat=100, PYP_SPEC='dummy',
+        maskdef_id=np.array([7, 8])
+    )
+    data = slits.show_data()
+    assert np.array_equal(data.cen[:,data.is_left], left), 'The left edges should be shown'
+    assert np.array_equal(data.cen[:,data.is_right], left + 20.), \
+        'The right edges should be shown'
+    assert data.synced and np.all(data.gpm), 'All the slits should be shown'
+    assert np.array_equal(data.slit_ids, slits.slitord_id), 'The slits should have their IDs'
+    assert np.array_equal(data.maskdef_ids, [7, 8]), 'The slits should have their mask IDs'
+    assert data.err is None and data.msk is None, 'Slits have no errors or masked measurements'

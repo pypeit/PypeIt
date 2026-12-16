@@ -205,7 +205,7 @@ assessment plots in the ``${RDXDIR}/keck_deimos_A/QA`` directory.
 
 As the code runs, when a new calibration is generated the default is to write it
 to disk as a "calibration frame" file.  Quality assessment plots for some of these
-are written to the :doc:`qa` folder for inspection.  We encourage you to inspect
+are written to the :ref:`qa` folder for inspection.  We encourage you to inspect
 these calibration outputs as they come, both the files themselves and the QA
 plots.
 

@@ -1,5 +1,8 @@
 """
-This script displays the flat images in an RC Ginga window.
+This script displays the flat images in a ginga viewer.
+
+The images are read and displayed inside the ginga viewer by the
+``PypeItRemote`` plugin; see :mod:`pypeit.display.remote`.
 
 .. include common links, assuming primary doc root is up one directory
 .. include:: ../include/links.rst
@@ -8,7 +11,7 @@ This script displays the flat images in an RC Ginga window.
 from pypeit.scripts import scriptbase
 
 
-class ChkFlats(scriptbase.ScriptBase):
+class ChkFlats(scriptbase.PypeItDisplayScript):
 
     @classmethod
     def get_parser(cls, width=None):
@@ -16,8 +19,10 @@ class ChkFlats(scriptbase.ScriptBase):
                                     width=width)
         parser.add_argument('file', type=str,
                             help='PypeIt Flat file [e.g. Flat_A_1_DET01.fits]')
-        parser.add_argument("--type", type=str, default='all',
-                            help="Which flats to display. Must be one of: pixel, illum, all")
+        parser.add_argument(
+            "--type", type=str, default='all', choices=['pixel', 'illum', 'all'],
+            help="Which flats to display."
+        )
         parser.add_argument('--try_old', default=False, action='store_true',
                             help='Attempt to load old datamodel versions.  A crash may ensue..')
         return parser
@@ -25,16 +30,13 @@ class ChkFlats(scriptbase.ScriptBase):
     @classmethod
     def main(cls, args):
 
-        from pypeit import flatfield
+        from pypeit.display import remote
 
         # Initialize the log
         cls.init_log(args)
 
-        chk_version = not args.try_old
-
-        # Load
-        flatImages = flatfield.FlatImages.from_file(args.file, chk_version=chk_version)
-        # Show
-        flatImages.show(args.type, chk_version=chk_version)
-
-
+        # Read and show the flats in the PypeIt viewer
+        remote.send_command(
+            'chk_flats', args, path_args=['file'], replace=args.clear, timeout=args.timeout,
+            port=args.port
+        )

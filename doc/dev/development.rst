@@ -305,6 +305,8 @@ implications:
  * If your development includes adding a **new executable script**, see advice
    at :ref:`new_script`.
 
+ * If your development **displays data in ginga**, see :ref:`ginga_displays`.
+
 Feature development in PypeIt is unlikely to be fully independent of
 other development activities.  Your feature will likely depend on or
 influence the outcome of other modules during the data-reduction
@@ -790,6 +792,7 @@ Here are some developer-specific docs:
    metadata
    new_script
    new_spectrograph
+   ginga_displays
    reports
    conda_forge
    build_archived_sensfuncs

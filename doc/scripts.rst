@@ -121,12 +121,6 @@ The script usage can be displayed by calling the script with the ``-h`` option:
 
 .. include:: help/pypeit_install_extinctfile.rst
 
-pypeit_chk_plugins
-------------------
-
-This is a simple script to check if all `ginga`_ plugins are successfully
-installed.  The script takes no arguments.
-
 pypeit_version
 --------------
 
@@ -503,8 +497,53 @@ Inspection Scripts
 ==================
 
 PypeIt provides numerous scripts for helping you inspect its outputs, mostly by
-loading and displaying the data in a `ginga`_ viewer.  The provided scripts are
-as follows.
+loading and displaying the data in a `ginga`_ viewer.  See :ref:`inspection` for
+how to use the viewer and which script to use for each output.  The provided
+scripts are as follows.
+
+.. _pypeit_ginga:
+
+pypeit_ginga
+------------
+
+This script starts the PypeIt viewer (see :ref:`pypeit_ginga_viewer`).  The
+display scripts start it if it is not running, so you only need this script
+to start it by hand, e.g. to open an empty viewer.  Use ``--port`` to open
+another viewer, and to show a file in it:
+
+.. code-block:: console
+
+    pypeit_ginga --port 9920 &
+    pypeit_show_2dspec Science/spec2d_file.fits --port 9920
+
+The script usage can be displayed by calling the script with the
+``-h`` option:
+
+.. include:: help/pypeit_ginga.rst
+
+.. _pypeit_show_calib:
+
+pypeit_show_calib
+-----------------
+
+This script shows a single-image calibration file, e.g. a ``Bias``, ``Arc``,
+``Dark``, ``Tiltimg`` or ``Alignment`` file, in the PypeIt viewer; see
+:ref:`ginga_viewer_workflow`.  Options add channels with the inverse variance
+and mask, and overlay the slit edges:
+
+.. code-block:: console
+
+    pypeit_show_calib Calibrations/Arc_A_0_DET01.fits --slits
+
+``Edges``, ``Flat`` and ``Tilts`` files are shown by :ref:`pypeit_chk_edges`,
+:ref:`pypeit_chk_flats` and :ref:`pypeit_chk_tilts`, respectively.
+
+The script usage can be displayed by calling the script with the
+``-h`` option:
+
+.. include:: help/pypeit_show_calib.rst
+
+.. _pypeit_view_fits:
 
 pypeit_view_fits
 ----------------
@@ -520,8 +559,9 @@ The script usage can be displayed by calling the script with the
 pypeit_chk_alignments
 ---------------------
 
-This script simply shows the ``Alignments`` file for visual inspection;
-see :doc:`calibrations/align`.
+This script shows the image in an ``Alignment`` file, with the alignment traces,
+in the PypeIt viewer; see :doc:`calibrations/align` and
+:ref:`ginga_viewer_workflow`.
 
 The script usage can be displayed by calling the script with the
 ``-h`` option:
@@ -650,8 +690,8 @@ The script usage can be displayed by calling the script with the
 pypeit_chk_flats
 ----------------
 
-Inspect the flat field images produced by PypeIt in a RC Ginga
-window.  This includes the stacked 'raw' image, the pixel flat,
+Inspect the flat field images produced by PypeIt in the PypeIt
+viewer (see :ref:`pypeit_ginga_viewer`).  This includes the stacked 'raw' image, the pixel flat,
 the illumination flat, and the flat model.
 
 The script usage can be displayed by calling the script with the

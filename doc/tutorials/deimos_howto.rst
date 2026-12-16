@@ -133,7 +133,7 @@ Calibrations
 
 The first set are :doc:`../calibrations/calibrations`.
 What follows are a series of screen shots
-and :doc:`../qa` PNGs produced by PypeIt.
+and :ref:`qa` PNGs produced by PypeIt.
 
 
 Slit Edges
@@ -167,7 +167,7 @@ Arc
 Here is a screen shot of most of the arc image as viewed
 with `ginga`_::
 
-    ginga Calibrations/Arc_A_1_DET07.fits
+    pypeit_show_calib Calibrations/Arc_A_1_DET07.fits
 
 As typical of most arc images, one sees a series
 of arc lines, here oriented approximately horizontally. 
@@ -179,7 +179,7 @@ See :doc:`../calibrations/arc` for further details.
 Wavelengths
 +++++++++++
 
-One should inspect the :doc:`../qa` for the wavelength
+One should inspect the :ref:`qa` for the wavelength
 calibration.  These are PNGs in the QA/PNG/ folder.
 
 Note:  there are multiple files generated for every slit.
