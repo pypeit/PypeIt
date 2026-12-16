@@ -2,6 +2,8 @@
 Module to run tests on the ginga display tools
 """
 import socket
+import subprocess
+import sys
 import threading
 
 from IPython import embed
@@ -17,11 +19,15 @@ from pypeit import alignframe
 from pypeit.display import plugins_available
 from pypeit.display import display
 from pypeit.display import remote
-from pypeit.display import remote_handlers
-from pypeit.display import remote_jobs
-from pypeit.display import spec2d_data
-from pypeit.display import viewer
-from pypeit.display.spec2d_data import wave_rms_image
+from pypeit.display.viewer import app
+from pypeit.display.viewer import debug
+from pypeit.display.viewer import jobs
+from pypeit.display.viewer import slits
+from pypeit.display.viewer import state
+from pypeit.display.views import calib
+from pypeit.display.views import spec2d
+from pypeit.display.views.spec1d import spec1d_channel_name
+from pypeit.display.views.spec2d import wave_rms_image
 from pypeit.scripts.chk_alignments import ChkAlignments
 from pypeit.slittrace import SlitTraceSet
 
@@ -53,7 +59,7 @@ def _traces(ntrace, nspec=4096, spacing=10.):
 
 
 def test_trace_overlay_culls_and_decimates():
-    from pypeit.display.overlays import TraceOverlay
+    from pypeit.display.viewer.overlays import TraceOverlay
     trc = _traces(20)
     overlay = TraceOverlay(trc, labels=[f'T{i}' for i in range(20)], max_vertices=50)
     # View a region including only some of the traces, and part of the rows
@@ -70,7 +76,7 @@ def test_trace_overlay_culls_and_decimates():
 
 
 def test_trace_overlay_level_of_detail():
-    from pypeit.display.overlays import TraceOverlay
+    from pypeit.display.viewer.overlays import TraceOverlay
     trc = _traces(300, spacing=7.)
     vwr = MockViewer((0., 0., 2200., 4096.), scale=0.2)
     overlay = TraceOverlay(trc, labels=[f'F{i}' for i in range(300)], fontsize=12., owner=vwr)
@@ -90,7 +96,7 @@ def test_trace_overlay_level_of_detail():
 
 
 def test_trace_overlay_declutter():
-    from pypeit.display.overlays import TraceOverlay
+    from pypeit.display.viewer.overlays import TraceOverlay
     # Traces 5 pixels apart; at a scale of 2, labels (fontsize 12) need
     # ~14.4 screen pixels, so only every other label is drawn
     trc = _traces(20, spacing=5.)
@@ -106,7 +112,7 @@ def test_trace_overlay_declutter():
 
 
 def test_trace_overlay_nearest():
-    from pypeit.display.overlays import TraceOverlay
+    from pypeit.display.viewer.overlays import TraceOverlay
     trc = _traces(10)
     overlay = TraceOverlay(trc, labels=[f'T{i}' for i in range(10)])
     vwr = MockViewer((0., 0., 200., 4096.), scale=1.)
@@ -121,7 +127,7 @@ def test_trace_overlay_nearest():
 
 
 def test_marker_overlay():
-    from pypeit.display.overlays import MarkerOverlay
+    from pypeit.display.viewer.overlays import MarkerOverlay
     rng = np.random.default_rng(42)
     x, y = rng.uniform(0, 1000, size=(2, 20000))
     overlay = MarkerOverlay(x, y, max_markers=1000)
@@ -141,24 +147,23 @@ def test_parse_detname(tmp_path):
     hdr = fits.Header()
     hdr['HIERARCH ALLSPEC2D_DETS'] = 'DET03,MSC01'
     fits.HDUList([fits.PrimaryHDU(header=hdr)]).writeto(ofile)
-    assert spec2d_data.get_detnames(ofile) == ['DET03', 'MSC01']
-    assert spec2d_data.parse_detname(ofile) == 'DET03'
-    assert spec2d_data.parse_detname(ofile, det=2) == 'DET02'
-    assert spec2d_data.parse_detname(ofile, det='2') == 'DET02'
-    assert spec2d_data.parse_detname(ofile, det='MSC01') == 'MSC01'
+    assert spec2d.get_detnames(ofile) == ['DET03', 'MSC01']
+    assert spec2d.parse_detname(ofile) == 'DET03'
+    assert spec2d.parse_detname(ofile, det=2) == 'DET02'
+    assert spec2d.parse_detname(ofile, det='2') == 'DET02'
+    assert spec2d.parse_detname(ofile, det='MSC01') == 'MSC01'
 
 
 def test_cuts():
     rng = np.random.default_rng(42)
     img = rng.normal(size=(200, 200))
     gpm = np.ones(img.shape, dtype=bool)
-    lo, hi = spec2d_data._cuts(img, gpm)
+    lo, hi = spec2d._cuts(img, gpm)
     assert -1.5 < lo < -0.5 and 3.5 < hi < 4.5
-    assert spec2d_data._cuts(img, np.zeros(img.shape, dtype=bool)) is None
+    assert spec2d._cuts(img, np.zeros(img.shape, dtype=bool)) is None
 
 
 def test_spec1d_channel_name(tmp_path):
-    from pypeit.display.display import spec1d_channel_name
     ofile = tmp_path / 'spec1d_b27.fits'
     # New file
     assert spec1d_channel_name(ofile, {'Image': None}) == 'spec1d_b27'
@@ -187,7 +192,7 @@ def test_spec2d_make_channel():
     shape = (100, 50)
     sciimg = rng.normal(size=shape) + 10.
     gpm = np.ones(shape, dtype=bool)
-    data = spec2d_data.Spec2DDisplay(file=None, detname='DET01', detnames=['DET01'],
+    data = spec2d.Spec2DDisplay(file=None, detname='DET01', detnames=['DET01'],
                                      prefix='A_', removetrace=True, sciimg=sciimg,
                                      skymodel=np.full(shape, 10.), objmodel=None,
                                      ivarmodel=np.ones(shape), img_gpm=gpm, model_gpm=gpm,
@@ -205,9 +210,22 @@ def test_spec2d_make_channel():
 
 
 def test_ginga_home(monkeypatch, tmp_path):
-    monkeypatch.setattr(viewer.Path, 'home', lambda: tmp_path)
-    assert viewer.get_ginga_home() == tmp_path / '.pypeit' / 'ginga', \
+    monkeypatch.setattr(app.Path, 'home', lambda: tmp_path)
+    assert app.get_ginga_home() == tmp_path / '.pypeit' / 'ginga', \
         'The ginga preferences should be with the other PypeIt settings of the user'
+
+
+def test_display_does_not_import_viewer():
+    # The reduction code imports pypeit.display.display, which must work without
+    # ginga's GUI modules (e.g., on a remote machine)
+    code = (
+        'import sys; from pypeit.display import display, remote; '
+        'print([m for m in sys.modules if m.startswith(("ginga.gw", "ginga.canvas", "qtpy", '
+        '"pypeit.display.viewer", "pypeit.display.views"))])'
+    )
+    result = subprocess.run([sys.executable, '-c', code], capture_output=True, text=True)
+    assert result.returncode == 0 and result.stdout.strip() == '[]', \
+        f'The viewer and the GUI modules should not be imported: {result.stdout}'
 
 
 def test_viewer_headless():
@@ -219,7 +237,7 @@ def test_viewer_headless():
     waveimg = np.tile(np.linspace(4000., 5000., 200)[:, None], (1, 100))
     left = np.column_stack([np.full(200, 10.), np.full(200, 50.)])
     right = left + 30.
-    pv = viewer.get_viewer()
+    pv = app.get_viewer()
     vwr, ch = display.show_image(img, chname='test', waveimg=waveimg, cuts=(-1., 1.), clear=True)
     assert vwr is pv, 'The viewer of this process should be used when it exists'
     display.show_slits(vwr, ch, left, right, slit_ids=np.array([1, 2]))
@@ -242,7 +260,7 @@ def test_viewer_headless():
 
 
 def test_continue_button():
-    pv = viewer.get_viewer()
+    pv = app.get_viewer()
     assert pv._continue_btn is not None, 'The viewer should have a Continue button'
     pv.set_waiting(['check the sky'])
     assert pv._continue_btn.get_widget().isEnabled(), \
@@ -255,7 +273,7 @@ def test_continue_button():
 
 
 def test_linked_groups():
-    pv = viewer.get_viewer()
+    pv = app.get_viewer()
     img = np.zeros((100, 50))
     for name in ['a1', 'a2', 'b1', 'b2']:
         display.show_image(img, chname=name, viewer=pv)
@@ -294,8 +312,8 @@ def test_record_and_replay(tmp_path):
     assert len(rec.ops) == 7, 'Each display call should be recorded'
 
     manifest = display.write_recorded(rec.ops, tmp_path)
-    pv = viewer.get_viewer()
-    chnames = display.replay_recorded(pv, manifest)
+    pv = app.get_viewer()
+    chnames = debug.replay_recorded(pv, manifest)
     assert chnames == ['rec1', 'rec2'], 'The recorded channels should be shown'
     canvas = pv.channel('rec1').fitsimage.get_canvas()
     # Left edges, right edges, slit IDs, mask IDs, traces, points, text, and
@@ -308,7 +326,7 @@ def test_record_and_replay(tmp_path):
 
 def test_viewer_round_trip(tmp_path):
     # Serve requests from the viewer of this process, as pypeit_ginga does
-    pv = viewer.get_viewer()
+    pv = app.get_viewer()
     plugin = pv.get_global_plugin('PypeItRemote')
     plugin.jobs.waiting_callback = pv.set_waiting
     sock = socket.socket()
@@ -360,11 +378,10 @@ def _record_display(monkeypatch, tmp_path, port, wait):
     # Displays are not sent while running under pytest
     monkeypatch.delenv('PYTEST_CURRENT_TEST')
     monkeypatch.setattr(remote, 'get_ports', lambda: [port])
-    monkeypatch.setattr(display, 'wait_for_user', lambda: wait)
+    monkeypatch.setattr(display, 'wait_for_user', lambda platform=None: wait)
     monkeypatch.setattr(display.tempfile, 'tempdir', str(tmp_path))
     rec = display.RecordingViewer()
     display.show_image(np.ones((40, 30)), chname='tmpfiles', clear=True, viewer=rec)
-    monkeypatch.setattr(display, '_recorder', rec)
     return rec
 
 
@@ -376,22 +393,22 @@ def test_no_files_without_viewer(tmp_path, monkeypatch):
     rec = _record_display(monkeypatch, tmp_path, port, False)
     written = []
     monkeypatch.setattr(display, 'write_recorded', lambda *args: written.append(args))
-    display._send_recorded()
+    display._send_recorded(rec)
     assert len(written) == 0, 'No files should be written if there is no viewer'
     assert not rec.pending, 'The displays that cannot be shown should be dropped'
 
 
 def test_files_deleted_while_waiting(tmp_path, monkeypatch):
-    pv = viewer.get_viewer()
+    pv = app.get_viewer()
     plugin = pv.get_global_plugin('PypeItRemote')
     plugin.jobs.waiting_callback = pv.set_waiting
     sock = socket.socket()
     sock.bind(('127.0.0.1', 0))
     sock.listen(4)
-    _record_display(monkeypatch, tmp_path, sock.getsockname()[1], True)
+    rec = _record_display(monkeypatch, tmp_path, sock.getsockname()[1], True)
     plugin.serve(sock)
     try:
-        thread = threading.Thread(target=display._send_recorded, daemon=True)
+        thread = threading.Thread(target=display._send_recorded, args=(rec,), daemon=True)
         thread.start()
         written = False
         for i in range(1000):
@@ -435,9 +452,6 @@ def test_spec1d_key_bindings_documented():
     # The bindings of the spec1d mode must be listed in the text shown by the
     # "Keys" button of Spec1dView (the docstring of Spec1DMode)
     import logging
-    # NOTE: Importing the overlays chooses ginga's widget toolkit, which must be
-    # done before importing ginga's plot modes.
-    from pypeit.display import overlays
     from pypeit.display.pypeit_modes import Spec1DMode, key_bindings_text
 
     class _Viewer:
@@ -491,7 +505,7 @@ def test_wave_rms_image():
 
 
 def test_slit_table_selection():
-    pv = viewer.get_viewer()
+    pv = app.get_viewer()
     # The plugin modules need the viewer (and its GUI toolkit) to exist
     import argparse
     display.show_image(np.zeros((200, 600)), chname='slit_table', viewer=pv)
@@ -500,11 +514,11 @@ def test_slit_table_selection():
     # Slits of different widths: 100 pixels centered at 100, 20 at 310
     left = np.column_stack([np.full(200, 50.), np.full(200, 300.)])
     right = left + np.array([100., 20.])
-    state = remote_handlers.ViewState('view_fits', argparse.Namespace(), '/a/file.fits')
-    state.chnames = ['slit_table']
-    state.slits = remote_handlers.SlitTable(left, right, slit_ids=[200, 1000])
+    view_state = state.ViewState('view_fits', argparse.Namespace(), '/a/file.fits')
+    view_state.chnames = ['slit_table']
+    view_state.slits = slits.SlitTable(left, right, slit_ids=[200, 1000])
     # Start the plugin as a display does
-    remote_handlers.finish_display(pv.shell, state, plugin_name='FileView', link=False)
+    state.finish_display(pv.shell, view_state, plugin_name='FileView', link=False)
     pv._update(0.05)
     plugin = ch.opmon.get_plugin('FileView')
     tv = plugin.w['slits'].get_widget()
@@ -540,7 +554,7 @@ def test_slit_table_selection():
 
 
 def test_panel_sizing():
-    pv = viewer.get_viewer()
+    pv = app.get_viewer()
     from qtpy import QtWidgets
     pane = pv.shell.ds.get_ws('right').get_widget()
     while not isinstance(pane.parentWidget(), QtWidgets.QSplitter):
@@ -561,7 +575,7 @@ def test_panel_sizing():
 
 
 def test_align_channels():
-    pv = viewer.get_viewer()
+    pv = app.get_viewer()
     pv.clear_all()
     for name in ['al_a1', 'al_a2', 'al_b1', 'al_b2']:
         display.show_image(np.zeros((100, 50)), chname=name, viewer=pv)
@@ -619,18 +633,18 @@ def test_chk_alignments(tmp_path):
     alignments.set_paths(str(tmp_path), 'A', '1', 'DET01')
     alignments.to_file()
 
-    pv = viewer.get_viewer()
+    pv = app.get_viewer()
     args = ChkAlignments.parse_args([str(alignments.get_path()), '--chname', 'my_align'])
-    job = remote_jobs.RemoteJob(1, 'chk_alignments', args)
-    remote_handlers.chk_alignments(pv.shell, args, job)
+    job = jobs.RemoteJob(1, 'chk_alignments', args)
+    calib.chk_alignments(pv.shell, args, job)
     pv._update(0.05)
     assert 'my_align' in pv.channel_names(), 'The image should be shown in the channel requested'
     ch = pv.channel('my_align')
     assert ch.fitsimage.get_image().get_data().shape == (nspec, nspat), \
         'The alignment image should be shown'
     overlays = [
-        overlay for state in pv.get_global_plugin('PypeItRemote').views
-        for overlay in state.overlays if 'my_align' in state.chnames
+        overlay for view in pv.get_global_plugin('PypeItRemote').views
+        for overlay in view.overlays if 'my_align' in view.chnames
     ]
     assert [overlay.name for overlay in overlays] == ['Alignment traces'], \
         'The alignment traces should be an overlay that can be hidden'

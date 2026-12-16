@@ -34,8 +34,7 @@ class QLViewer(scriptbase.ScriptBase):
         """
         Open the quicklook viewer and run it until its window is closed.
         """
-        from pypeit.display import display
-        from pypeit.display import viewer
+        from pypeit.display.viewer import app
 
         cls.init_log(args)
-        viewer.run_window(display.launch_qlview, title='PypeIt QuickLook')
+        app.run_window(app.launch_qlview, title='PypeIt QuickLook')

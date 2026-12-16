@@ -8,11 +8,6 @@ from pathlib import Path
 import socket
 import threading
 
-import ginga.toolkit
-# The PypeItRemote plugin module imports ginga widgets, so the GUI toolkit must
-# be selected first, as the ginga app does (see test_ginga_views.py).
-ginga.toolkit.use('qt')
-
 from astropy.io import fits
 import numpy as np
 import pytest
@@ -21,11 +16,14 @@ from pypeit import __version__
 from pypeit import log
 from pypeit import PypeItError
 from pypeit import slittrace
-from pypeit.display import pypeit_remote
-from pypeit.display import remote_handlers
-from pypeit.display import remote_jobs
 from pypeit.display import remote
-from pypeit.display import viewer
+from pypeit.display import views
+from pypeit.display.viewer import jobs
+from pypeit.display.viewer import slits
+from pypeit.display.viewer import state
+from pypeit.display.viewer.server import PypeItRemote
+from pypeit.display.views import calib
+from pypeit.display.views import spec1d
 from pypeit.scripts.ginga import PypeItGinga
 from pypeit.scripts.scriptbase import PypeItDisplayScript
 from pypeit.scripts.show_2dspec import Show2DSpec
@@ -81,9 +79,9 @@ def server():
 
     def start(handlers, threaded=False):
         # NOTE: Bypass the ginga plugin constructor, which needs a viewer
-        plugin = object.__new__(pypeit_remote.PypeItRemote)
+        plugin = object.__new__(PypeItRemote)
         plugin.logger = logging.getLogger('test_ginga_remote')
-        plugin.jobs = remote_jobs.JobManager(FakeShell(threaded=threaded), handlers,
+        plugin.jobs = jobs.JobManager(FakeShell(threaded=threaded), handlers,
                                              logger=plugin.logger)
         plugin.views = []
         plugin._server = None
@@ -115,7 +113,7 @@ def test_submit_runs_handler():
         received['fv'] = fv
 
     fv = FakeShell()
-    manager = remote_jobs.JobManager(fv, {'show': handler})
+    manager = jobs.JobManager(fv, {'show': handler})
     status = manager.submit('show', dict(file='/a/b.fits', det=None), __version__)
     assert status['state'] == 'done', 'A handler that returns normally should finish the job'
     assert status['warnings'] == [], 'Matching versions should not produce a warning'
@@ -129,7 +127,7 @@ def test_submit_runs_handler():
 
 
 def test_submit_unknown_command():
-    manager = remote_jobs.JobManager(FakeShell(), {'show': lambda fv, args, job: None})
+    manager = jobs.JobManager(FakeShell(), {'show': lambda fv, args, job: None})
     status = manager.submit('nope', {}, __version__)
     assert status['state'] == 'error', 'An unknown command should be an error'
     assert 'nope' in status['message'] and 'show' in status['message'], \
@@ -137,7 +135,7 @@ def test_submit_unknown_command():
 
 
 def test_submit_bad_args():
-    manager = remote_jobs.JobManager(FakeShell(), {'show': lambda fv, args, job: None})
+    manager = jobs.JobManager(FakeShell(), {'show': lambda fv, args, job: None})
     status = manager.submit('show', None, __version__)
     assert status['state'] == 'error', 'Arguments that are not a dictionary should be an error'
 
@@ -149,7 +147,7 @@ def test_handler_errors():
     def other_error(fv, args, job):
         raise ValueError('bad value')
 
-    manager = remote_jobs.JobManager(
+    manager = jobs.JobManager(
         FakeShell(), {'a': pypeit_error, 'b': other_error}, logger=logging.getLogger('quiet')
     )
     status = manager.submit('a', {}, __version__)
@@ -162,7 +160,7 @@ def test_handler_errors():
 
 
 def test_version_mismatch_warning():
-    manager = remote_jobs.JobManager(FakeShell(), {'show': lambda fv, args, job: None})
+    manager = jobs.JobManager(FakeShell(), {'show': lambda fv, args, job: None})
     status = manager.submit('show', {}, '0.0.0')
     assert status['state'] == 'done', 'A version mismatch should not stop the command'
     assert len(status['warnings']) == 1 and '0.0.0' in status['warnings'][0], \
@@ -174,11 +172,11 @@ def test_log_warnings_are_collected():
         log.warning('slit file missing')
         log.info('just information')
 
-    manager = remote_jobs.JobManager(FakeShell(), {'show': handler})
+    manager = jobs.JobManager(FakeShell(), {'show': handler})
     status = manager.submit('show', {}, __version__)
     assert status['warnings'] == ['slit file missing'], \
         'Warnings logged by the job thread, and only warnings, should be reported'
-    assert all(not isinstance(h, remote_jobs._JobLogHandler) for h in log.handlers), \
+    assert all(not isinstance(h, jobs._JobLogHandler) for h in log.handlers), \
         'The job log handler should be removed when the job finishes'
 
 
@@ -193,7 +191,7 @@ def _slow_manager():
         job.check_cancel()
 
     fv = FakeShell(threaded=True)
-    manager = remote_jobs.JobManager(fv, {'slow': slow, 'fast': lambda fv, args, job: None})
+    manager = jobs.JobManager(fv, {'slow': slow, 'fast': lambda fv, args, job: None})
     return manager, fv, started, release
 
 
@@ -229,14 +227,14 @@ def test_cancel():
         job.cancel()
         job.check_cancel()
 
-    manager = remote_jobs.JobManager(FakeShell(), {'show': handler})
+    manager = jobs.JobManager(FakeShell(), {'show': handler})
     status = manager.submit('show', {}, __version__)
     assert status['state'] == 'cancelled', 'check_cancel() should stop a cancelled job'
     assert manager.cancel(999)['state'] == 'error', 'Cancelling an unknown job should be an error'
 
 
 def test_old_jobs_are_forgotten():
-    manager = remote_jobs.JobManager(
+    manager = jobs.JobManager(
         FakeShell(), {'show': lambda fv, args, job: None}, max_jobs=5
     )
     ids = [manager.submit('show', {}, __version__)['id'] for i in range(12)]
@@ -250,7 +248,7 @@ def test_waiting_jobs():
         job.wait_for_user(message='check the sky')
 
     reported = []
-    manager = remote_jobs.JobManager(FakeShell(), {'debug': handler,
+    manager = jobs.JobManager(FakeShell(), {'debug': handler,
                                                    'show': lambda fv, args, job: None})
     manager.waiting_callback = reported.append
     status = manager.submit('debug', {}, __version__, replace=False)
@@ -277,7 +275,7 @@ def test_notify_shows_error_in_ginga():
         raise PypeItError('cannot read')
 
     fv = FakeShell()
-    manager = remote_jobs.JobManager(fv, {'show': handler})
+    manager = jobs.JobManager(fv, {'show': handler})
     manager.submit('show', {}, __version__)
     assert fv.errors == [], 'Errors of commands from a script should only go to the script'
     manager.submit('show', {}, __version__, notify=True)
@@ -376,7 +374,7 @@ def test_display_scripts():
     assert 'pypeit_scriptbase' not in scripts, 'The base classes are not scripts'
     display_scripts = [c for c in scripts.values() if issubclass(c, PypeItDisplayScript)]
     # Each command, except for the displays of the reduction code, has a script
-    commands = {f'pypeit_{command}' for command in remote_handlers.get_handlers()}
+    commands = {f'pypeit_{command}' for command in views.get_handlers()}
     assert {c.name() for c in display_scripts} == commands - {'pypeit_debug'}, \
         'All the scripts that send displays to the viewer should share the same options'
     for script in display_scripts:
@@ -399,23 +397,23 @@ def test_open_server(server, monkeypatch):
     other.ping = _other_user
     free = _free_port()
     monkeypatch.setattr(remote, 'get_ports', lambda: [other_port, free])
-    sock = viewer._open_server()
+    sock = remote.open_server()
     assert sock.getsockname()[1] == free, \
         'A new viewer should use the first port that is not used'
     sock.close()
     with pytest.raises(PypeItError, match='another program'):
-        viewer._open_server(port=other_port)
+        remote.open_server(port=other_port)
     monkeypatch.setattr(remote, 'get_ports', lambda: [other_port])
     with pytest.raises(PypeItError, match='all used'):
-        viewer._open_server()
+        remote.open_server()
 
     _, port = server({})
     monkeypatch.setattr(remote, 'get_ports', lambda: [free, port])
     with pytest.raises(PypeItError, match='already running'):
-        viewer._open_server()
+        remote.open_server()
     with pytest.raises(PypeItError, match='already running'):
-        viewer._open_server(port=port)
-    sock = viewer._open_server(port=free)
+        remote.open_server(port=port)
+    sock = remote.open_server(port=free)
     assert sock.getsockname()[1] == free, 'A second viewer should be allowed with a given port'
     sock.close()
 
@@ -486,7 +484,7 @@ def test_send_command_waits_for_continue(server):
 
 
 def test_handlers_are_registered():
-    handlers = remote_handlers.get_handlers()
+    handlers = views.get_handlers()
     for command in ['show_1dspec', 'show_2dspec', 'show_calib', 'chk_alignments', 'chk_edges',
                     'chk_flats', 'chk_tilts', 'view_fits', 'show_pixflat', 'chk_scattlight', 'debug']:
         assert command in handlers, f'{command} should have a handler'
@@ -506,20 +504,20 @@ def test_spec1d_extension(tmp_path):
         hdu.header['NAME'] = name
         hdus.append(hdu)
     fits.HDUList(hdus).writeto(ofile)
-    assert remote_handlers.spec1d_extension(ofile) == 0, \
+    assert spec1d.spec1d_extension(ofile) == 0, \
         'The default extension 1 should select the first spectrum'
-    assert remote_handlers.spec1d_extension(ofile, obj='SPAT0100-SLIT0001-DET01') == 0, \
+    assert spec1d.spec1d_extension(ofile, obj='SPAT0100-SLIT0001-DET01') == 0, \
         'A spectrum should be selectable by name'
-    assert remote_handlers.spec1d_extension(ofile, exten=2, extract='BOX') == 1, \
+    assert spec1d.spec1d_extension(ofile, exten=2, extract='BOX') == 1, \
         'A spectrum should be selectable by 1-based extension number'
     with pytest.raises(PypeItError, match='2 spectra'):
-        remote_handlers.spec1d_extension(ofile, exten=3)
+        spec1d.spec1d_extension(ofile, exten=3)
     with pytest.raises(PypeItError, match='2 spectra'):
-        remote_handlers.spec1d_extension(ofile, exten=0)
+        spec1d.spec1d_extension(ofile, exten=0)
     with pytest.raises(PypeItError, match='--list'):
-        remote_handlers.spec1d_extension(ofile, obj='nope')
+        spec1d.spec1d_extension(ofile, obj='nope')
     with pytest.raises(PypeItError, match='BOX'):
-        remote_handlers.spec1d_extension(ofile, exten=2)
+        spec1d.spec1d_extension(ofile, exten=2)
 
 
 def test_find_slits_file(tmp_path):
@@ -528,24 +526,24 @@ def test_find_slits_file(tmp_path):
     moved = tmp_path / 'moved'
     recorded.mkdir()
     moved.mkdir()
-    assert remote_handlers.find_slits_file('A_0_DET01', str(recorded), moved) is None, \
+    assert slits.find_slits_file('A_0_DET01', str(recorded), moved) is None, \
         'No slits file should be found when none exists'
     (moved / name).touch()
-    assert remote_handlers.find_slits_file('A_0_DET01', str(recorded), moved) == moved / name, \
+    assert slits.find_slits_file('A_0_DET01', str(recorded), moved) == moved / name, \
         'The slits file next to the calibration file should be found if the recorded one is ' \
         'missing'
     (recorded / name).touch()
-    assert remote_handlers.find_slits_file('A_0_DET01', str(recorded), moved) \
+    assert slits.find_slits_file('A_0_DET01', str(recorded), moved) \
                 == recorded / name, 'The slits file in the recorded directory should come first'
-    assert remote_handlers.find_slits_file(None, str(recorded), moved) is None, \
+    assert slits.find_slits_file(None, str(recorded), moved) is None, \
         'Without a calibration key, no slits file can be found'
 
 
 def test_read_slits_unreadable(tmp_path):
     bad = tmp_path / 'Slits_A_0_DET01.fits.gz'
     bad.write_text('not a fits file')
-    assert remote_handlers.read_slits(None) is None, 'No file should give no slits'
-    assert remote_handlers.read_slits(bad) is None, \
+    assert slits.read_slits(None) is None, 'No file should give no slits'
+    assert slits.read_slits(bad) is None, \
         'An unreadable slits file should give no slits rather than an error'
 
 
@@ -554,16 +552,16 @@ def test_read_calib_image(tmp_path):
     ofile = tmp_path / 'Arc_A_0_DET01.fits'
     img = np.arange(12, dtype=float).reshape(3,4)
     fits.HDUList([fits.PrimaryHDU(), fits.ImageHDU(data=img, name='SOMETHING')]).writeto(ofile)
-    assert remote_handlers.calib_class(ofile) is None, \
+    assert calib.calib_class(ofile) is None, \
         'A file that is not a PypeIt calibration has no calibration class'
-    calib = remote_handlers.read_calib_image(ofile)
-    assert np.array_equal(calib['image'], img), 'The first image extension should be read'
-    assert calib['ivar'] is None and calib['calib_key'] is None, \
+    calib_image = calib.read_calib_image(ofile)
+    assert np.array_equal(calib_image['image'], img), 'The first image extension should be read'
+    assert calib_image['ivar'] is None and calib_image['calib_key'] is None, \
         'Nothing else is known about a file that is not a PypeIt calibration'
     empty = tmp_path / 'empty.fits'
     fits.HDUList([fits.PrimaryHDU()]).writeto(empty)
     with pytest.raises(PypeItError, match='no image'):
-        remote_handlers.read_calib_image(empty)
+        calib.read_calib_image(empty)
 
 
 def test_calib_class(tmp_path):
@@ -574,19 +572,19 @@ def test_calib_class(tmp_path):
         hdus.append(hdu)
     edges = tmp_path / 'Edges_A_0_DET01.fits'
     fits.HDUList([fits.PrimaryHDU()] + hdus).writeto(edges)
-    assert remote_handlers.calib_class(edges) == 'EdgeTraceSet', \
+    assert calib.calib_class(edges) == 'EdgeTraceSet', \
         'An Edges file should be identified even though it starts with its TraceImage'
     args = argparse.Namespace(file=str(edges), try_old=False, clear=True)
     with pytest.raises(PypeItError, match='Use pypeit_chk_edges'):
         # The file is rejected before the viewer is used
-        remote_handlers.show_calib(None, args, None)
+        calib.show_calib(None, args, None)
     arc = tmp_path / 'Arc_A_0_DET01.fits'
     hdu = fits.ImageHDU(data=np.zeros((3,4)), name='ARC_IMAGE')
     hdu.header['DMODCLS'] = 'ArcImage'
     other = fits.ImageHDU(data=np.zeros((3,4)), name='ARC_FULLMASK')
     other.header['DMODCLS'] = 'ImageBitMaskArray'
     fits.HDUList([fits.PrimaryHDU(), hdu, other]).writeto(arc)
-    assert remote_handlers.calib_class(arc) == 'ArcImage', \
+    assert calib.calib_class(arc) == 'ArcImage', \
         'A single-image calibration should be identified by its first extension'
 
 
@@ -613,23 +611,23 @@ def test_channel_suffix():
     fv = FakeChannels(['sciimg-DET01', 'skysub-DET01', 'sciimg-DET01 (2)'])
     clear = argparse.Namespace(clear=True)
     keep = argparse.Namespace(clear=False)
-    assert remote_handlers.channel_suffix(fv, clear, 'show_2dspec', '/a.fits', names) == '', \
+    assert state.channel_suffix(fv, clear, 'show_2dspec', '/a.fits', names) == '', \
         'Without --no_clear, the channels are replaced'
-    assert remote_handlers.channel_suffix(fv, keep, 'show_2dspec', '/a.fits', names) == ' (3)', \
+    assert state.channel_suffix(fv, keep, 'show_2dspec', '/a.fits', names) == ' (3)', \
         'With --no_clear, channel names in use should get the first unused suffix'
-    assert remote_handlers.channel_suffix(fv, keep, 'show_2dspec', '/a.fits',
+    assert state.channel_suffix(fv, keep, 'show_2dspec', '/a.fits',
                                           ['resid-DET01']) == '', \
         'With --no_clear, names not in use should not get a suffix'
     replace = argparse.Namespace(clear=False, replace_channels=names, channel_suffix=' (2)')
-    assert remote_handlers.channel_suffix(fv, replace, 'show_2dspec', '/a.fits', names) \
+    assert state.channel_suffix(fv, replace, 'show_2dspec', '/a.fits', names) \
                 == ' (2)', 'A view plugin re-running its command should keep its suffix'
 
-    state = remote_handlers.ViewState('show_2dspec', keep, '/a.fits')
-    state.chnames = list(names)
-    fv.views.append(state)
-    assert remote_handlers.channel_suffix(fv, keep, 'show_2dspec', '/a.fits', names) == '', \
+    view_state = state.ViewState('show_2dspec', keep, '/a.fits')
+    view_state.chnames = list(names)
+    fv.views.append(view_state)
+    assert state.channel_suffix(fv, keep, 'show_2dspec', '/a.fits', names) == '', \
         'Showing the same file again with --no_clear should reuse its channels'
-    assert remote_handlers.channel_suffix(fv, keep, 'show_2dspec', '/b.fits', names) == ' (3)', \
+    assert state.channel_suffix(fv, keep, 'show_2dspec', '/b.fits', names) == ' (3)', \
         'Showing another file with --no_clear should not reuse the channels'
 
 
@@ -637,7 +635,7 @@ def test_slit_table():
     nspec = 100
     left = np.column_stack([np.full(nspec, 10.), np.linspace(50., 60., nspec)])
     right = left + 20.
-    table = remote_handlers.SlitTable(left, right, slit_ids=[20, 20], maskdef_ids=[5],
+    table = slits.SlitTable(left, right, slit_ids=[20, 20], maskdef_ids=[5],
                                       id_name='Order')
     rows = table.rows()
     assert [r['index'] for r in rows] == [0, 1], \

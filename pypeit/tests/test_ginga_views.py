@@ -3,16 +3,16 @@ Tests for the PypeIt ginga view plugins, without a running viewer.
 """
 import argparse
 
-import ginga.toolkit
-# The ginga app selects its GUI toolkit before any ginga widgets are imported;
-# do the same here (see test_qlview_spectrographs.py).
-ginga.toolkit.use('qt')
-
 import numpy as np
 import pytest
 
-from pypeit.display import remote_handlers
-views = pytest.importorskip('pypeit.display.views')
+from pypeit.display.viewer import state
+from pypeit.display.viewer.panel import FileView, slit_zoom
+from pypeit.display.views.calib import CalibView
+from pypeit.display.views.edges import EdgesView
+from pypeit.display.views.flats import FlatsView
+from pypeit.display.views.spec2d import Spec2dView
+from pypeit.display.views.tilts import TiltsView
 
 
 class FakeWidget:
@@ -30,7 +30,7 @@ class FakeWidget:
 def _plugin(cls, args, options=None):
     # Bypass the ginga plugin constructor, which needs a running viewer
     plugin = object.__new__(cls)
-    plugin.state = remote_handlers.ViewState('cmd', args, '/a/file.fits')
+    plugin.state = state.ViewState('cmd', args, '/a/file.fits')
     plugin.state.options = {} if options is None else options
     plugin.w = {}
     return plugin
@@ -50,7 +50,7 @@ def _channel_boxes(states, mask):
 
 
 def test_spec2d_options():
-    plugin = _plugin(views.Spec2dView, _spec2d_args(),
+    plugin = _plugin(Spec2dView, _spec2d_args(),
                      options=dict(detname='DET01', detectors=['DET01', 'MSC02']))
     plugin.w['det'] = FakeWidget(index=1)
     plugin.w['channels'] = _channel_boxes((True, False, False, True), True)
@@ -73,7 +73,7 @@ def test_spec2d_options():
 
 
 def test_flats_options():
-    plugin = _plugin(views.FlatsView, argparse.Namespace(type='all'))
+    plugin = _plugin(FlatsView, argparse.Namespace(type='all'))
     plugin.w['type'] = FakeWidget(index=2)
     assert plugin.options_args(argparse.Namespace(type='all')).type == 'illum', \
         'The selected flat type should be used'
@@ -81,16 +81,16 @@ def test_flats_options():
 
 def test_slit_zoom():
     window = (900, 600)
-    scale = views.slit_zoom(60., window, (False, False, False), 0.)
+    scale = slit_zoom(60., window, (False, False, False), 0.)
     assert np.isclose(scale, 900 / 180.), \
         'Without rotation, the slit should fill a third of the window width'
-    scale = views.slit_zoom(60., window, (False, False, True), 0.)
+    scale = slit_zoom(60., window, (False, False, True), 0.)
     assert np.isclose(scale, 600 / 180.), \
         'With the axes swapped, the slit should fill a third of the window height'
-    scale = views.slit_zoom(60., window, (True, True, False), 90.)
+    scale = slit_zoom(60., window, (True, True, False), 90.)
     assert np.isclose(scale, 600 / 180.), \
         'Rotated by 90 deg, the slit should fill a third of the window height'
-    scale = views.slit_zoom(1., window, (False, False, False), 0.)
+    scale = slit_zoom(1., window, (False, False, False), 0.)
     assert scale == 8., 'The zoom should be limited for narrow slits'
 
 
@@ -100,8 +100,8 @@ class FakeShell:
         self.text = text
 
 
-@pytest.mark.parametrize('cls', [views.Spec2dView, views.EdgesView, views.FlatsView,
-                                 views.CalibView, views.TiltsView, views.FileView])
+@pytest.mark.parametrize('cls', [Spec2dView, EdgesView, FlatsView,
+                                 CalibView, TiltsView, FileView])
 def test_help_is_unique_rst(cls):
     plugin = object.__new__(cls)
     plugin.fv = FakeShell()
@@ -133,7 +133,7 @@ def test_current_args(tmp_path):
     other = tmp_path / 'Edges_B_0_DET01.fits.gz'
     shown.touch()
     other.touch()
-    plugin = _plugin(views.EdgesView, argparse.Namespace(trace_file=str(shown), try_old=False))
+    plugin = _plugin(EdgesView, argparse.Namespace(trace_file=str(shown), try_old=False))
     plugin.state.path = str(shown)
     plugin.fv = FakeErrors()
     plugin.w['file'] = FakeEntry(str(shown))

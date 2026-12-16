@@ -10,7 +10,7 @@ The PypeIt scripts (e.g., ``pypeit_show_2dspec``) and the debugging displays
 of the reduction code do not display anything themselves: they send a small
 request to the viewer on a local port (see :mod:`pypeit.display.remote`),
 which reads the files and shows them.  Requests are handled by the hidden
-``PypeItRemote`` plugin (:mod:`pypeit.display.pypeit_remote`).
+``PypeItRemote`` plugin (:mod:`pypeit.display.viewer.server`).
 
 Debugging displays pause the reduction until the user presses **Continue**
 (at the bottom right of the window) or Ctrl+Return (Cmd+Return on macOS) in
@@ -25,18 +25,22 @@ then draw in that viewer directly.
 import argparse
 import atexit
 import contextlib
-import os
-import socket
 import sys
 import threading
 import time
 from pathlib import Path
 
+from ginga.gw import Widgets
+from ginga.qtw.QtHelp import QtCore, QShortcut
+from ginga.rv.main import ReferenceViewer, default_layout, plugins
+from qtpy import QtWidgets
+from qtpy.QtGui import QGuiApplication, QKeySequence
+
 from pypeit import log
 from pypeit import PypeItError
-from pypeit.display import remote
-
-_viewer = None
+from pypeit.display import display
+from pypeit.display import pypeit_plugin_specs
+from pypeit.display.viewer.shell import GingaShellViewer
 
 
 def get_ginga_home():
@@ -54,33 +58,16 @@ def get_ginga_home():
     return Path.home() / '.pypeit' / 'ginga'
 
 
-def wait_for_user():
+class _ExistingApplication(QtWidgets.QApplication):
     """
-    Check if displays should wait for the user to press **Continue**.
-
-    Displays do not wait when nobody can press it:
-
-        - when running under ``pytest``, or
-
-        - when Qt runs without a display (the ``offscreen`` or ``minimal``
-          Qt platforms; e.g., with ``QT_QPA_PLATFORM=offscreen``).
-
-    Returns
-    -------
-    :obj:`bool`
-        True if displays should wait for the user.
+    Stand-in for ``QApplication`` that returns the existing instance instead of
+    creating a new one; see :func:`_reuse_qapplication`.
     """
-    if 'PYTEST_CURRENT_TEST' in os.environ:
-        return False
-    platform = os.environ.get('QT_QPA_PLATFORM', '')
-    try:
-        from qtpy.QtGui import QGuiApplication
-        app = QGuiApplication.instance()
-        if app is not None:
-            platform = app.platformName()
-    except Exception:
-        pass
-    return platform.split(':')[0] not in ['offscreen', 'minimal']
+    def __new__(cls, *args, **kwargs):
+        """
+        Return the existing Qt application.
+        """
+        return QtWidgets.QApplication.instance()
 
 
 @contextlib.contextmanager
@@ -94,26 +81,45 @@ def _reuse_qapplication():
     ``QApplication`` class with a subclass that returns the existing instance,
     while the viewer is being built.
     """
-    try:
-        from qtpy import QtWidgets
-    except ImportError:
-        yield
-        return
-    existing = QtWidgets.QApplication.instance()
-    if existing is None:
+    if QtWidgets.QApplication.instance() is None:
         yield
         return
     real = QtWidgets.QApplication
-
-    class _ExistingApplication(real):
-        def __new__(cls, *args, **kwargs):
-            return existing
-
     QtWidgets.QApplication = _ExistingApplication
     try:
         yield
     finally:
         QtWidgets.QApplication = real
+
+
+class _ReferenceViewer(ReferenceViewer):
+    """
+    The ginga reference viewer, with the changes needed by PypeIt.
+    """
+    def setup(self):
+        """
+        Set up the viewer without ginga's HTTP server, which is not needed.
+        """
+        self.settings.set(http_server=False)
+        return super().setup()
+
+    def process_args(self, args):
+        """
+        Process the ginga options, and never show ginga's splash (banner)
+        dialog, which the user must close before using the viewer.
+        """
+        # NOTE: ginga (at least up to 7.6.0) sets showBanner to the value of
+        # its --nosplash option, i.e., --nosplash *shows* the banner.  Set it
+        # here, after the options are applied.
+        self.settings.set(showBanner=False)
+        return super().process_args(args)
+
+    def run(self):
+        """
+        Do not enter ginga's own (blocking) event loop or call ``sys.exit``
+        when it ends; PypeIt drives the loop.
+        """
+        pass
 
 
 def get_viewer():
@@ -125,122 +131,12 @@ def get_viewer():
     :class:`PypeItViewer`
         The viewer.
     """
-    global _viewer
-    if _viewer is None or _viewer.closed:
-        _viewer = PypeItViewer()
-    return _viewer
+    if not display.viewer_exists():
+        display.set_viewer(PypeItViewer())
+    return display.current_viewer()
 
 
-def viewer_exists():
-    """
-    Check if a PypeIt viewer has already been created in this process.
-
-    Returns
-    -------
-    :obj:`bool`
-        True if the viewer exists and has not been shut down.
-    """
-    return _viewer is not None and not _viewer.closed
-
-
-def show(block=True, message=None):
-    """
-    Show the PypeIt viewer of this process and, by default, wait for the user.
-
-    This is a convenience wrapper for :meth:`PypeItViewer.show` that does
-    nothing if no viewer has been created in this process.
-
-    Parameters
-    ----------
-    block : :obj:`bool`, optional
-        If True, run the ginga event loop until the user presses
-        **Continue**.  If False, only process pending GUI events and return.
-    message : :obj:`str`, optional
-        Message shown in the window title while waiting.
-    """
-    if not viewer_exists():
-        return
-    _viewer.show(block=block, message=message)
-
-
-def wrap_shell(fv):
-    """
-    Return the viewer wrapper for a ginga shell.
-
-    Parameters
-    ----------
-    fv : ``ginga.rv.Control.GingaShell``
-        The ginga reference viewer shell.
-
-    Returns
-    -------
-    :class:`GingaShellViewer`
-        The PypeIt viewer of this process if ``fv`` is its shell, otherwise a
-        new wrapper for ``fv``.
-    """
-    if viewer_exists() and _viewer.shell is fv:
-        return _viewer
-    return GingaShellViewer(fv)
-
-
-def _open_server(port=None):
-    """
-    Open the socket on which the PypeIt viewer listens.
-
-    Parameters
-    ----------
-    port : :obj:`int`, optional
-        Local port to listen on.  If None, use the first free port in
-        :func:`~pypeit.display.remote.get_ports`.
-
-    Returns
-    -------
-    :class:`socket.socket`
-        The listening socket.
-
-    Raises
-    ------
-    :class:`~pypeit.PypeItError`
-        Raised if ``port`` is already used or, if ``port`` is None, if this
-        user already runs a PypeIt viewer or no port is free.
-    """
-    if port is None:
-        running, reply = remote.find_viewer()
-        if running is not None:
-            raise PypeItError(f'A PypeIt viewer (process {reply.get("pid")}) is already running '
-                              f'on port {running}.  Use --port to open another one.')
-    ports = remote.get_ports() if port is None else [port]
-    for _port in ports:
-        server = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
-        # NOTE: Allow binding to the port as soon as a previous viewer has
-        # closed it (i.e., while the closed connection is in the TIME_WAIT
-        # state).  On Linux and macOS, this does not allow two viewers to
-        # listen on the same port.
-        if sys.platform != 'win32':
-            server.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-        try:
-            server.bind(('127.0.0.1', _port))
-            server.listen(16)
-            return server
-        except OSError:
-            server.close()
-        # The port is used, possibly by a viewer of this user that started
-        # since the search above
-        try:
-            reply = remote.ping(_port)
-        except PypeItError:
-            continue
-        if reply is not None and remote.is_own_viewer(reply):
-            raise PypeItError(f'A PypeIt viewer (process {reply.get("pid")}) is already running '
-                              f'on port {_port}.  Use --port to open another one.')
-    if port is None:
-        raise PypeItError(f'Ports {ports[0]} to {ports[-1]} are all used by other programs; use '
-                          '--port to choose another port.')
-    raise PypeItError(f'Port {port} is used by another program (or user); use --port to choose '
-                      'another port.')
-
-
-def run_server(port=None):
+def run_server(sock):
     """
     Run the PypeIt viewer and serve the requests of the PypeIt scripts until
     its window is closed.
@@ -249,32 +145,20 @@ def run_server(port=None):
 
     Parameters
     ----------
-    port : :obj:`int`, optional
-        Local port to listen on.  If None, use the first free port in
-        :func:`~pypeit.display.remote.get_ports`; this is only allowed if this
-        user does not already run a PypeIt viewer.
-
-    Raises
-    ------
-    :class:`~pypeit.PypeItError`
-        Raised if the viewer cannot listen on the port; see
-        :func:`_open_server`.
+    sock : :class:`socket.socket`
+        The socket on which the viewer listens; see
+        :func:`~pypeit.display.remote.open_server`.
     """
-    # Bind the port *before* building the viewer, so that a second viewer
-    # never opens a window.
-    server = _open_server(port=port)
-
-    global _viewer
-    _viewer = PypeItViewer(standalone=True)
+    viewer = PypeItViewer(standalone=True)
+    display.set_viewer(viewer)
     try:
-        plugin = _viewer.get_global_plugin('PypeItRemote')
-        plugin.jobs.waiting_callback = _viewer.set_waiting
-        plugin.serve(server)
-        log.info(f'PypeIt viewer listening on port {server.getsockname()[1]}.')
-        _viewer.run_forever()
+        plugin = viewer.get_global_plugin('PypeItRemote')
+        plugin.jobs.waiting_callback = viewer.set_waiting
+        plugin.serve(sock)
+        log.info(f'PypeIt viewer listening on port {sock.getsockname()[1]}.')
+        viewer.run_forever()
     finally:
-        _viewer.shutdown()
-
+        viewer.shutdown()
 
 
 def run_window(start, title=None):
@@ -290,259 +174,55 @@ def run_window(start, title=None):
     ----------
     start : callable
         Function called with the viewer, once it is built, to set up what it
-        shows (e.g., :func:`~pypeit.display.display.launch_qlview`).
+        shows (e.g., :func:`launch_qlview`).
     title : :obj:`str`, optional
         Title of the window.  If None, the default title is used.
     """
-    global _viewer
-    _viewer = PypeItViewer(standalone=True)
+    viewer = PypeItViewer(standalone=True)
+    display.set_viewer(viewer)
     try:
         if title is not None:
-            _viewer.title = title
-            _viewer._set_title()
-        start(_viewer)
-        _viewer.run_forever()
+            viewer.title = title
+            viewer._set_title()
+        start(viewer)
+        viewer.run_forever()
     finally:
-        _viewer.shutdown()
+        viewer.shutdown()
 
-class GingaShellViewer:
+
+def launch_qlview(viewer=None):
     """
-    Thin wrapper around a ginga reference-viewer shell used by the PypeIt
-    display functions (see :mod:`pypeit.display.display`).
+    Open the PypeIt quicklook viewer (QLView) in the PypeIt ginga viewer.
 
-    The wrapper can be used with any ginga shell, including that of a
-    standalone ginga that has loaded the PypeIt plugins.  PypeIt's own
-    viewer is :class:`PypeItViewer`.
+    Opens the QLView local plugin on a dedicated ``"QuickLook"`` channel.
+    QLView is self-contained: it provides its own raw-data and
+    calibration file browsers and drives the ``pypeit_ql`` reduction
+    pipeline from within the viewer.  If QLView is already open in the
+    viewer, its channel is brought to the front.
+
+    Configuration (initial paths, instrument, reduction backend, file
+    filters, etc.) is read from ``~/.pypeit/quicklook.cfg`` at plugin start-up.
+    See ``pypeit_qlview --help`` and the QLView plugin documentation for
+    details.
+
+    Must be called on the GUI thread of the viewer; ``pypeit_qlview`` calls
+    it in a viewer of its own (see :func:`run_window`).
 
     Parameters
     ----------
-    shell : ``ginga.rv.Control.GingaShell``
-        The ginga reference-viewer shell.
+    viewer : :class:`~pypeit.display.viewer.shell.GingaShellViewer`, optional
+        Viewer to use.  If None, use the PypeIt viewer of this process (see
+        :func:`get_viewer`).
     """
-    def __init__(self, shell):
-        self.shell = shell
-        #: Set when something has been displayed but not yet shown; see
-        #: :meth:`PypeItViewer.show`.
-        self.pending = False
-        self.dc = None
-        # Channels already fit to the window; see fit_channels
-        self._fit_channels = set()
+    if viewer is None:
+        viewer = get_viewer()
+    shell = viewer.shell
 
-    def _update(self, duration=0.):
-        """Process pending GUI events; nothing to do in the base class."""
-        pass
-
-    def fit_channels(self, chnames=None, fit=True):
-        """
-        Fit the images of channels to the window.
-
-        Images loaded before the window has its final size are not fit to the
-        window, so this should be done once the window is shown.  Each
-        channel is fit only once, so that the pan and zoom chosen by the user
-        are kept.  Channels with linked pan and zoom (see
-        :meth:`set_wcs_match`) are fit together.
-
-        Parameters
-        ----------
-        chnames : :obj:`list`, optional
-            Names of the channels to fit.  If None, fit all channels that have
-            not been fit before.
-        fit : :obj:`bool`, optional
-            If False, only record that the channels do not need to be fit
-            (e.g., because they were linked to channels already shown).
-        """
-        names = [name for name in (self.channel_names() if chnames is None else chnames)
-                    if name not in self._fit_channels]
-        if len(names) == 0:
-            return
-        if not fit:
-            self._fit_channels.update(names)
-            return
-        self._update(0.05)
-        fitted = []
-        for name in names:
-            if not self.shell.has_channel(name):
-                continue
-            fi = self.channel(name).fitsimage
-            self._fit_channels.add(name)
-            # Fitting one of a set of linked channels fits all of them
-            scale = fi.get_settings().group['scale']
-            if fi.get_image() is None or any(scale is s for s in fitted):
-                continue
-            fi.zoom_fit()
-            fitted.append(scale)
-
-    # ------------------------------------------------------------------
-    # Channels and plugins
-
-    def canvas_types(self):
-        """
-        Return the ginga canvas types (see ``ginga.canvas.CanvasObject``).
-
-        Returns
-        -------
-        ``ginga.misc.Bunch.Bunch``
-            The canvas types; e.g., ``dc.Path``, ``dc.Text``.
-        """
-        if self.dc is None:
-            from ginga.canvas.CanvasObject import get_canvas_types
-            self.dc = get_canvas_types()
-        return self.dc
-
-    def channel(self, chname):
-        """
-        Return a ginga channel, creating it if it does not exist.
-
-        Parameters
-        ----------
-        chname : :obj:`str`
-            Channel name.
-
-        Returns
-        -------
-        ``ginga.rv.Channel.Channel``
-            The channel.
-        """
-        return self.shell.get_channel_on_demand(chname)
-
-    def channel_names(self):
-        """
-        Return the names of the existing channels.
-
-        Returns
-        -------
-        :obj:`list`
-            Channel names.
-        """
-        return list(self.shell.get_channel_names())
-
-    def delete_channel(self, chname):
-        """
-        Delete a channel, if it exists.
-
-        Parameters
-        ----------
-        chname : :obj:`str`
-            Channel name.
-        """
-        if self.shell.has_channel(chname):
-            self.shell.delete_channel(chname)
-        self._fit_channels.discard(chname)
-
-    def clear_all(self):
-        """Delete all channels."""
-        for chname in self.channel_names():
-            self.shell.delete_channel(chname)
-        self._fit_channels.clear()
-        self._update()
-
-    def get_global_plugin(self, name):
-        """
-        Start (if necessary) and return a global ginga plugin.
-
-        Parameters
-        ----------
-        name : :obj:`str`
-            Plugin name.
-
-        Returns
-        -------
-        ``ginga.GingaPlugin.GlobalPlugin``
-            The plugin object, with its GUI built.
-        """
-        gpmon = self.shell.gpmon
-        if not gpmon.is_active(name):
-            self.shell.start_global_plugin(name)
-            self._wait_for_plugin(name)
-        return gpmon.get_plugin(name)
-
-    def _wait_for_plugin(self, name):
-        """Wait for a global plugin to start; nothing to do in the base class."""
-        pass
-
-    #: Viewer settings shared by channels linked with :meth:`set_wcs_match`
-    linked_settings = ('scale', 'pan', 'flip_x', 'flip_y', 'swap_xy', 'rot_deg')
-
-    def set_wcs_match(self, chname, chnames=None):
-        """
-        Match the pan, zoom, and orientation of channels to a reference.
-
-        PypeIt images do not have a sky WCS, so the channels are matched in
-        pixel coordinates: the channel viewers share the same pan, scale,
-        flip, swap, and rotation settings.  Panning or zooming in any one of
-        the channels changes all of them.
-
-        Parameters
-        ----------
-        chname : :obj:`str`
-            Name of the reference channel.
-        chnames : :obj:`list`, optional
-            Names of the channels to match to the reference.  If None, all
-            channels are matched.
-        """
-        _chnames = self.channel_names() if chnames is None \
-                        else [name for name in chnames if self.shell.has_channel(name)]
-        ref = self.channel(chname).fitsimage.get_settings()
-        # Hold the redraws of all channels until all settings are shared, so
-        # that each channel is only redrawn once.
-        with contextlib.ExitStack() as stack:
-            for name in _chnames:
-                stack.enter_context(self.channel(name).fitsimage.suppress_redraw)
-            for name in _chnames:
-                if name == chname:
-                    continue
-                other = self.channel(name).fitsimage.get_settings()
-                keys = [key for key in self.linked_settings
-                            if other.group.get(key) is not ref.group[key]]
-                if len(keys) > 0:
-                    ref.share_settings(other, keylist=keys)
-        self._update()
-
-    def align_channels(self, chname=None):
-        """
-        Copy the pan, zoom, and orientation of a channel to all other
-        channels with an image of the same shape.
-
-        The settings are copied once; unlike :meth:`set_wcs_match`, the
-        channels are not linked.  Channels with an image of another shape
-        (e.g., another detector or binning), or without an image, are not
-        changed, because the same pixel coordinates would point elsewhere.
-
-        Parameters
-        ----------
-        chname : :obj:`str`, optional
-            Name of the reference channel.  If None, use the channel in view.
-
-        Returns
-        -------
-        :obj:`list`
-            The names of the channels aligned with the reference.
-        """
-        if chname is None:
-            channel = self.shell.get_current_channel()
-            if channel is None:
-                return []
-            chname = channel.name
-        ref = self.channel(chname).fitsimage
-        image = ref.get_image()
-        shape = getattr(image, 'shape', None)
-        if shape is None:
-            return []
-        aligned = []
-        # Hold the redraws until all settings are copied, so that each
-        # channel is only redrawn once, even if it is linked to others
-        with contextlib.ExitStack() as stack:
-            others = {name: self.channel(name).fitsimage for name in self.channel_names()
-                        if name != chname}
-            others = {name: fi for name, fi in others.items()
-                        if getattr(fi.get_image(), 'shape', None) == shape}
-            for fi in others.values():
-                stack.enter_context(fi.suppress_redraw)
-            for name, fi in others.items():
-                ref.get_settings().copy_settings(fi.get_settings(),
-                                                 keylist=list(self.linked_settings))
-                aligned.append(name)
-        return aligned
+    chname, plname = "QuickLook", "QLView"
+    channel = viewer.channel(chname)
+    if not channel.opmon.is_active(plname):
+        shell.start_local_plugin(chname, plname)
+    shell.change_channel(chname)
 
 
 class PypeItViewer(GingaShellViewer):
@@ -565,33 +245,6 @@ class PypeItViewer(GingaShellViewer):
     """
 
     def __init__(self, standalone=False):
-        # NOTE: ginga must choose its widget toolkit before any of its widget
-        # or canvas-type modules are imported, so all ginga imports that touch
-        # the GUI happen here, not at the top of the module.
-        from ginga.rv.main import ReferenceViewer, default_layout, plugins
-
-        from pypeit.display import pypeit_plugin_specs
-
-        class _ReferenceViewer(ReferenceViewer):
-            def setup(self):
-                # The PypeIt viewer does not need ginga's HTTP server
-                self.settings.set(http_server=False)
-                return super().setup()
-
-            def process_args(self, args):
-                # Never show ginga's splash (banner) dialog, which the user
-                # must close before using the viewer.
-                # NOTE: ginga (at least up to 7.6.0) sets showBanner to the
-                # value of its --nosplash option, i.e., --nosplash *shows*
-                # the banner.  Set it here, after the options are applied.
-                self.settings.set(showBanner=False)
-                return super().process_args(args)
-
-            def run(self):
-                # Do not enter ginga's own (blocking) event loop or call
-                # sys.exit when it ends; PypeIt drives the loop.
-                pass
-
         self.standalone = standalone
         self.closed = False
         self._continue = False
@@ -675,7 +328,6 @@ class PypeItViewer(GingaShellViewer):
             optray = self.shell.gpmon.get_plugin('Operations').w.optray.get_widget()
         except (KeyError, AttributeError):
             return
-        from qtpy import QtWidgets
         policy = optray.sizePolicy()
         policy.setHorizontalPolicy(QtWidgets.QSizePolicy.Policy.Ignored)
         optray.setSizePolicy(policy)
@@ -692,7 +344,6 @@ class PypeItViewer(GingaShellViewer):
         - When the window is resized, only the width of the images changes;
           the side panels keep theirs.
         """
-        from qtpy import QtWidgets
         try:
             widget = self.shell.ds.get_ws('right').get_widget()
         except (KeyError, AttributeError):
@@ -731,7 +382,6 @@ class PypeItViewer(GingaShellViewer):
         if toolbar is None:
             log.warning('Could not add the Align channels button to the PypeIt viewer.')
         else:
-            from ginga.gw import Widgets
             toolbar.add_separator()
             btn = Widgets.Button('ALIGN')
             btn.set_tooltip('Give all channels with an image of the same shape the pan, zoom, '
@@ -741,8 +391,6 @@ class PypeItViewer(GingaShellViewer):
             toolbar.add_widget(btn)
             self._align_btn = btn
         try:
-            from qtpy.QtGui import QKeySequence
-            from ginga.qtw.QtHelp import QtCore, QShortcut
             shortcut = QShortcut(QKeySequence(self.align_key), self.shell.w.root.get_widget())
             shortcut.setContext(QtCore.Qt.ShortcutContext.ApplicationShortcut)
             shortcut.activated.connect(self.align_cb)
@@ -773,7 +421,6 @@ class PypeItViewer(GingaShellViewer):
         The button is enabled while a display waits for the user; see
         :meth:`show` and :meth:`set_waiting`.
         """
-        from ginga.gw import Widgets
         self._continue_btn = None
         try:
             holder = self.shell.ds.node['status'].widget
@@ -787,8 +434,6 @@ class PypeItViewer(GingaShellViewer):
         holder.add_widget(btn, stretch=0)
         self._continue_btn = btn
         try:
-            from qtpy.QtGui import QKeySequence
-            from ginga.qtw.QtHelp import QtCore, QShortcut
             shortcut = QShortcut(QKeySequence(self.continue_key),
                                  self.shell.w.root.get_widget())
             shortcut.setContext(QtCore.Qt.ShortcutContext.ApplicationShortcut)
@@ -885,7 +530,7 @@ class PypeItViewer(GingaShellViewer):
             **Continue** (or closes the window, which only hides it).  If
             False, only process pending GUI events and return.  Ignored
             (treated as False) if nobody can press the button; see
-            :func:`wait_for_user`.
+            :func:`~pypeit.display.display.wait_for_user`.
         message : :obj:`str`, optional
             Message shown in the window title (and logged) while waiting.  If
             None, the message is "press Continue to let PypeIt continue".
@@ -896,9 +541,9 @@ class PypeItViewer(GingaShellViewer):
         self.pending = False
         # Fit the images of new channels to the window
         self.fit_channels()
-        if block and not wait_for_user():
+        if block and not self._can_wait():
             log.info('PypeIt viewer: not waiting for the user (automated or headless session; '
-                     'see pypeit.display.viewer.wait_for_user).')
+                     'see pypeit.display.display.wait_for_user).')
             block = False
         if not block:
             self._update()
@@ -917,6 +562,14 @@ class PypeItViewer(GingaShellViewer):
             if not self.shell.ev_quit.is_set():
                 self._update_continue()
                 self._update()
+
+    @staticmethod
+    def _can_wait():
+        """
+        Check if somebody can press **Continue**; see
+        :func:`~pypeit.display.display.wait_for_user`.
+        """
+        return display.wait_for_user(platform=QGuiApplication.instance().platformName())
 
     def run_forever(self):
         """
@@ -938,7 +591,7 @@ class PypeItViewer(GingaShellViewer):
         # NOTE: sys.last_value is set if the program is ending because of an
         # uncaught exception; never wait for the user in that case.
         if not self.closed and not self.standalone and self.pending \
-                and not hasattr(sys, 'last_value') and wait_for_user():
+                and not hasattr(sys, 'last_value') and self._can_wait():
             try:
                 self.show(message='press Continue to exit')
             except Exception:

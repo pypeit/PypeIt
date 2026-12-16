@@ -112,7 +112,7 @@ class ScatteredLight(calibframe.CalibFrame):
         Collect the data, model and residual images to show.
 
         This does not interact with any viewer; see :func:`show` and
-        :func:`pypeit.display.remote_handlers.chk_scattlight`.
+        :func:`pypeit.display.views.calib.chk_scattlight`.
 
         Parameters
         ----------

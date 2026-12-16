@@ -31,9 +31,15 @@ class PypeItGinga(scriptbase.ScriptBase):
 
     @classmethod
     def main(cls, args):
-        from pypeit.display import viewer
+        from pypeit.display import remote
 
         # Initialize the log
         cls.init_log(args)
 
-        viewer.run_server(port=args.port)
+        # NOTE: Loading the viewer takes some time.  Open its port first, so
+        # that scripts run in the meantime wait for this viewer, instead of
+        # starting another one.
+        sock = remote.open_server(port=args.port)
+
+        from pypeit.display.viewer import app
+        app.run_server(sock)

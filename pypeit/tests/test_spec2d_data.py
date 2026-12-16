@@ -4,7 +4,7 @@ Tests for the spec2d display preparation functions.
 from astropy.io import fits
 import numpy as np
 
-from pypeit.display import spec2d_data
+from pypeit.display.views import spec2d
 
 
 def test_read_spec1d_traces(tmp_path):
@@ -27,20 +27,20 @@ def test_read_spec1d_traces(tmp_path):
     fits.HDUList(hdus).writeto(ofile)
 
     traces, names, maskdef_extract, manual_extract \
-            = spec2d_data.read_spec1d_traces(ofile, 'DET01')
+            = spec2d.read_spec1d_traces(ofile, 'DET01')
     assert traces.shape == (nspec, 2), 'Only traces on the detector should be kept'
     assert np.all(traces[:,1] == 200.), 'Traces should be in columns'
     assert names[1].endswith('OBJNAME:gal1'), \
         'The slit-mask object name should be added to the trace name'
     assert maskdef_extract.tolist() == [False, True], 'Slit-mask extractions should be flagged'
     assert not np.any(manual_extract), 'No object was extracted manually'
-    assert spec2d_data.read_spec1d_traces(ofile, 'DET03') == (None, None, None, None), \
+    assert spec2d.read_spec1d_traces(ofile, 'DET03') == (None, None, None, None), \
         'A detector without objects should have no traces'
 
 
 def test_channel_suffix():
     sciimg = np.zeros((10, 5))
-    data = spec2d_data.Spec2DDisplay(file='spec2d.fits', detname='DET01', detnames=['DET01'],
+    data = spec2d.Spec2DDisplay(file='spec2d.fits', detname='DET01', detnames=['DET01'],
                                      sciimg=sciimg, img_gpm=np.ones(sciimg.shape, dtype=bool),
                                      bpmmask=np.zeros(sciimg.shape, dtype=int))
     data.channels = [data.make_channel(0), data.make_channel('mask')]

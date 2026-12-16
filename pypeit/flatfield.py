@@ -503,7 +503,7 @@ class FlatImages(calibframe.CalibFrame):
         Collect the flat-field images to show in ginga.
 
         This does not interact with ginga; see :func:`show` and
-        :func:`pypeit.display.remote_handlers.chk_flats`.
+        :func:`pypeit.display.views.flats.chk_flats`.
 
         Args:
             frametype (str, optional):

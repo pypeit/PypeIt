@@ -1331,7 +1331,7 @@ class EdgeTraceSet(calibframe.CalibFrame):
         Collect the images and edge traces shown in ginga.
 
         This does not interact with ginga; see
-        :func:`pypeit.display.remote_handlers.chk_edges`.
+        :func:`pypeit.display.views.edges.chk_edges`.
 
         Args:
             thin (:obj:`int`, optional):

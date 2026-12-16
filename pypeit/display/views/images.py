@@ -1,10 +1,6 @@
 """
-Prepare raw or processed images for display.
-
-The functions here read the images shown by ``pypeit_view_fits`` and
-``pypeit_show_pixflat``, without interacting with ginga.  They are used by the
-:class:`~pypeit.display.pypeit_remote.PypeItRemote` ginga plugin; see
-:mod:`pypeit.display.remote_handlers`.
+Displays of raw and processed images and of archived pixel flats; see
+``pypeit_view_fits`` and ``pypeit_show_pixflat``.
 
 .. include common links, assuming primary doc root is up one directory
 .. include:: ../include/links.rst
@@ -14,6 +10,7 @@ import numpy as np
 from pypeit import io
 from pypeit import log
 from pypeit import PypeItError
+from pypeit.display.viewer.state import ViewState, display_view
 from pypeit.images import buildimage
 from pypeit.images import pypeitimage
 from pypeit.spectrographs import util
@@ -143,3 +140,52 @@ def pixflat_images(pixflat_file, det=None):
                             f'in the file. Available detectors are {file_dets}')
         return [(h.data, h.name) for h, d in zip(hdu[1:], file_dets)
                 if det is None or d in det]
+
+
+def view_fits(fv, args, job):
+    """
+    Show a raw or processed image.
+
+    Handler for ``pypeit_view_fits``; see
+    :class:`~pypeit.scripts.view_fits.ViewFits` for the arguments.  The
+    display is controlled by the ``FileView`` plugin.
+
+    Parameters
+    ----------
+    fv : ``ginga.rv.Control.GingaShell``
+        The ginga reference viewer shell.
+    args : `argparse.Namespace`_
+        Arguments parsed by ``pypeit_view_fits``.
+    job : :class:`~pypeit.display.viewer.jobs.RemoteJob`
+        The job running the command.
+    """
+    images = view_fits_images(args)
+    job.check_cancel()
+    state = ViewState('view_fits', args, args.file)
+    channels = [dict(image=img, chname=chname) for img, chname in images]
+    display_view(fv, job, state, channels, plugin_name='FileView')
+
+
+def show_pixflat(fv, args, job):
+    """
+    Show the detector images in an archived pixel-flat file.
+
+    Handler for ``pypeit_show_pixflat``; see
+    :class:`~pypeit.scripts.show_pixflat.ShowPixFlat` for the arguments.
+    The display is controlled by the ``FileView`` plugin.
+
+    Parameters
+    ----------
+    fv : ``ginga.rv.Control.GingaShell``
+        The ginga reference viewer shell.
+    args : `argparse.Namespace`_
+        Arguments parsed by ``pypeit_show_pixflat``.
+    job : :class:`~pypeit.display.viewer.jobs.RemoteJob`
+        The job running the command.
+    """
+    images = pixflat_images(args.file, det=args.det)
+    job.check_cancel()
+    state = ViewState('show_pixflat', args, args.file)
+    channels = [dict(image=img, chname=chname, cuts=(0.9, 1.1)) for img, chname in images]
+    # The detectors can have different shapes, so the channels are not linked
+    display_view(fv, job, state, channels, plugin_name='FileView', link=False)

@@ -1,5 +1,5 @@
 """
-Job handling for the :class:`~pypeit.display.pypeit_remote.PypeItRemote` ginga
+Job handling for the :class:`~pypeit.display.viewer.server.PypeItRemote` ginga
 plugin.
 
 This module holds the logic that queues and runs PypeIt display commands on
@@ -174,7 +174,7 @@ class _JobLogHandler(logging.Handler):
 
         Parameters
         ----------
-        record : `logging.LogRecord`_
+        record : :class:`logging.LogRecord`
             The record to handle.
         """
         if record.thread == self.thread_id:
@@ -201,7 +201,7 @@ class JobManager:
     handlers : :obj:`dict`
         Command handlers, keyed by command name.  Each handler is called as
         ``handler(fv, args, job)``; see
-        :func:`pypeit.display.remote_handlers.get_handlers`.
+        :func:`pypeit.display.views.get_handlers`.
     logger : `logging.Logger`_, optional
         Logger for errors.  If None, the PypeIt logger is used.
     max_jobs : :obj:`int`, optional

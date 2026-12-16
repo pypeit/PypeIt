@@ -4,11 +4,10 @@ for any image.
 
 .. note::
 
-    This module used to also define the ``SlitWavelength`` ginga plugin, which
-    received images sent to a separate ginga process through ginga's remote
-    control interface.  PypeIt now displays images with a ginga viewer that
-    runs in the same process (see :mod:`pypeit.display.viewer`), so the plugin
-    is no longer needed.
+    This module replaces ``pypeit.display.slitwavelength``, which also defined
+    the ``SlitWavelength`` ginga plugin.  The plugin received images sent to a
+    separate ginga process through ginga's remote-control interface, which
+    PypeIt no longer uses.
 
 .. include common links, assuming primary doc root is up one directory
 .. include:: ../include/links.rst

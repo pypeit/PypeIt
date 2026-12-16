@@ -647,7 +647,7 @@ class FindObjects:
 
         The image is shown in PypeIt's ginga viewer.  By default, the
         execution then waits until the user closes the viewer window; see
-        :func:`~pypeit.display.viewer.show`.
+        :func:`~pypeit.display.display.show`.
 
         .. todo::
 

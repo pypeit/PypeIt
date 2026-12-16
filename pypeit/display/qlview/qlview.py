@@ -89,7 +89,7 @@ Data flow
    draw polygons on the ``slit_canvas`` ``DrawingCanvas`` layer. Similarly,
    wavelength information is pulled from "Wave*.fits" files when requested,
    and overlaid on the raw frame using a
-   :class:`~pypeit.display.slitwavelength.SlitImage`.
+   :class:`~pypeit.display.viewer.slitimage.SlitImage`.
 
 5. **Reduction** — ``reduce_slit_cb`` assembles the ``pypeit_ql``
    argument list and calls ``ReductionBackend.submit`` on a daemon thread.
@@ -2177,7 +2177,7 @@ class QLView(GingaPlugin.LocalPlugin):
 
         Loads WaveCalib, WaveTilts, and Slits files from the selected calibration
         directory, builds a 2D wavelength image, and displays it using a
-        :class:`~pypeit.display.slitwavelength.SlitImage` so that hovering over
+        :class:`~pypeit.display.viewer.slitimage.SlitImage` so that hovering over
         the image shows the wavelength at each pixel.
         """
         from .wavelength_image import find_triplets, build_waveimg_mosaic
@@ -2275,7 +2275,7 @@ class QLView(GingaPlugin.LocalPlugin):
 
         Overlays per-slit λ RMS annotations on the slit canvas.
         """
-        from pypeit.display.slitwavelength import SlitImage
+        from pypeit.display.viewer.slitimage import SlitImage
 
         current = self.fitsimage.get_image()
         if current is None:

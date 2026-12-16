@@ -6,7 +6,7 @@ Plugin Type: Global
 ===================
 
 PypeItRemote has no user interface.  It is started by the PypeIt viewer
-(``pypeit_ginga``; see :func:`pypeit.display.viewer.run_server`), which hands
+(``pypeit_ginga``; see :func:`pypeit.display.viewer.app.run_server`), which hands
 it the local port the PypeIt display scripts (e.g., ``pypeit_show_2dspec``)
 connect to.
 
@@ -25,7 +25,7 @@ command that is still queued, running or waiting ("last command wins"); a
 command that adds to the display (``--no_clear``) runs after them.
 
 The commands that can be run are defined in
-:func:`pypeit.display.remote_handlers.get_handlers`.
+:func:`pypeit.display.views.get_handlers`.
 
 .. include common links, assuming primary doc root is up one directory
 .. include:: ../include/links.rst
@@ -39,8 +39,8 @@ from ginga import GingaPlugin
 
 from pypeit import __version__
 from pypeit.display import remote
-from pypeit.display import remote_handlers
-from pypeit.display import remote_jobs
+from pypeit.display import views
+from pypeit.display.viewer.jobs import JobManager
 
 __all__ = ['PypeItRemote']
 
@@ -60,9 +60,9 @@ class PypeItRemote(GingaPlugin.GlobalPlugin):
     """
     def __init__(self, fv):
         super().__init__(fv)
-        self.jobs = remote_jobs.JobManager(fv, remote_handlers.get_handlers(), logger=self.logger)
+        self.jobs = JobManager(fv, views.get_handlers(), logger=self.logger)
         #: What each display command showed; see
-        #: :class:`~pypeit.display.remote_handlers.ViewState`
+        #: :class:`~pypeit.display.viewer.state.ViewState`
         self.views = []
         self._server = None
         self._thread = None
@@ -82,19 +82,19 @@ class PypeItRemote(GingaPlugin.GlobalPlugin):
 
     def submit(self, command, args, version, notify=False, replace=True):
         """
-        Queue a command; see :meth:`~pypeit.display.remote_jobs.JobManager.submit`.
+        Queue a command; see :meth:`~pypeit.display.viewer.jobs.JobManager.submit`.
         """
         return self.jobs.submit(command, args, version, notify=notify, replace=replace)
 
     def status(self, job_id):
         """
-        Return the status of a job; see :meth:`~pypeit.display.remote_jobs.JobManager.status`.
+        Return the status of a job; see :meth:`~pypeit.display.viewer.jobs.JobManager.status`.
         """
         return self.jobs.status(job_id)
 
     def cancel(self, job_id):
         """
-        Ask a job to stop; see :meth:`~pypeit.display.remote_jobs.JobManager.cancel`.
+        Ask a job to stop; see :meth:`~pypeit.display.viewer.jobs.JobManager.cancel`.
         """
         return self.jobs.cancel(job_id)
 

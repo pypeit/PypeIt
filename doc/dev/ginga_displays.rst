@@ -11,6 +11,26 @@ All `ginga`_ displays are shown in the *PypeIt viewer*, a `ginga`_ window that
 runs in its own process; see :ref:`pypeit_ginga_viewer` for how users interact
 with it.  This page describes how it works and how to add new displays.
 
+Where to find things
+====================
+
+The code is in ``pypeit/display/``:
+
+ * ``display.py``: the functions used by the reduction code to show data.
+
+ * ``remote.py``: the functions used by the scripts to talk to the viewer.
+
+ * ``viewer/``: the viewer itself and the tools shared by all the displays, e.g.
+   the window (``app.py``), the requests from the scripts (``server.py``,
+   ``jobs.py``), what each display shows (``state.py``, ``slits.py``), the control
+   panels (``panel.py``), and the functions that draw (``draw.py``,
+   ``overlays.py``).
+
+ * ``views/``: the displays, with one module for each type of data.  Each module
+   reads the data, shows them, and defines the control panel of the display.
+
+ * ``qlview/``: the quicklook viewer.
+
 How the scripts and the viewer communicate
 ==========================================
 
@@ -47,14 +67,16 @@ In addition to the steps in :ref:`new_script`:
    :func:`pypeit.display.remote.send_command`; see, e.g.,
    ``pypeit/scripts/chk_edges.py``.
 
- * Add a function that reads the data and shows them to
-   ``pypeit/display/remote_handlers.py``, and include it in ``get_handlers``
-   with the name of the command sent by the script.  This function runs on a
-   separate thread, so any change to the viewer must be made with
-   ``fv.gui_call``.
+ * Add a module for the new type of data to ``pypeit/display/views/``, with the
+   function that reads the data and shows them, and include this function in
+   :func:`pypeit.display.views.get_handlers` with the name of the command sent
+   by the script.  The function runs on a separate thread, so any change to the
+   viewer must be made with ``fv.gui_call``.
 
- * The control panel of each display is a plugin in ``pypeit/display/views.py``.
-   Displays without specific options can use ``FileView``.
+ * The control panel of the display is a plugin, defined in the same module and
+   registered in ``pypeit/display/__init__.py`` and ``pyproject.toml``.  Displays
+   without specific options can use
+   :class:`~pypeit.display.viewer.panel.FileView`.
 
 If several scripts send displays at the same time, the viewer runs them one at a
 time.  A display that clears the viewer cancels the ones that are still running
@@ -84,18 +106,16 @@ Importing ginga modules
 =======================
 
 `ginga`_ must choose its Qt toolkit before any of its GUI or canvas modules (e.g.,
-``ginga.GingaPlugin`` or ``ginga.canvas.types.basic``) are imported, and this is
-done when the viewer is created.  Never import them at the top of a module that
-can be imported before that.  This includes the PypeIt modules that import them:
-:mod:`pypeit.display.overlays` and :mod:`pypeit.display.slitwavelength` are
-imported by the functions that use them, and the modules with the plugins are
-only imported by the viewer.
+``ginga.GingaPlugin`` or ``ginga.canvas.types.basic``) are imported.  Importing
+the :mod:`pypeit.display.viewer` package takes care of this, so the modules in
+``viewer/`` and ``views/`` can import what they need at the top.  In turn, the
+rest of PypeIt must not import them: only the process that runs the viewer does.
 
 Keeping the viewer fast
 =======================
 
  * Draw slit edges and traces with ``TraceOverlay``
-   (:mod:`pypeit.display.overlays`), which the ``show_slits`` and
+   (:mod:`pypeit.display.viewer.overlays`), which the ``show_slits`` and
    ``show_trace`` functions already use.  It only draws the part of each curve
    in view, with a limited number of points.  If there are too many curves to
    distinguish, it asks the user to zoom in instead.
@@ -113,4 +133,4 @@ a viewer, when nobody can press **Continue**: when Qt runs without a display
 (e.g., with ``QT_QPA_PLATFORM=offscreen``) and when running under ``pytest``.
 Under ``pytest``, they are not sent to the viewer at all.  Tests that need a
 viewer can create one in the same process with
-:func:`pypeit.display.viewer.get_viewer`.
+:func:`pypeit.display.viewer.app.get_viewer`.

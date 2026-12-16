@@ -125,10 +125,10 @@ Under-the-hood Improvements
   new ``ginga_products`` methods that collect what their ``show`` methods
   display.
 - Removed the ``SlitWavelength`` ginga plugin; the wavelength readout is now
-  provided by :class:`~pypeit.display.slitwavelength.SlitImage`.
+  provided by :class:`~pypeit.display.viewer.slitimage.SlitImage`.
 - ``pypeit.scripts.show_2dspec.show_trace`` and
   ``pypeit.display.display.show_1dspec`` have been removed, and
-  ``wave_rms_image`` is now in ``pypeit.display.spec2d_data``.
+  ``wave_rms_image`` is now in ``pypeit.display.views.spec2d``.
 
 
 Bug Fixes

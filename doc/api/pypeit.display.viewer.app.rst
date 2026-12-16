@@ -1,7 +1,7 @@
-pypeit.display.spec1dview module
+pypeit.display.viewer.app module
 ================================
 
-.. automodule:: pypeit.display.spec1dview
+.. automodule:: pypeit.display.viewer.app
    :members:
    :private-members:
    :show-inheritance:

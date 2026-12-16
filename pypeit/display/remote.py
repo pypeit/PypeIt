@@ -1,5 +1,5 @@
 """
-Client side of the :class:`~pypeit.display.pypeit_remote.PypeItRemote` ginga
+Client side of the :class:`~pypeit.display.viewer.server.PypeItRemote` ginga
 plugin.
 
 The PypeIt display scripts (e.g., ``pypeit_show_2dspec``) do not display
@@ -203,6 +203,63 @@ def is_own_viewer(reply):
     return isinstance(reply, dict) and reply.get('user') == get_user()
 
 
+def open_server(port=None):
+    """
+    Open the socket on which the PypeIt viewer listens.
+
+    Parameters
+    ----------
+    port : :obj:`int`, optional
+        Local port to listen on.  If None, use the first free port in
+        :func:`get_ports`.
+
+    Returns
+    -------
+    :class:`socket.socket`
+        The listening socket.
+
+    Raises
+    ------
+    :class:`~pypeit.PypeItError`
+        Raised if ``port`` is already used or, if ``port`` is None, if this
+        user already runs a PypeIt viewer or no port is free.
+    """
+    if port is None:
+        running, reply = find_viewer()
+        if running is not None:
+            raise PypeItError(f'A PypeIt viewer (process {reply.get("pid")}) is already running '
+                              f'on port {running}.  Use --port to open another one.')
+    ports = get_ports() if port is None else [port]
+    for _port in ports:
+        server = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        # NOTE: Allow binding to the port as soon as a previous viewer has
+        # closed it (i.e., while the closed connection is in the TIME_WAIT
+        # state).  On Linux and macOS, this does not allow two viewers to
+        # listen on the same port.
+        if sys.platform != 'win32':
+            server.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        try:
+            server.bind(('127.0.0.1', _port))
+            server.listen(16)
+            return server
+        except OSError:
+            server.close()
+        # The port is used, possibly by a viewer of this user that started
+        # since the search above
+        try:
+            reply = ping(_port)
+        except PypeItError:
+            continue
+        if reply is not None and is_own_viewer(reply):
+            raise PypeItError(f'A PypeIt viewer (process {reply.get("pid")}) is already running '
+                              f'on port {_port}.  Use --port to open another one.')
+    if port is None:
+        raise PypeItError(f'Ports {ports[0]} to {ports[-1]} are all used by other programs; use '
+                          '--port to choose another port.')
+    raise PypeItError(f'Port {port} is used by another program (or user); use --port to choose '
+                      'another port.')
+
+
 def spawn_viewer(port=None):
     """
     Start a PypeIt viewer in a new process that keeps running after the
@@ -333,7 +390,7 @@ def send_command(
     ----------
     command : :obj:`str`
         Name of the command; see
-        :func:`pypeit.display.remote_handlers.get_handlers`.
+        :func:`pypeit.display.views.get_handlers`.
     args : `argparse.Namespace`_, :obj:`dict`
         Command arguments; see :func:`args_to_dict`.
     path_args : :obj:`list`, optional
@@ -363,7 +420,7 @@ def send_command(
     -------
     :obj:`dict`
         Last status of the job; see
-        :meth:`pypeit.display.remote_jobs.RemoteJob.status`.
+        :meth:`pypeit.display.viewer.jobs.RemoteJob.status`.
 
     Raises
     ------

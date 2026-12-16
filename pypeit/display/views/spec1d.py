@@ -73,6 +73,7 @@ import time
 import numpy as np
 # for gaussian line fitting
 from astropy.modeling import models, fitting
+from astropy.io import fits
 
 from ginga import GingaPlugin
 from ginga.misc import Bunch
@@ -82,11 +83,166 @@ from ginga.plot.Plotable import Plotable
 from ginga.canvas.CanvasObject import get_canvas_types
 from ginga.util.syncops import Shelf
 
+from pypeit import log
+from pypeit import PypeItError
 from pypeit import specobjs
 from pypeit import onespec
 from pypeit import utils
+from pypeit.display.pypeit_modes import show_key_bindings
+from pypeit.display.viewer.shell import wrap_shell
 
 __all__ = ['Spec1dView']
+
+
+def spec1d_extension(file, exten=1, obj=None, extract='OPT'):
+    """
+    Select the spectrum to show from a spec1d file.
+
+    Only the FITS headers and column names are read.
+
+    Parameters
+    ----------
+    file : :obj:`str`, `Path`_
+        The spec1d file.
+    exten : :obj:`int`, optional
+        1-based number of the spectrum to show.  Ignored if ``obj`` is
+        provided.
+    obj : :obj:`str`, optional
+        Name of the spectrum to show, e.g. ``SPAT0424-SLIT0000-DET01``.
+    extract : :obj:`str`, optional
+        Extraction to show, ``'OPT'`` or ``'BOX'``.
+
+    Returns
+    -------
+    :obj:`int`
+        0-based index of the spectrum among the spectra in the file.
+
+    Raises
+    ------
+    :class:`~pypeit.PypeItError`
+        Raised if the spectrum does not exist or does not have the requested
+        extraction.
+    """
+    names, has_opt = [], []
+    with fits.open(file) as hdu:
+        for h in hdu[1:]:
+            if h.header.get('DMODCLS') != 'SpecObj':
+                continue
+            names.append(h.header.get('NAME', h.name))
+            has_opt.append(isinstance(h, fits.BinTableHDU) and 'OPT_WAVE' in h.columns.names)
+    nspec = len(names)
+    if obj is None:
+        indx = exten - 1
+        if indx < 0 or indx >= nspec:
+            raise PypeItError(f'Extension {exten} is not available; the file has {nspec} spectra.')
+    else:
+        if obj not in names:
+            raise PypeItError(f'No spectrum named {obj}; use --list to see the names.')
+        indx = names.index(obj)
+    if extract == 'OPT' and not has_opt[indx]:
+        raise PypeItError('Spectrum not extracted with OPT.  Try --extract BOX')
+    return indx
+
+
+def spec1d_channel_name(filename, channels):
+    """
+    Select the name of the channel used to show a 1D spectrum file.
+
+    The name is the file name without its extension.  If a channel with this
+    name already shows a different file (e.g., a file with the same name in
+    another directory) or is not a 1D spectrum channel, a suffix is added
+    (e.g., ``spec1d_file (2)``).
+
+    Parameters
+    ----------
+    filename : :obj:`str`, `Path`_
+        File to show.
+    channels : :obj:`dict`
+        The existing channels.  Keys are the channel names, and values are the
+        files shown by their ``Spec1dView`` plugins (None if the channel does
+        not show a 1D spectrum).
+
+    Returns
+    -------
+    :obj:`str`
+        Name of the channel.  If it is one of the existing channels, that
+        channel already shows ``filename``.
+    """
+    stem = Path(filename).stem
+    path = Path(filename).resolve()
+    i = 1
+    while True:
+        chname = stem if i == 1 else f'{stem} ({i})'
+        if chname not in channels:
+            return chname
+        if channels[chname] is not None and Path(channels[chname]).resolve() == path:
+            return chname
+        i += 1
+
+
+def _start_spec1dview(fv, args, filename, params):
+    """
+    Select the channel for a 1D spectrum and start the Spec1dView plugin on it.
+
+    GUI thread; see :func:`show_1dspec`.
+
+    Returns
+    -------
+    :obj:`str`
+        The name of the channel.
+    """
+    viewer = wrap_shell(fv)
+    plname = 'Spec1dView'
+    if getattr(args, 'clear', True):
+        viewer.clear_all()
+    chname = args.chname
+    if chname is None:
+        channels = {}
+        for name in viewer.channel_names():
+            try:
+                plugin = fv.get_channel(name).opmon.get_plugin(plname)
+            except KeyError:
+                plugin = None
+            channels[name] = getattr(plugin, 'filepath', None)
+        chname = spec1d_channel_name(filename, channels)
+    channel = viewer.channel(chname)
+    fv.call_local_plugin_method(chname, plname, 'set_params', [], params)
+    if not channel.opmon.is_active(plname):
+        fv.start_local_plugin(chname, plname)
+    fv.change_channel(chname)
+    return chname
+
+
+def show_1dspec(fv, args, job):
+    """
+    Show a spectrum from a spec1d (or OneSpec) file with the Spec1dView
+    plugin.
+
+    Handler for ``pypeit_show_1dspec``; see
+    :class:`~pypeit.scripts.show_1dspec.Show1DSpec` for the arguments.  Each
+    file is shown in its own channel, named after the file; showing a file
+    again reuses its channel.
+
+    Parameters
+    ----------
+    fv : ``ginga.rv.Control.GingaShell``
+        The ginga reference viewer shell.
+    args : `argparse.Namespace`_
+        Arguments parsed by ``pypeit_show_1dspec``.
+    job : :class:`~pypeit.display.viewer.jobs.RemoteJob`
+        The job running the command.
+    """
+    if onespec.is_onespec_file(args.file):
+        if args.obj is not None or args.exten != 1:
+            log.warning('The file contains a single spectrum; ignoring --exten/--obj.')
+        params = dict(ext=0, masked=args.masked)
+    else:
+        indx = spec1d_extension(args.file, exten=args.exten, obj=args.obj, extract=args.extract)
+        params = dict(ext=indx, extraction=args.extract, masked=args.masked, fluxed=args.flux)
+    job.check_cancel()
+    chname = fv.gui_call(_start_spec1dview, fv, args, args.file, params)
+    job.check_cancel()
+    fv.load_file(args.file, chname=chname, wait=True)
 
 
 class Spec1dView(GingaPlugin.LocalPlugin):
@@ -108,7 +264,7 @@ class Spec1dView(GingaPlugin.LocalPlugin):
         self.data = Bunch.Bunch()
         self.sobjs = []
         # File shown by the plugin; used to select the channel that shows a
-        # file (see pypeit.display.display.show_1dspec)
+        # file (see show_1dspec)
         self.filepath = None
         # Set if the file is a OneSpec file (e.g., a coadded spectrum)
         self.onespec = None
@@ -311,7 +467,6 @@ class Spec1dView(GingaPlugin.LocalPlugin):
 
     def show_keys(self):
         """Show the keyboard and mouse bindings of the plot in a help tab."""
-        from pypeit.display.pypeit_modes import show_key_bindings
         show_key_bindings(self.fv)
 
     def set_z_cb(self, w):

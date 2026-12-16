@@ -14,18 +14,8 @@ based on the region of the image currently in view:
       far that they could not be distinguished; a note asking the user to
       zoom in is shown instead.
 
-.. warning::
-
-    Importing this module imports ginga's widget modules, which requires
-    ginga's widget toolkit to have been chosen.  Import it only after the
-    viewer has been created (see :mod:`pypeit.display.viewer`).
-
 .. include:: ../include/links.rst
 """
-from ginga import toolkit
-if toolkit.toolkit == 'choose':
-    toolkit.choose()
-
 import numpy as np
 
 from ginga.canvas.types.layer import CompoundObject

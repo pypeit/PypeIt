@@ -1,18 +1,15 @@
 """
-View plugins that control the displays made by the PypeIt ginga scripts.
+Base class of the plugins that control the displays of the PypeIt viewer.
 
 Plugin Type: Local
 ==================
 
-``Spec2dView``, ``EdgesView``, ``FlatsView``, ``CalibView``, ``TiltsView`` and
-``FileView`` are local plugins.  The ``PypeItRemote`` plugin opens one on the
-first channel of a display made by ``pypeit_show_2dspec``,
-``pypeit_chk_edges``, ``pypeit_chk_flats``, ``pypeit_show_calib`` or
-``pypeit_chk_tilts``, respectively; ``FileView`` is used by
-``pypeit_view_fits``, ``pypeit_show_pixflat``, ``pypeit_chk_scattlight`` and
-``pypeit_chk_alignments``.
-They are not meant to be opened by hand.  Each display has its own panel, so
-files shown with ``--no_clear`` can be controlled independently.
+Each type of display has its own plugin, defined with the functions that make
+the display (see :mod:`pypeit.display.views`).  The ``PypeItRemote`` plugin
+opens it on the first channel of the display; it is not meant to be opened by
+hand.  Each display has its own panel, so files shown with ``--no_clear`` can
+be controlled independently.  Displays without options of their own use
+:class:`FileView`.
 
 Control panel
 -------------
@@ -58,11 +55,9 @@ from ginga import GingaPlugin
 from ginga.gw import Widgets
 
 from pypeit import __version__
-from pypeit.display import remote_handlers
-from pypeit.display import spec2d_data
-from pypeit.display.viewer import wrap_shell
+from pypeit.display.viewer.shell import wrap_shell
 
-__all__ = ['Spec2dView', 'EdgesView', 'FlatsView', 'CalibView', 'TiltsView', 'FileView']
+__all__ = ['FileView']
 
 
 def slit_zoom(width, window_size, transforms, rot_deg, fill=1/3, max_scale=8.):
@@ -107,7 +102,7 @@ class PypeItView(GingaPlugin.LocalPlugin):
     """
     Base class for the plugins that control a PypeIt display.
 
-    The plugin receives a :class:`~pypeit.display.remote_handlers.ViewState`
+    The plugin receives a :class:`~pypeit.display.viewer.state.ViewState`
     from the command that made the display, through :meth:`set_state`, before
     it is started.
 
@@ -138,7 +133,7 @@ class PypeItView(GingaPlugin.LocalPlugin):
 
         Parameters
         ----------
-        state : :class:`~pypeit.display.remote_handlers.ViewState`
+        state : :class:`~pypeit.display.viewer.state.ViewState`
             What was displayed.
         """
         self.state = state
@@ -364,7 +359,7 @@ class PypeItView(GingaPlugin.LocalPlugin):
             The check box.
         state : :obj:`bool`
             True to show the overlay.
-        overlay : :class:`~pypeit.display.remote_handlers.Overlay`
+        overlay : :class:`~pypeit.display.viewer.state.Overlay`
             The overlay.
         """
         overlay.visible = state
@@ -377,7 +372,7 @@ class PypeItView(GingaPlugin.LocalPlugin):
 
         Parameters
         ----------
-        overlay : :class:`~pypeit.display.remote_handlers.Overlay`
+        overlay : :class:`~pypeit.display.viewer.state.Overlay`
             The overlay.
         """
         viewer = wrap_shell(self.fv)
@@ -544,7 +539,7 @@ class PypeItView(GingaPlugin.LocalPlugin):
         name = type(self).__name__
         # Only the Control panel section of the module docstring describes
         # the panel; the Sphinx include directives that end it are not help
-        module_doc = inspect.getmodule(self).__doc__
+        module_doc = inspect.getmodule(PypeItView).__doc__
         usage = module_doc[module_doc.find('Control panel\n'):module_doc.find('.. include')]
         text = f"{name}\n{'=' * len(name)}\n\n{inspect.cleandoc(type(self).__doc__)}\n\n" \
                f"{usage.strip()}\n"
@@ -570,430 +565,6 @@ class PypeItView(GingaPlugin.LocalPlugin):
 
     def __str__(self):
         return type(self).__name__.lower()
-
-
-class Spec2dView(PypeItView):
-    """
-    Controls the display of a spec2d file made by ``pypeit_show_2dspec``.
-
-    The display has up to five channels for one detector or mosaic: the
-    processed science image (``sciimg``), the sky-subtracted image
-    (``skysub``), the sky residuals (``sky_resid``), the full residuals after
-    removing the objects too (``resid``), and optionally the mask bits
-    (``MASK``).  The channels are locked together in pan and zoom.  The
-    cursor readout shows the wavelength (and, optionally, the RMS of the
-    wavelength solution) at the cursor.
-
-    **Overlays**: the slit edges (green left, magenta right) with the slit
-    IDs (aquamarine) and the slit-mask IDs (cyan), and the extracted object
-    traces and names (orange; yellow for objects extracted at their
-    slit-mask positions and light blue for manual extractions).  For files
-    with many traces (e.g., fiber-fed IFUs), the traces are drawn only when
-    the view is zoomed in enough to distinguish them; hover over a trace to
-    see its name.
-
-    **Channels**: add or remove each channel; the channel that holds this
-    panel cannot be removed.
-
-    **Options**, equivalent to the ``pypeit_show_2dspec`` options:
-
-    - **Detector** (``--det``): the detector or mosaic to show; changing it
-      shows the new detector at once.
-    - **Wavelength RMS** (``--show_wave_rms``): show the RMS of the
-      wavelength solution of the slit under the cursor.
-    - **Ignore extraction mask** (``--ignore_extract_mask``): ignore the
-      extraction mask in the sky-subtracted images.
-    """
-    script = 'pypeit_show_2dspec'
-
-    def build_extra(self, vbox):
-        """
-        Add the Channels frame.
-
-        Parameters
-        ----------
-        vbox : ``ginga.gw.Widgets.VBox``
-            Container for the frames.
-        """
-        data = self.state.data
-        fr = Widgets.Frame('Channels')
-        box = Widgets.VBox()
-        self.w['channels'] = {}
-        here = self.state.chnames[0] if len(self.state.chnames) > 0 else None
-        for key, name in list(enumerate(spec2d_data.CHANNEL_NAMES)) + [('mask', 'mask')]:
-            cb = Widgets.CheckBox(name)
-            chname = data.channel_name(key)
-            cb.set_state(chname in self.state.chnames)
-            if chname == here:
-                cb.set_enabled(False)
-                cb.set_tooltip('This panel is on this channel, so it cannot be removed')
-            else:
-                cb.set_tooltip('Show the mask bit values' if key == 'mask'
-                               else f'Show the {name} image')
-            cb.add_callback('activated', self.toggle_channel_cb, key)
-            box.add_widget(cb, stretch=0)
-            self.w['channels'][key] = cb
-        fr.set_widget(box)
-        vbox.add_widget(fr, stretch=0)
-
-    def build_options(self, vbox):
-        """
-        Add the detector and image options.
-
-        Parameters
-        ----------
-        vbox : ``ginga.gw.Widgets.VBox``
-            Container for the widgets.
-
-        Returns
-        -------
-        :obj:`bool`
-            True, because options were added.
-        """
-        args = self.state.args
-        detectors = self.state.options['detectors']
-        hbox = Widgets.HBox()
-        hbox.add_widget(Widgets.Label('Detector:'), stretch=0)
-        combo = Widgets.ComboBox()
-        for det in detectors:
-            combo.append_text(det)
-        combo.set_index(detectors.index(self.state.options['detname']))
-        combo.add_callback('activated', lambda w, idx: self.show_cb())
-        hbox.add_widget(combo, stretch=1)
-        vbox.add_widget(hbox, stretch=0)
-        self.w['det'] = combo
-
-        for key, label, value, tip in (
-                ('show_wave_rms', 'Wavelength RMS', args.show_wave_rms,
-                 'Show the RMS of the wavelength solution in the cursor readout'),
-                ('ignore_extract_mask', 'Ignore extraction mask', args.ignore_extract_mask,
-                 'Ignore the extraction mask in the sky-subtracted images')):
-            cb = Widgets.CheckBox(label)
-            cb.set_state(value)
-            cb.set_tooltip(tip)
-            vbox.add_widget(cb, stretch=0)
-            self.w[key] = cb
-        return True
-
-    def options_args(self, args):
-        """
-        Return the arguments with the detector, channels and image options set.
-
-        Parameters
-        ----------
-        args : `argparse.Namespace`_
-            A copy of the current arguments.
-
-        Returns
-        -------
-        `argparse.Namespace`_
-            The arguments to re-run ``show_2dspec`` with.
-        """
-        args.det = self.state.options['detectors'][self.w['det'].get_index()]
-        shown = [key for key, cb in self.w['channels'].items()
-                    if key != 'mask' and cb.get_state()]
-        args.channels = None if len(shown) == len(spec2d_data.CHANNEL_NAMES) \
-                            else ','.join(str(key) for key in shown)
-        if not self.w['channels']['mask'].get_state():
-            args.showmask = None
-        elif args.showmask is None:
-            args.showmask = []
-        args.show_wave_rms = self.w['show_wave_rms'].get_state()
-        args.ignore_extract_mask = self.w['ignore_extract_mask'].get_state()
-        return args
-
-    def toggle_channel_cb(self, w, state, key):
-        """
-        Callback of the channel check boxes: add or remove one channel.
-
-        The other channels are not changed.
-
-        Parameters
-        ----------
-        w : ``ginga.gw.Widgets.CheckBox``
-            The check box.
-        state : :obj:`bool`
-            True to add the channel.
-        key : :obj:`int`, :obj:`str`
-            Index of the channel in
-            :data:`~pypeit.display.spec2d_data.CHANNEL_NAMES`, or ``'mask'``.
-        """
-        data = self.state.data
-        viewer = wrap_shell(self.fv)
-        chname = data.channel_name(key)
-        if not state:
-            if chname in self.state.chnames:
-                self.state.chnames.remove(chname)
-            for overlay in self.state.overlays:
-                if chname in overlay.chnames:
-                    overlay.chnames.remove(chname)
-            viewer.delete_channel(chname)
-            return
-
-        if key == 'mask' and data.showmask is None:
-            data.showmask = []
-        chan = data.make_channel(key)
-        if chan is None:
-            w.set_state(False)
-            self.fv.show_error('The data needed to show this channel are not available.')
-            return
-        remote_handlers.show_channel(viewer, self.state, chan.name, chan.image, cuts=chan.cuts,
-                                     overlays=remote_handlers.spec2d_overlays(chan))
-        if len(self.state.chnames) > 1:
-            # Match the pan and zoom of the channels already shown
-            viewer.set_wcs_match(self.state.chnames[0], chnames=self.state.chnames)
-            viewer.fit_channels([chan.name], fit=False)
-        else:
-            viewer.fit_channels([chan.name])
-        self.fv.change_channel(chan.name)
-
-    def start(self):
-        """
-        Called when the plugin is started.
-        """
-        self.fv.add_callback('delete-channel', self.delete_channel_cb)
-
-    def stop(self):
-        """
-        Called when the plugin is closed.
-        """
-        self.fv.remove_callback('delete-channel', self.delete_channel_cb)
-        super().stop()
-
-    def delete_channel_cb(self, fv, channel):
-        """
-        Callback when a channel is deleted (e.g., by closing its tab): update
-        the channel check boxes.
-
-        Parameters
-        ----------
-        fv : ``ginga.rv.Control.GingaShell``
-            The ginga reference viewer shell.
-        channel : ``ginga.rv.Channel.Channel``
-            The deleted channel.
-        """
-        if self.state is None or channel.name not in self.state.chnames:
-            return
-        self.state.chnames.remove(channel.name)
-        if not self.gui_up:
-            return
-        for key, cb in self.w['channels'].items():
-            if self.state.data.channel_name(key) == channel.name:
-                cb.set_state(False)
-
-
-class FlatsView(PypeItView):
-    """
-    Controls the display of a Flat calibration file made by
-    ``pypeit_chk_flats``.
-
-    Each flat-field image is shown in its own channel: e.g. the processed
-    pixel flat (``pixelflat_raw``), its model (``pixelflat_model``), the
-    normalized pixel flat (``pixelflat_norm``), the spatial and spectral
-    illumination (``pixelflat_spat_illum``, ``pixelflat_spec_illum``), the fine
-    correction (``pixelflat_finecorr``) and their illumflat counterparts.  The
-    channels are locked together in pan and zoom.
-
-    **Overlays**: the slit edges (green left, magenta right) and the slit IDs
-    (aquamarine).  Slits masked in the flat-field calibration are not shown.
-
-    **Options**, equivalent to the ``pypeit_chk_flats`` options:
-
-    - **Flats** (``--type``): show the ``pixel`` flats, the ``illum`` flats,
-      or ``all`` of them.
-    """
-    script = 'pypeit_chk_flats'
-    flat_types = ('all', 'pixel', 'illum')
-    """Values of the ``--type`` option."""
-
-    def build_options(self, vbox):
-        """
-        Add the flat-type option.
-
-        Parameters
-        ----------
-        vbox : ``ginga.gw.Widgets.VBox``
-            Container for the widgets.
-
-        Returns
-        -------
-        :obj:`bool`
-            True, because options were added.
-        """
-        hbox = Widgets.HBox()
-        hbox.add_widget(Widgets.Label('Flats:'), stretch=0)
-        combo = Widgets.ComboBox()
-        for name in self.flat_types:
-            combo.append_text(name)
-        combo.set_index(self.flat_types.index(self.state.args.type))
-        hbox.add_widget(combo, stretch=1)
-        vbox.add_widget(hbox, stretch=0)
-        self.w['type'] = combo
-        return True
-
-    def options_args(self, args):
-        """
-        Return the arguments with the flat type set.
-
-        Parameters
-        ----------
-        args : `argparse.Namespace`_
-            A copy of the current arguments.
-
-        Returns
-        -------
-        `argparse.Namespace`_
-            The arguments to re-run ``chk_flats`` with.
-        """
-        args.type = self.flat_types[self.w['type'].get_index()]
-        return args
-
-
-class EdgesView(PypeItView):
-    """
-    Controls the display of an Edges calibration file made by
-    ``pypeit_chk_edges``.
-
-    The display has two channels, locked together in pan and zoom: the trace
-    image (``Trace Image``), typically a combination of dome flats, and the
-    Sobel-filtered image used to detect the slit edges (``Sobel
-    Filtered``).
-
-    **Overlays**: the slit edges (green left, magenta right) and their IDs.
-    For edges that have been synchronized into slits, the IDs are the slit
-    IDs (aquamarine, with the slit-mask IDs in cyan); otherwise each edge has
-    its own ID.  If the Slits file is found, its edges are shown instead of
-    those in the Edges file.
-
-    This display has no options.
-    """
-    script = 'pypeit_chk_edges'
-    file_arg = 'trace_file'
-
-
-class CalibView(PypeItView):
-    """
-    Controls the display of a single-image calibration file (e.g. Bias, Arc,
-    Dark, Tiltimg or Alignment) made by ``pypeit_show_calib``.
-
-    The calibration image is shown in a channel named after the file,
-    optionally with its inverse variance (``-ivar``) and mask bits (``-mask``)
-    in channels locked to it in pan and zoom.
-
-    **Overlays**: if requested, the slit edges (green left, magenta right) and
-    the slit IDs (aquamarine, with the slit-mask IDs in cyan).
-
-    **Options**, equivalent to the ``pypeit_show_calib`` options:
-
-    - **Inverse variance** (``--ivar``): add the inverse-variance channel.
-    - **Mask** (``--mask``): add the mask-bits channel.
-    - **Slits** (``--slits``): overlay the slit edges, if the Slits file is
-      found in the calibration directory recorded in the file or in the
-      directory of the file.
-    """
-    script = 'pypeit_show_calib'
-
-    def build_options(self, vbox):
-        """
-        Add the channel and slit options.
-
-        Parameters
-        ----------
-        vbox : ``ginga.gw.Widgets.VBox``
-            Container for the widgets.
-
-        Returns
-        -------
-        :obj:`bool`
-            True, because options were added.
-        """
-        args = self.state.args
-        for key, label, tip in (
-                ('ivar', 'Inverse variance', 'Add a channel with the inverse variance'),
-                ('mask', 'Mask', 'Add a channel with the mask bits'),
-                ('slits', 'Slits', 'Overlay the slit edges, if the Slits file is found')):
-            cb = Widgets.CheckBox(label)
-            cb.set_state(getattr(args, key))
-            cb.set_tooltip(tip)
-            vbox.add_widget(cb, stretch=0)
-            self.w[key] = cb
-        return True
-
-    def options_args(self, args):
-        """
-        Return the arguments with the channel and slit options set.
-
-        Parameters
-        ----------
-        args : `argparse.Namespace`_
-            A copy of the current arguments.
-
-        Returns
-        -------
-        `argparse.Namespace`_
-            The arguments to re-run ``show_calib`` with.
-        """
-        for key in ('ivar', 'mask', 'slits'):
-            setattr(args, key, self.w[key].get_state())
-        return args
-
-
-class TiltsView(PypeItView):
-    """
-    Controls the display of a Tilts calibration file made by
-    ``pypeit_chk_tilts``.
-
-    The Tiltimg image used to trace the arc-line tilts is shown in the
-    ``Tilts`` channel, masked outside the slits.  The cursor readout shows
-    the wavelength at the cursor, if the WaveCalib file is found.
-
-    **Overlays**: the tilts, i.e. the good 2D tilt fits (blue), the pixels
-    masked in the tracing (red), the pixels rejected in the 2D fit (yellow),
-    optionally the pixels of the traced tilts (cyan), and a legend of these
-    colors; and the slit edges and IDs.
-
-    - **Traced tilt pixels** (``--show_traces``): mark every pixel of the
-      traced tilts.  This can be slow to draw.
-
-    This display has no other options.
-    """
-    script = 'pypeit_chk_tilts'
-
-    def build_overlay_options(self, vbox):
-        """
-        Add the traced-tilts option.
-
-        Parameters
-        ----------
-        vbox : ``ginga.gw.Widgets.VBox``
-            Container for the widgets.
-        """
-        tilts = self.state.overlays_for(['Tilts'])
-        if len(tilts) == 0:
-            return
-        cb = Widgets.CheckBox('Traced tilt pixels')
-        cb.set_state(tilts[0].kwargs['points'])
-        cb.set_tooltip('Show the pixels of the traced tilts (slow to draw)')
-        cb.add_callback('activated', self.toggle_points_cb, tilts[0])
-        vbox.add_widget(cb, stretch=0)
-        self.w['show_traces'] = cb
-
-    def toggle_points_cb(self, w, state, overlay):
-        """
-        Callback of the traced-tilts check box: redraw the tilts.
-
-        Parameters
-        ----------
-        w : ``ginga.gw.Widgets.CheckBox``
-            The check box.
-        state : :obj:`bool`
-            True to show the traced tilt pixels.
-        overlay : :class:`~pypeit.display.remote_handlers.Overlay`
-            The tilts overlay.
-        """
-        overlay.kwargs['points'] = state
-        self.state.args.show_traces = state
-        self.redraw_overlay(overlay)
 
 
 class FileView(PypeItView):

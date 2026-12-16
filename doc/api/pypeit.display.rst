@@ -8,6 +8,8 @@ Subpackages
    :maxdepth: 4
 
    pypeit.display.qlview
+   pypeit.display.viewer
+   pypeit.display.views
 
 Submodules
 ----------
@@ -17,8 +19,7 @@ Submodules
 
    pypeit.display.display
    pypeit.display.pypeit_modes
-   pypeit.display.slitwavelength
-   pypeit.display.spec1dview
+   pypeit.display.remote
 
 Module contents
 ---------------

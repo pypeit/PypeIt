@@ -210,7 +210,7 @@ class WaveTilts(calibframe.CalibFrame):
         tilts.
 
         This does not interact with any viewer; see :func:`show` and
-        :func:`pypeit.display.remote_handlers.chk_tilts`.
+        :func:`pypeit.display.views.tilts.chk_tilts`.
 
         Args:
             waveimg (`numpy.ndarray`_, optional):
