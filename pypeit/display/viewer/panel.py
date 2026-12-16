@@ -162,12 +162,12 @@ class PypeItView(GingaPlugin.LocalPlugin):
 
         Parameters
         ----------
-        args : `argparse.Namespace`_
+        args : :class:`argparse.Namespace`
             A copy of the current arguments, which may be changed.
 
         Returns
         -------
-        `argparse.Namespace`_
+        :class:`argparse.Namespace`
             The arguments to re-run the command with.
         """
         return args
@@ -261,9 +261,11 @@ class PypeItView(GingaPlugin.LocalPlugin):
         hbox.add_widget(Widgets.Label('File:'), stretch=0)
         entry = Widgets.TextEntry()
         entry.set_text('' if self.state.path is None else str(self.state.path))
-        entry.set_tooltip('Path of the file shown.  Enter the path of another file and press '
-                          'Return (or Reload) to show it instead; a relative path is relative '
-                          'to the directory of the file shown.')
+        entry.set_tooltip(
+            'Path of the file shown.  Enter the path of another file and press '
+            'Return (or Reload) to show it instead; a relative path is relative '
+            'to the directory of the file shown.'
+        )
         entry.add_callback('activated', lambda w: self.reload_cb())
         self.w['file'] = entry
         hbox.add_widget(entry, stretch=1)
@@ -319,8 +321,10 @@ class PypeItView(GingaPlugin.LocalPlugin):
         fr = Widgets.Frame('Slits' if table.id_name == 'Slit' else 'Orders')
         tree_view = Widgets.TreeView(selection='single', sortable=True)
         # The column types make the columns sort numerically
-        columns = [(table.id_name, 'id', 'int'), ('Center', 'center', 'float'),
-                   ('Width', 'width', 'float')]
+        columns = [
+            (table.id_name, 'id', 'int'), ('Center', 'center', 'float'),
+            ('Width', 'width', 'float')
+        ]
         if table.maskdef_ids is not None:
             columns.insert(1, ('Mask ID', 'maskdef_id', 'int'))
         tree_view.setup_table(columns, 1, 'id')
@@ -448,8 +452,10 @@ class PypeItView(GingaPlugin.LocalPlugin):
             return
         _, spec = viewer.get_pan(coord='data')
         x, y, _ = self.state.slits.position(index, spec=spec)
-        min_scale = slit_zoom(self.state.slits.max_width(), viewer.get_window_size(),
-                              viewer.get_transforms(), viewer.get_rotation())
+        min_scale = slit_zoom(
+            self.state.slits.max_width(), viewer.get_window_size(), viewer.get_transforms(),
+            viewer.get_rotation()
+        )
         # The channels of the display are linked, so moving the reference
         # moves them all
         with viewer.suppress_redraw:
@@ -464,12 +470,14 @@ class PypeItView(GingaPlugin.LocalPlugin):
 
         Parameters
         ----------
-        args : `argparse.Namespace`_
+        args : :class:`argparse.Namespace`
             Arguments for the command.
         """
         _args = dict(vars(args))
-        _args.update(clear=False, replace_channels=list(self.state.chnames),
-                     channel_suffix=self.state.suffix)
+        _args.update(
+            clear=False, replace_channels=list(self.state.chnames),
+            channel_suffix=self.state.suffix
+        )
         try:
             plugin = self.fv.gpmon.get_plugin('PypeItRemote')
         except KeyError:
@@ -488,7 +496,7 @@ class PypeItView(GingaPlugin.LocalPlugin):
 
         Returns
         -------
-        `argparse.Namespace`_
+        :class:`argparse.Namespace`
             The arguments, or None if the file entered does not exist.
         """
         args = argparse.Namespace(**vars(self.state.args))
@@ -541,8 +549,10 @@ class PypeItView(GingaPlugin.LocalPlugin):
         # the panel; the Sphinx include directives that end it are not help
         module_doc = inspect.getmodule(PypeItView).__doc__
         usage = module_doc[module_doc.find('Control panel\n'):module_doc.find('.. include')]
-        text = f"{name}\n{'=' * len(name)}\n\n{inspect.cleandoc(type(self).__doc__)}\n\n" \
-               f"{usage.strip()}\n"
+        text = (
+            f"{name}\n{'=' * len(name)}\n\n{inspect.cleandoc(type(self).__doc__)}\n\n"
+            f"{usage.strip()}\n"
+        )
         self.fv.show_help_text(name, text)
 
     def close(self):
@@ -564,6 +574,9 @@ class PypeItView(GingaPlugin.LocalPlugin):
         self.gui_up = False
 
     def __str__(self):
+        """
+        Return the name used by ginga for the plugin.
+        """
         return type(self).__name__.lower()
 
 

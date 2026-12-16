@@ -1042,8 +1042,12 @@ def ech_pca_traces(
                 display.show_trace(viewer, ch, sobjs_final.TRACE_SPAT[iord].T, sobjs_final.NAME, color='cyan')
 
         # Labels for the traces
-        for i, (label, color) in enumerate([('final trace', 'cyan'), ('PCA fit', 'yellow'),
-                                            ('predicted', 'red'), ('originally found', 'magenta')]):
+        for i, (label, color) in enumerate(
+            [
+                ('final trace', 'cyan'), ('PCA fit', 'yellow'), ('predicted', 'red'),
+                ('originally found', 'magenta')
+            ]
+        ):
             display.show_text(viewer, ch, nspat / 2 - 40, nspec / 2 - 30*i, label, color=color)
         display.show()
     # TODO two things need to be debugged. 1) For objects which were found and traced, i don't think we should be updating the tracing with

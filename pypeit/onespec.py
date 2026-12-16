@@ -25,7 +25,7 @@ def is_onespec_file(ifile):
     Only the header of the first extension is read.
 
     Args:
-        ifile (:obj:`str`, `Path`_):
+        ifile (:obj:`str`, :class:`pathlib.Path`):
             FITS file to check.
 
     Returns:

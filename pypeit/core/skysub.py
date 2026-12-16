@@ -1013,8 +1013,10 @@ def local_skysub_extract(sciimg, sciivar, tilts, waveimg, global_sky, thismask, 
 
     # If requested display the model fits for this slit
     if show_resids:
-        viewer, ch = display.show_image((sciimg - skyimage - objimage) * np.sqrt(modelivar) * thismask,
-                                        chname='residuals', cuts=(-5.0, 5.0))
+        viewer, ch = display.show_image(
+            (sciimg - skyimage - objimage) * np.sqrt(modelivar) * thismask, chname='residuals',
+            cuts=(-5.0, 5.0)
+        )
         # Overplot the traces
         for spec in sobjs:
             if spec.hand_extract_flag is False:
@@ -1025,14 +1027,16 @@ def local_skysub_extract(sciimg, sciivar, tilts, waveimg, global_sky, thismask, 
 
         # These are the pixels that were masked by the extraction
         spec_mask, spat_mask = np.where((outmask == False) & (inmask == True))
-        display.show_points(viewer, ch, spec_mask, spat_mask, color='red',
-                            legend='masked by extraction', legend_spec=nspec / 2,
-                            legend_spat=nspat / 2)
+        display.show_points(
+            viewer, ch, spec_mask, spat_mask, color='red', legend='masked by extraction',
+            legend_spec=nspec / 2, legend_spat=nspat / 2
+        )
         # These are the pixels that were originally masked
         spec_omask, spat_omask = np.where((inmask == False) & (thismask == True))
-        display.show_points(viewer, ch, spec_omask, spat_omask, color='cyan',
-                            legend='masked initially', legend_spec=nspec / 2 + 30,
-                            legend_spat=nspat / 2)
+        display.show_points(
+            viewer, ch, spec_omask, spat_omask, color='cyan', legend='masked initially',
+            legend_spec=nspec / 2 + 30, legend_spat=nspat / 2
+        )
         display.show()
 
     return skyimage[thismask], bkg_redux_skyimage[thismask] if bkg_redux_skyimage is not None else None, \

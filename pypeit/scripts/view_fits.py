@@ -31,12 +31,14 @@ class ViewFits(scriptbase.PypeItDisplayScript):
         parser.add_argument('--exten', type=int, default=None,
                             help='Show a FITS extension in the raw file. Note --proc and --mosaic '
                                  'will not work with this option.')
-        parser.add_argument('--det', type=str, default=['1'], nargs='*',
-                            help='Detector(s) to show.  If more than one, the list of detectors, i.e. --det 4 8 '
-                                 'to show detectors 4 and 8. This combination must be one of the allowed '
-                                 'mosaics hard-coded for the selected '
-                                 'spectrograph.  Using "mosaic" for gemini_gmos, keck_deimos, or '
-                                 'keck_lris will show the mosaic of all detectors.')
+        parser.add_argument(
+            '--det', type=str, default=['1'], nargs='*',
+            help='Detector(s) to show.  If more than one, the list of detectors, i.e. --det 4 8 '
+                 'to show detectors 4 and 8. This combination must be one of the allowed '
+                 'mosaics hard-coded for the selected '
+                 'spectrograph.  Using "mosaic" for gemini_gmos, keck_deimos, or '
+                 'keck_lris will show the mosaic of all detectors.'
+        )
         parser.add_argument('--chname', type=str, default='Image', help='Name of Ginga tab')
         parser.add_argument('--showmask', default=False, help='Overplot masked pixels',
                             action='store_true')
@@ -64,5 +66,7 @@ class ViewFits(scriptbase.PypeItDisplayScript):
             raise PypeItError(f'{args.file} does not exist!')
 
         # The PypeIt viewer reads and shows the image
-        remote.send_command('view_fits', args, path_args=['file', 'bkg_file'],
-                            replace=args.clear, timeout=args.timeout, port=args.port)
+        remote.send_command(
+            'view_fits', args, path_args=['file', 'bkg_file'], replace=args.clear,
+            timeout=args.timeout, port=args.port
+        )

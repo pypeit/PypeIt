@@ -22,8 +22,9 @@ class Launcher:
     Two kinds of subprocess are distinguished:
 
     * :meth:`launch` — a fire-and-forget **inspection viewer** (e.g.
-      ``pypeit_show_calib``, ``pypeit_chk_*``).  It does not touch the run lock, and
-      its progress is reported on the activity bar's Inspection channel.
+      ``pypeit_show_calib``, ``pypeit_chk_*``).  It does not touch the run
+      lock, and its progress is reported on the activity bar's Inspection
+      channel.
     * :meth:`run` — a **PypeIt reduction run** (e.g. ``run_pypeit``,
       ``pypeit_run_to_calibstep``).  It holds the single-run lock while
       active (so a second run cannot be launched), reports on the Build

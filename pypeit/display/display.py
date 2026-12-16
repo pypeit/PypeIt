@@ -79,7 +79,9 @@ class RecordingViewer:
 
     @property
     def pending(self):
-        """True if there are recorded displays not yet sent to the viewer."""
+        """
+        True if there are recorded displays not yet sent to the viewer.
+        """
         return len(self.ops) > 0
 
     def draw(self, func, ch=None, **kwargs):
@@ -102,7 +104,7 @@ class RecordingViewer:
             The channel, if ``func`` is ``'show_image'``, or None.
         """
         self.ops.append((func, None if ch is None else ch.name, kwargs))
-        return RecordedChannel(kwargs['chname']) if func == 'show_image' else None
+        return None if func != 'show_image' else RecordedChannel(kwargs['chname'])
 
 
 def set_viewer(viewer):
@@ -208,19 +210,22 @@ def write_recorded(ops, directory):
     ----------
     ops : :obj:`list`
         The calls recorded by a :class:`RecordingViewer`.
-    directory : :obj:`str`, `Path`_
+    directory : :obj:`str`, :class:`pathlib.Path`
         Directory for the files; must exist.
 
     Returns
     -------
-    `Path`_
+    :class:`pathlib.Path`
         The file listing the calls (``display.json``); the arrays are saved
         in ``.npy`` files next to it.
     """
     arrays = []
-    calls = [dict(func=func, chname=chname,
-                  kwargs={k: _encode(v, directory, arrays) for k, v in kwargs.items()})
-             for func, chname, kwargs in ops]
+    calls = [
+        dict(
+            func=func, chname=chname,
+            kwargs={k: _encode(v, directory, arrays) for k, v in kwargs.items()}
+        ) for func, chname, kwargs in ops
+    ]
     manifest = Path(directory) / 'display.json'
     with open(manifest, 'w') as f:
         json.dump(calls, f)
@@ -307,8 +312,7 @@ def show(block=True, message=None):
         _send_recorded(current_viewer(), message=message)
 
 
-def connect_to_ginga(host=None, port=None, raise_err=False, allow_new=False,
-                     disable_plugins=None):
+def connect_to_ginga(host=None, port=None, raise_err=False, allow_new=False, disable_plugins=None):
     """
     Return the PypeIt ginga viewer.
 
@@ -371,9 +375,10 @@ def show_image(inp, chname='Image', waveimg=None, rms_img=None, mask=None, exten
             PypeIt viewer by :func:`show`.
 
     Returns:
-        :obj:`tuple`: The viewer (:class:`~pypeit.display.viewer.app.PypeItViewer`)
-        and the ginga channel (``ginga.rv.Channel.Channel``) with the displayed
-        image, or their stand-ins (:class:`RecordingViewer` and
+        :obj:`tuple`: The viewer
+        (:class:`~pypeit.display.viewer.app.PypeItViewer`) and the ginga
+        channel (``ginga.rv.Channel.Channel``) with the displayed image, or
+        their stand-ins (:class:`RecordingViewer` and
         :class:`RecordedChannel`), to pass to the other display functions.
 
     Raises:
@@ -415,8 +420,8 @@ def mask_flags_rgba(mask):
             Bitmask array with the reasons pixels are masked.
 
     Returns:
-        `numpy.ndarray`_: RGBA image, with shape ``mask.shape + (4,)`` and
-        type ``uint8``.
+        :class:`numpy.ndarray`: RGBA image, with shape ``mask.shape + (4,)``
+        and type ``uint8``.
     """
     # Select pixels on any slit
     onslit = mask.flagged('OFFSLITS', invert=True)
@@ -426,10 +431,10 @@ def mask_flags_rgba(mask):
 
     # Later flags take precedence where pixels have more than one flag
     rgba = np.zeros(onslit.shape + (4,), dtype=np.uint8)
-    layers = [(mask.flagged(flag=other_flags), (255, 255, 0)),
-              (mask.extract, (255, 0, 0)),
-              (mask.cr, (0, 255, 255)),
-              (mask.bpm, (255, 0, 255))]
+    layers = [
+        (mask.flagged(flag=other_flags), (255, 255, 0)), (mask.extract, (255, 0, 0)),
+        (mask.cr, (0, 255, 255)), (mask.bpm, (255, 0, 255))
+    ]
     for flagged, rgb in layers:
         rgba[flagged & onslit] = rgb + (255,)
     return rgba

@@ -217,7 +217,7 @@ class WaveTilts(calibframe.CalibFrame):
                 Image with the wavelength solution.  If None, it is built from
                 the WaveCalib file, if found and the slits match the tilt
                 image.
-            calib_dir (`Path`_, optional):
+            calib_dir (:class:`pathlib.Path`, optional):
                 Directory with the Tiltimg, Slits and WaveCalib files.  If None
                 or it does not exist, the directory recorded in this object is
                 used.
@@ -233,8 +233,10 @@ class WaveTilts(calibframe.CalibFrame):
             _calib_dir = calib_dir
             log.info(f'Searching for other calibration files in {str(_calib_dir)}')
         else:
-            log.info('Searching for other calibration files in the default directory '
-                     f'{str(_calib_dir)}')
+            log.info(
+                'Searching for other calibration files in the default directory '
+                f'{str(_calib_dir)}'
+            )
 
         cal_file = Path(_calib_dir).absolute() / self.tiltimg_filename
         if not cal_file.exists():
@@ -264,10 +266,13 @@ class WaveTilts(calibframe.CalibFrame):
             left, right, slit_ids = left[:,gpm], right[:,gpm], slits.spat_id[gpm]
 
         # get waveimg
-        if waveimg is None and slits is not None \
-                and (slits.nspec, slits.nspat) == tilt_img_dict.image.shape:
-            wv_calib_name = wavecalib.WaveCalib.construct_file_name(self.calib_key,
-                                                                    calib_dir=_calib_dir)
+        if (
+            waveimg is None and slits is not None
+            and (slits.nspec, slits.nspat) == tilt_img_dict.image.shape
+        ):
+            wv_calib_name = wavecalib.WaveCalib.construct_file_name(
+                self.calib_key, calib_dir=_calib_dir
+            )
             if Path(wv_calib_name).absolute().exists():
                 wv_calib = wavecalib.WaveCalib.from_file(wv_calib_name, chk_version=chk_version)
                 tilts = self.fit2tiltimg(slitmask, flexure=self.spat_flexure)
@@ -276,8 +281,9 @@ class WaveTilts(calibframe.CalibFrame):
                 log.warning('Could not load Wave image to show with tilts image.')
 
         # tilt image and its cuts
-        tilt_img = tilt_img_dict.image * (slitmask != -1) if slitmask is not None \
-                        else tilt_img_dict.image
+        tilt_img = (
+            tilt_img_dict.image * (slitmask != -1) if slitmask is not None else tilt_img_dict.image
+        )
         zmax = stats.sigma_clip(tilt_img, sigma=10, return_bounds=True)[2]
         zmin = stats.sigma_clip(tilt_img, sigma=5, return_bounds=True)[1] * 2
         return TiltShowData(
@@ -292,16 +298,16 @@ class WaveTilts(calibframe.CalibFrame):
         Show Tiltimg in ginga with the tilts traced and fitted overlaid
 
         Args:
-            waveimg (`numpy.ndarray`_, optional):
+            waveimg (:class:`numpy.ndarray`, optional):
                 Image with the wavelength solution.
             wcs_match (bool, optional):
-                If True, use this image as a reference image for the WCS and match all
-                image in other channels to it.
+                If True, use this image as a reference image for the WCS and
+                match all image in other channels to it.
             show_traces (bool, optional):
                 If True, show the traces of the tilts on the image.
-            calib_dir (`Path`_):
-                Path to the calibration directory.  If None, the path is taken from the
-                WaveTilts object.
+            calib_dir (:class:`pathlib.Path`):
+                Path to the calibration directory.  If None, the path is taken
+                from the WaveTilts object.
             chk_version (:obj:`bool`, optional):
                 When reading in existing files written by PypeIt, perform strict
                 version checking to ensure a valid file.  If False, the code

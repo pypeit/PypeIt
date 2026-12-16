@@ -16,9 +16,11 @@ class Show2DSpec(scriptbase.PypeItDisplayScript):
 
     @classmethod
     def get_parser(cls, width=None):
-        parser = super().get_parser(description='Display sky subtracted, spec2d image in the '
-                                                'PypeIt viewer (see pypeit_ginga).',
-                                    width=width, default_log_file=True)
+        parser = super().get_parser(
+            description='Display sky subtracted, spec2d image in the '
+                        'PypeIt viewer (see pypeit_ginga).',
+            width=width, default_log_file=True
+        )
 
         parser.add_argument('file', type=str, default=None, help='Path to a PypeIt spec2d file')
         parser.add_argument('--list', default=False, action='store_true',
@@ -81,5 +83,7 @@ class Show2DSpec(scriptbase.PypeItDisplayScript):
         from pypeit.display import remote
 
         # The PypeIt viewer reads and shows the file
-        remote.send_command('show_2dspec', args, path_args=['file'], replace=args.clear,
-                            timeout=args.timeout, port=args.port)
+        remote.send_command(
+            'show_2dspec', args, path_args=['file'], replace=args.clear, timeout=args.timeout,
+            port=args.port
+        )

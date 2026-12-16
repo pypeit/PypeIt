@@ -438,7 +438,10 @@ class PypeItMetadataController(QObject):
             # Make sure to strip comments off commented out files
             file = Path(metadata_row['directory'], metadata_row['filename'].lstrip('# '))
             if not file.exists():
-                display_error(self._main_controller.main_window, f"Could not find {file.name} in {file.parent}.")
+                display_error(
+                    self._main_controller.main_window,
+                    f"Could not find {file.name} in {file.parent}."
+                )
                 return
             files.append(file)
 
@@ -447,10 +450,12 @@ class PypeItMetadataController(QObject):
             # shown in the same one
             remote.connect(while_waiting=QApplication.processEvents)
             for file in files:
-                subprocess.Popen([
-                    'pypeit_view_fits', self._model.spectrograph.name, str(file), '--det', str(n),
-                    '--chname', f'{file.name} {det_name}', '--no_clear'
-                ])
+                subprocess.Popen(
+                    [
+                        'pypeit_view_fits', self._model.spectrograph.name, str(file), '--det',
+                        str(n), '--chname', f'{file.name} {det_name}', '--no_clear'
+                    ]
+                )
         except (PypeItError, OSError) as e:
             display_error(
                 self._main_controller.main_window,

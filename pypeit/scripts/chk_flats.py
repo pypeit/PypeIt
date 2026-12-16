@@ -19,8 +19,10 @@ class ChkFlats(scriptbase.PypeItDisplayScript):
                                     width=width)
         parser.add_argument('file', type=str,
                             help='PypeIt Flat file [e.g. Flat_A_1_DET01.fits]')
-        parser.add_argument("--type", type=str, default='all', choices=['pixel', 'illum', 'all'],
-                            help="Which flats to display.")
+        parser.add_argument(
+            "--type", type=str, default='all', choices=['pixel', 'illum', 'all'],
+            help="Which flats to display."
+        )
         parser.add_argument('--try_old', default=False, action='store_true',
                             help='Attempt to load old datamodel versions.  A crash may ensue..')
         return parser

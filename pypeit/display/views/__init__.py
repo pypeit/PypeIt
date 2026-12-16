@@ -7,7 +7,7 @@ by the :class:`~pypeit.display.viewer.server.PypeItRemote` ginga plugin.
 
 Each handler runs one PypeIt display command inside the PypeIt viewer.  It is
 called on a ginga worker thread as ``handler(fv, args, job)``, where ``fv`` is
-the ginga reference viewer shell, ``args`` is the `argparse.Namespace`_ parsed
+the ginga reference viewer shell, ``args`` is the :class:`argparse.Namespace` parsed
 by the script that sent the command, and ``job`` is the
 :class:`~pypeit.display.viewer.jobs.RemoteJob` running it.
 

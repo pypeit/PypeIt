@@ -81,7 +81,7 @@ class ViewState:
     ----------
     command : :obj:`str`
         Name of the command; used to re-run it.
-    args : `argparse.Namespace`_
+    args : :class:`argparse.Namespace`
         Arguments of the command; used to re-run it.
     path : :obj:`str`
         File that was displayed.
@@ -134,8 +134,9 @@ def _registered_views(fv):
         views = fv.gpmon.get_plugin('PypeItRemote').views
     except (AttributeError, KeyError):
         return []
-    views[:] = [state for state in views
-                    if any(fv.has_channel(chname) for chname in state.chnames)]
+    views[:] = [
+        state for state in views if any(fv.has_channel(chname) for chname in state.chnames)
+    ]
     return views
 
 
@@ -149,7 +150,7 @@ def channel_suffix(fv, args, command, path, names):
     ----------
     fv : ``ginga.rv.Control.GingaShell``
         The ginga reference viewer shell.
-    args : `argparse.Namespace`_
+    args : :class:`argparse.Namespace`
         Arguments of the command.  If ``args.clear`` is False (e.g.,
         ``--no_clear``), the existing channels are kept.  If
         ``args.replace_channels`` is defined (e.g., when a view plugin
@@ -197,7 +198,7 @@ def prepare_display(fv, args, chnames):
     ----------
     fv : ``ginga.rv.Control.GingaShell``
         The ginga reference viewer shell.
-    args : `argparse.Namespace`_
+    args : :class:`argparse.Namespace`
         Arguments of the command; see :func:`channel_suffix`.
     chnames : :obj:`list`
         Names of the channels of the new display, which are reused if they
@@ -230,7 +231,7 @@ def show_channel(viewer, state, chname, image, cuts=None, overlays=None):
         images for the cursor readout.
     chname : :obj:`str`
         Name of the channel.
-    image : `numpy.ndarray`_
+    image : :class:`numpy.ndarray`
         Image to show.
     cuts : :obj:`tuple`, optional
         Lower and upper cut levels.
@@ -242,8 +243,10 @@ def show_channel(viewer, state, chname, image, cuts=None, overlays=None):
     ch = viewer.channel(chname)
     # Only redraw the channel once everything has been added
     with ch.fitsimage.suppress_redraw:
-        display.show_image(image, chname=chname, waveimg=state.waveimg, rms_img=state.rms_img,
-                           cuts=cuts, viewer=viewer)
+        display.show_image(
+            image, chname=chname, waveimg=state.waveimg, rms_img=state.rms_img, cuts=cuts,
+            viewer=viewer
+        )
         for overlay in state.overlays_for([] if overlays is None else overlays):
             if chname not in overlay.chnames:
                 overlay.chnames.append(chname)
@@ -278,7 +281,7 @@ def finish_display(fv, state, plugin_name=None, link=True):
         return
     if link and len(chnames) > 1:
         viewer.set_wcs_match(chnames[0], chnames=chnames)
-    viewer.fit_channels(chnames)
+    viewer.fit_channels(chnames=chnames)
     views = _registered_views(fv)
     # Forget the displays replaced by this one
     views[:] = [view for view in views if not set(view.chnames) & set(chnames)]
@@ -320,14 +323,17 @@ def display_view(fv, job, state, channels, plugin_name=None, link=True):
     """
     names = [channel['chname'] for channel in channels]
     if state.suffix == '':
-        state.suffix = fv.gui_call(channel_suffix, fv, state.args, state.command, state.path,
-                                   names)
+        state.suffix = fv.gui_call(
+            channel_suffix, fv, state.args, state.command, state.path, names
+        )
     chnames = [f'{name}{state.suffix}' for name in names]
     fv.gui_call(prepare_display, fv, state.args, chnames)
     viewer = wrap_shell(fv)
     state.chnames = []
     for channel, chname in zip(channels, chnames):
         job.check_cancel()
-        fv.gui_call(show_channel, viewer, state, chname, channel['image'],
-                    cuts=channel.get('cuts'), overlays=channel.get('overlays'))
+        fv.gui_call(
+            show_channel, viewer, state, chname, channel['image'], cuts=channel.get('cuts'),
+            overlays=channel.get('overlays')
+        )
     fv.gui_call(finish_display, fv, state, plugin_name=plugin_name, link=link)

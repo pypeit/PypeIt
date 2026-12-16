@@ -51,10 +51,12 @@ class RunPypeIt(scriptbase.ScriptBase):
                             action='store_false',
                             help='Do not load previously generated calibrations, even ones made '
                                  'during the run.')
-        parser.add_argument('-s', '--show', default=False, action='store_true',
-                            help='Show reduction steps via plots and PypeIt\'s ginga viewer.  '
-                                 'Execution is blocked until you close the plot or press Continue in '
-                                 'the viewer.')
+        parser.add_argument(
+            '-s', '--show', default=False, action='store_true',
+            help='Show reduction steps via plots and PypeIt\'s ginga viewer.  '
+                 'Execution is blocked until you close the plot or press Continue in '
+                 'the viewer.'
+        )
 
         parser.add_argument('-o', '--overwrite', default=False, action='store_true',
                             help='Overwrite any existing files/directories')

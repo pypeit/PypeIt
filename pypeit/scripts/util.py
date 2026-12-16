@@ -7,9 +7,9 @@ from pypeit.scripts import *
 def script_classes():
 
     # Recursively collect all subclasses, except for the base classes
-    scr_c = np.array([
-        c for c in all_subclasses(scriptbase.ScriptBase) if c.__module__ != scriptbase.__name__
-    ])
+    scr_c = np.array(
+        [c for c in all_subclasses(scriptbase.ScriptBase) if c.__module__ != scriptbase.__name__]
+    )
     scr_n = np.array([c.name() for c in scr_c])
     # Construct a dictionary with the script name and class
     srt = np.argsort(scr_n)

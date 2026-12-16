@@ -393,7 +393,7 @@ def test_fitgaussian2d_ginga_xy_convention():
 @photutils_required
 def test_no_source_display(monkeypatch):
     # Only noise, and a very high detection threshold
-    image = np.random.default_rng(42).normal(size=(24, 26))
+    image = np.random.default_rng(seed=42).normal(size=(24, 26))
     shown = []
     monkeypatch.setattr(datacube.display, 'show_image', lambda *args, **kwargs: None)
     monkeypatch.setattr(datacube.display, 'show', lambda **kwargs: shown.append(kwargs))

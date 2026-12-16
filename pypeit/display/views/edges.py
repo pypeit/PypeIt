@@ -27,7 +27,7 @@ def chk_edges(fv, args, job):
     ----------
     fv : ``ginga.rv.Control.GingaShell``
         The ginga reference viewer shell.
-    args : `argparse.Namespace`_
+    args : :class:`argparse.Namespace`
         Arguments parsed by ``pypeit_chk_edges``.
     job : :class:`~pypeit.display.viewer.jobs.RemoteJob`
         The job running the command.
@@ -50,16 +50,19 @@ def chk_edges(fv, args, job):
     images, slit_kwargs = edges.ginga_products(thin=10, slits=slits)
     state = ViewState('chk_edges', args, args.trace_file)
     if slit_kwargs is not None:
-        state.overlays.append(Overlay('Slit edges', 'pypeit_slits', display.show_slits,
-                                      **slit_kwargs))
+        state.overlays.append(
+            Overlay('Slit edges', 'pypeit_slits', display.show_slits, **slit_kwargs)
+        )
         if slit_kwargs['synced'] and slit_kwargs['left'].shape[1] > 0:
             id_name = 'Order' if slits is not None and slits.pypeline == 'Echelle' else 'Slit'
-            state.slits = SlitTable(slit_kwargs['left'], slit_kwargs['right'],
-                                    slit_ids=slit_kwargs.get('slit_ids'),
-                                    maskdef_ids=slit_kwargs.get('maskdef_ids'),
-                                    id_name=id_name)
-    channels = [dict(image=img, chname=chname, cuts=None, overlays=['Slit edges'])
-                for img, chname in images]
+            state.slits = SlitTable(
+                slit_kwargs['left'], slit_kwargs['right'], slit_ids=slit_kwargs.get('slit_ids'),
+                maskdef_ids=slit_kwargs.get('maskdef_ids'), id_name=id_name
+            )
+    channels = [
+        dict(image=img, chname=chname, cuts=None, overlays=['Slit edges'])
+        for img, chname in images
+    ]
     display_view(fv, job, state, channels, plugin_name='EdgesView')
 
 

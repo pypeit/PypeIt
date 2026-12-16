@@ -220,18 +220,27 @@ class Spec1DMode(Plot2DMode):
         plugin.cut_x_range('mark')
 
     def kp_next_spec(self, viewer, event, data_x, data_y):
+        """
+        Show the next spectrum in the file.
+        """
         event.accept()
 
         plugin = self.get_plugin()
         plugin.step_exten(1)
 
     def kp_prev_spec(self, viewer, event, data_x, data_y):
+        """
+        Show the previous spectrum in the file.
+        """
         event.accept()
 
         plugin = self.get_plugin()
         plugin.step_exten(-1)
 
     def kp_help(self, viewer, event, data_x, data_y):
+        """
+        Show the keyboard and mouse shortcuts of the plot.
+        """
         event.accept()
         show_key_bindings(self.fv)
 

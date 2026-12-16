@@ -102,7 +102,7 @@ def spec1d_extension(file, exten=1, obj=None, extract='OPT'):
 
     Parameters
     ----------
-    file : :obj:`str`, `Path`_
+    file : :obj:`str`, :class:`pathlib.Path`
         The spec1d file.
     exten : :obj:`int`, optional
         1-based number of the spectrum to show.  Ignored if ``obj`` is
@@ -155,7 +155,7 @@ def spec1d_channel_name(filename, channels):
 
     Parameters
     ----------
-    filename : :obj:`str`, `Path`_
+    filename : :obj:`str`, :class:`pathlib.Path`
         File to show.
     channels : :obj:`dict`
         The existing channels.  Keys are the channel names, and values are the
@@ -227,7 +227,7 @@ def show_1dspec(fv, args, job):
     ----------
     fv : ``ginga.rv.Control.GingaShell``
         The ginga reference viewer shell.
-    args : `argparse.Namespace`_
+    args : :class:`argparse.Namespace`
         Arguments parsed by ``pypeit_show_1dspec``.
     job : :class:`~pypeit.display.viewer.jobs.RemoteJob`
         The job running the command.
@@ -372,15 +372,19 @@ class Spec1dView(GingaPlugin.LocalPlugin):
         hbox = Widgets.HBox()
         hbox.set_spacing(3)
         btn = Widgets.Button("\u25c0 Previous")
-        btn.set_tooltip("Show the previous spectrum in the file (or press 'p' with the "
-                        "cursor on the plot)")
+        btn.set_tooltip(
+            "Show the previous spectrum in the file (or press 'p' with the "
+            "cursor on the plot)"
+        )
         btn.add_callback('activated', lambda w: self.step_exten(-1))
         btn.set_enabled(False)
         hbox.add_widget(btn, stretch=1)
         self.w.prev_exten = btn
         btn = Widgets.Button("Next \u25b6")
-        btn.set_tooltip("Show the next spectrum in the file (or press 'n' with the cursor "
-                        "on the plot)")
+        btn.set_tooltip(
+            "Show the next spectrum in the file (or press 'n' with the cursor "
+            "on the plot)"
+        )
         btn.add_callback('activated', lambda w: self.step_exten(1))
         btn.set_enabled(False)
         hbox.add_widget(btn, stretch=1)
@@ -439,8 +443,11 @@ class Spec1dView(GingaPlugin.LocalPlugin):
         spacer = Widgets.Label('')
         top.add_widget(spacer, stretch=1)
 
-        hint = Widgets.Label("Press 'Keys' (or 'h' with the cursor on the plot) for the "
-                             "keyboard and mouse shortcuts.", halign='left')
+        hint = Widgets.Label(
+            "Press 'Keys' (or 'h' with the cursor on the plot) for the "
+            "keyboard and mouse shortcuts.",
+            halign='left'
+        )
         # Wrap the hint, so that it does not keep the panel wide
         hint.get_widget().setWordWrap(True)
         top.add_widget(hint, stretch=0)
@@ -455,8 +462,10 @@ class Spec1dView(GingaPlugin.LocalPlugin):
         btn.add_callback('activated', lambda w: self.help())
         btns.add_widget(btn, stretch=0)
         btn = Widgets.Button("Keys")
-        btn.set_tooltip("Show the keyboard and mouse shortcuts of the plot "
-                        "(or press 'h' with the cursor on the plot)")
+        btn.set_tooltip(
+            "Show the keyboard and mouse shortcuts of the plot "
+            "(or press 'h' with the cursor on the plot)"
+        )
         btn.add_callback('activated', lambda w: self.show_keys())
         btns.add_widget(btn, stretch=0)
         btns.add_widget(Widgets.Label(''), stretch=1)
@@ -466,7 +475,9 @@ class Spec1dView(GingaPlugin.LocalPlugin):
         self.gui_up = True
 
     def show_keys(self):
-        """Show the keyboard and mouse bindings of the plot in a help tab."""
+        """
+        Show the keyboard and mouse bindings of the plot in a help tab.
+        """
         show_key_bindings(self.fv)
 
     def set_z_cb(self, w):
@@ -815,8 +826,7 @@ class Spec1dView(GingaPlugin.LocalPlugin):
             names = [Path(filepath).name]
         else:
             self.onespec = None
-            self.sobjs = specobjs.SpecObjs.from_fitsfile(filepath,
-                                                         chk_version=False)
+            self.sobjs = specobjs.SpecObjs.from_fitsfile(filepath, chk_version=False)
             names = self.sobjs.NAME
         self.num_exten = len(names)
         self.w.extensions.set_text(str(self.num_exten))
@@ -892,8 +902,8 @@ class Spec1dView(GingaPlugin.LocalPlugin):
         object, and set the (fixed) extraction and fluxing in the UI.
 
         Returns:
-            :obj:`tuple`: The wavelength, flux, inverse variance, and good-pixel
-            mask arrays.
+            :obj:`tuple`: The wavelength, flux, inverse variance, and
+            good-pixel mask arrays.
         """
         spec = self.onespec
         # A OneSpec has a single extraction and is either fluxed or not; show
@@ -914,12 +924,16 @@ class Spec1dView(GingaPlugin.LocalPlugin):
             ivar = utils.inverse(np.square(np.asarray(spec.sigma, dtype=float)))
         else:
             ivar = np.ones_like(flux)
-        gpm = np.ones(flux.shape, dtype=bool) if spec.mask is None \
-                else np.asarray(spec.mask).astype(bool)
+        gpm = (
+            np.ones(flux.shape, dtype=bool) if spec.mask is None
+            else np.asarray(spec.mask).astype(bool)
+        )
         return wave, flux, ivar, gpm
 
     def _plot_arrays(self, wave, flux, ivar, gpm):
-        """Apply the masking and smoothing selected and replot the spectrum."""
+        """
+        Apply the masking and smoothing selected and replot the spectrum.
+        """
         sig = np.sqrt(utils.inverse(ivar))
         wave_gpm = wave > 1.0
         wave, flux, sig, gpm = (wave[wave_gpm], flux[wave_gpm],
@@ -1049,7 +1063,9 @@ class Spec1dView(GingaPlugin.LocalPlugin):
         self.set_exten_cb(self.w.exten, new)
 
     def _update_exten_arrows(self):
-        """Enable the previous/next arrows only if there is a spectrum to move to."""
+        """
+        Enable the previous/next arrows only if there is a spectrum to move to.
+        """
         self.w.prev_exten.set_enabled(self.exten > 0)
         self.w.next_exten.set_enabled(self.exten < self.num_exten - 1)
 

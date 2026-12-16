@@ -479,9 +479,9 @@ class FlatImages(calibframe.CalibFrame):
 
         Args:
             frametype (str, optional):
-                String used to select the flats to be displayed.  The frame type
-                should be 'illum' to show the illumflat version, 'pixel' to show
-                the pixelflat version, or 'all' to show both.
+                String used to select the flats to be displayed.  The frame
+                type should be 'illum' to show the illumflat version, 'pixel'
+                to show the pixelflat version, or 'all' to show both.
             slits (:class:`~pypeit.slittrace.SlitTraceSet`):
                 Definition of the slit edges
             wcs_match (:obj:`bool`, optional):
@@ -507,9 +507,9 @@ class FlatImages(calibframe.CalibFrame):
 
         Args:
             frametype (str, optional):
-                String used to select the flats to be displayed.  The frame type
-                should be 'illum' to show the illumflat version, 'pixel' to show
-                the pixelflat version, or 'all' to show both.
+                String used to select the flats to be displayed.  The frame
+                type should be 'illum' to show the illumflat version, 'pixel'
+                to show the pixelflat version, or 'all' to show both.
             slits (:class:`~pypeit.slittrace.SlitTraceSet`):
                 Definition of the slit edges.  If None, the code tries to read
                 the slits file associated with this calibration.
@@ -521,7 +521,7 @@ class FlatImages(calibframe.CalibFrame):
             only including the images that are available; the slits
             (:class:`~pypeit.slittrace.SlitTraceSet`), with the bad flats
             masked, which can be None; and the wavelength image
-            (`numpy.ndarray`_), which can be None.
+            (:class:`numpy.ndarray`), which can be None.
         """
         if frametype not in ['all', 'pixel', 'illum']:
             raise PypeItError(f'Unknown flat type: {frametype}.  Must be pixel, illum, or all.')

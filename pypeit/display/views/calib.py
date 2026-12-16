@@ -35,7 +35,7 @@ def read_calib_image(calib_file, chk_version=True):
 
     Parameters
     ----------
-    calib_file : :obj:`str`, `Path`_
+    calib_file : :obj:`str`, :class:`pathlib.Path`
         The calibration file.
     chk_version : :obj:`bool`, optional
         Require the datamodel version of the file to match the current one.
@@ -49,7 +49,7 @@ def read_calib_image(calib_file, chk_version=True):
         are None if unknown.
     """
     clsname = calib_class(calib_file)
-    cls = getattr(buildimage, clsname, None) if isinstance(clsname, str) else None
+    cls = None if not isinstance(clsname, str) else getattr(buildimage, clsname, None)
     if cls is not None and issubclass(cls, pypeitimage.PypeItCalibrationImage):
         try:
             calib = cls.from_file(calib_file, chk_version=chk_version)
@@ -83,7 +83,7 @@ def calib_class(calib_file):
 
     Parameters
     ----------
-    calib_file : :obj:`str`, `Path`_
+    calib_file : :obj:`str`, :class:`pathlib.Path`
         The calibration file.
 
     Returns
@@ -119,7 +119,7 @@ def show_calib(fv, args, job):
     ----------
     fv : ``ginga.rv.Control.GingaShell``
         The ginga reference viewer shell.
-    args : `argparse.Namespace`_
+    args : :class:`argparse.Namespace`
         Arguments parsed by ``pypeit_show_calib``.
     job : :class:`~pypeit.display.viewer.jobs.RemoteJob`
         The job running the command.
@@ -130,9 +130,10 @@ def show_calib(fv, args, job):
         Raised for an Edges, Flat, or Tilts file, naming the script that
         shows it.
     """
-    other = {'EdgeTraceSet': ('Edges', 'pypeit_chk_edges'),
-             'FlatImages': ('Flat', 'pypeit_chk_flats'),
-             'WaveTilts': ('Tilts', 'pypeit_chk_tilts')}.get(calib_class(args.file))
+    other = {
+        'EdgeTraceSet': ('Edges', 'pypeit_chk_edges'), 'FlatImages': ('Flat', 'pypeit_chk_flats'),
+        'WaveTilts': ('Tilts', 'pypeit_chk_tilts')
+    }.get(calib_class(args.file))
     if other is not None:
         raise PypeItError(
             f'{Path(args.file).name} is a{"n" if other[0] == "Edges" else ""} {other[0]} file; '
@@ -145,8 +146,9 @@ def show_calib(fv, args, job):
 
     state = ViewState('show_calib', args, args.file)
     if args.slits:
-        slits_file = find_slits_file(calib['calib_key'], calib['calib_dir'],
-                                     Path(args.file).parent)
+        slits_file = find_slits_file(
+            calib['calib_key'], calib['calib_dir'], Path(args.file).parent
+        )
         slits = read_slits(slits_file, chk_version=chk_version)
         if slits is not None:
             overlay, state.slits = slit_overlay(slits, shape=calib['image'].shape)
@@ -160,14 +162,16 @@ def show_calib(fv, args, job):
         if calib['ivar'] is None:
             log.warning(f'{args.file} has no inverse variance image.')
         else:
-            channels.append(dict(image=calib['ivar'], chname=f'{stem}-ivar', cuts=None,
-                                 overlays=keys))
+            channels.append(
+                dict(image=calib['ivar'], chname=f'{stem}-ivar', cuts=None, overlays=keys)
+            )
     if args.mask:
         if calib['mask'] is None:
             log.warning(f'{args.file} has no mask.')
         else:
-            channels.append(dict(image=calib['mask'], chname=f'{stem}-mask', cuts=None,
-                                 overlays=keys))
+            channels.append(
+                dict(image=calib['mask'], chname=f'{stem}-mask', cuts=None, overlays=keys)
+            )
     display_view(fv, job, state, channels, plugin_name='CalibView')
 
 
@@ -183,7 +187,7 @@ def chk_alignments(fv, args, job):
     ----------
     fv : ``ginga.rv.Control.GingaShell``
         The ginga reference viewer shell.
-    args : `argparse.Namespace`_
+    args : :class:`argparse.Namespace`
         Arguments parsed by ``pypeit_chk_alignments``.
     job : :class:`~pypeit.display.viewer.jobs.RemoteJob`
         The job running the command.
@@ -215,7 +219,7 @@ def chk_scattlight(fv, args, job):
     ----------
     fv : ``ginga.rv.Control.GingaShell``
         The ginga reference viewer shell.
-    args : `argparse.Namespace`_
+    args : :class:`argparse.Namespace`
         Arguments parsed by ``pypeit_chk_scattlight``.
     job : :class:`~pypeit.display.viewer.jobs.RemoteJob`
         The job running the command.
@@ -232,8 +236,10 @@ def chk_scattlight(fv, args, job):
     overlay, state.slits = slit_overlay(slits)
     if overlay is not None:
         state.overlays.append(overlay)
-    channels = [dict(image=img, chname=chname, cuts=cuts, overlays=['Slit edges'])
-                for img, chname, cuts in images]
+    channels = [
+        dict(image=img, chname=chname, cuts=cuts, overlays=['Slit edges'])
+        for img, chname, cuts in images
+    ]
     display_view(fv, job, state, channels, plugin_name='FileView')
 
 
@@ -275,9 +281,10 @@ class CalibView(PypeItView):
         """
         args = self.state.args
         for key, label, tip in (
-                ('ivar', 'Inverse variance', 'Add a channel with the inverse variance'),
-                ('mask', 'Mask', 'Add a channel with the mask bits'),
-                ('slits', 'Slits', 'Overlay the slit edges, if the Slits file is found')):
+            ('ivar', 'Inverse variance', 'Add a channel with the inverse variance'),
+            ('mask', 'Mask', 'Add a channel with the mask bits'),
+            ('slits', 'Slits', 'Overlay the slit edges, if the Slits file is found')
+        ):
             cb = Widgets.CheckBox(label)
             cb.set_state(getattr(args, key))
             cb.set_tooltip(tip)
@@ -291,12 +298,12 @@ class CalibView(PypeItView):
 
         Parameters
         ----------
-        args : `argparse.Namespace`_
+        args : :class:`argparse.Namespace`
             A copy of the current arguments.
 
         Returns
         -------
-        `argparse.Namespace`_
+        :class:`argparse.Namespace`
             The arguments to re-run ``show_calib`` with.
         """
         for key in ('ivar', 'mask', 'slits'):

@@ -91,7 +91,8 @@ def test_fit2tiltimg_negative_spat_id():
 
 def test_ginga_products(tmp_path, monkeypatch):
     nspec, nspat = 50, 60
-    tiltimg = TiltImage(np.random.default_rng(42).normal(size=(nspec, nspat)), PYP_SPEC='dummy')
+    rng = np.random.default_rng(seed=42)
+    tiltimg = TiltImage(rng.normal(size=(nspec, nspat)), PYP_SPEC='dummy')
     tiltimg.set_paths(str(tmp_path), 'A', '1', 'DET01')
     tiltimg.to_file()
     edges = np.full((nspec, 1), 10.)

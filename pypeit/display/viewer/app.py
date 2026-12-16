@@ -52,7 +52,7 @@ def get_ginga_home():
 
     Returns
     -------
-    `Path`_
+    :class:`pathlib.Path`
         Directory with the ginga preferences, ``~/.pypeit/ginga``.
     """
     return Path.home() / '.pypeit' / 'ginga'
@@ -257,8 +257,10 @@ class PypeItViewer(GingaShellViewer):
         t = time.perf_counter()
         basedir = get_ginga_home()
         basedir.mkdir(parents=True, exist_ok=True)
-        self.rv = _ReferenceViewer(layout=default_layout, plugins=plugins, appname='ginga',
-                                   basedir=str(basedir), channels=[])
+        self.rv = _ReferenceViewer(
+            layout=default_layout, plugins=plugins, appname='ginga', basedir=str(basedir),
+            channels=[]
+        )
         # The remote-control, SAMP, and Catalogs plugins are not needed
         self.rv.add_default_plugins(except_global=['RC', 'SAMP'], except_local=['Catalogs'])
         for spec in pypeit_plugin_specs():
@@ -283,7 +285,7 @@ class PypeItViewer(GingaShellViewer):
         self._add_align_button()
         self._add_continue_button()
 
-        self._update(0.2)
+        self._update(duration=0.2)
         log.info(f'Started the ginga viewer in {time.perf_counter() - t:.1f} s')
         # NOTE: The ginga threads are not daemon threads, and python waits for
         # all such threads to finish *before* calling the functions registered
@@ -299,7 +301,9 @@ class PypeItViewer(GingaShellViewer):
     # Event loop
 
     def _update(self, duration=0.):
-        """Process pending GUI events for (at least) the given duration."""
+        """
+        Process pending GUI events for (at least) the given duration.
+        """
         tstart = time.perf_counter()
         while True:
             self.shell.update_pending(timeout=0.001)
@@ -307,7 +311,9 @@ class PypeItViewer(GingaShellViewer):
                 break
 
     def _wait_for_plugin(self, name):
-        """Process GUI events until a global plugin has started."""
+        """
+        Process GUI events until a global plugin has started.
+        """
         tstart = time.perf_counter()
         while not self.shell.gpmon.is_active(name):
             self.shell.update_pending(timeout=0.001)
@@ -349,8 +355,10 @@ class PypeItViewer(GingaShellViewer):
         except (KeyError, AttributeError):
             return
         # The pane of the splitter that holds the right workspace
-        while widget.parentWidget() is not None \
-                and not isinstance(widget.parentWidget(), QtWidgets.QSplitter):
+        while (
+            widget.parentWidget() is not None
+            and not isinstance(widget.parentWidget(), QtWidgets.QSplitter)
+        ):
             widget = widget.parentWidget()
         splitter = widget.parentWidget()
         if splitter is None:
@@ -384,9 +392,11 @@ class PypeItViewer(GingaShellViewer):
         else:
             toolbar.add_separator()
             btn = Widgets.Button('ALIGN')
-            btn.set_tooltip('Give all channels with an image of the same shape the pan, zoom, '
-                            'and orientation of the channel in view (once; the channels are not '
-                            f'linked).  Key: {self.align_key} (Cmd+Shift+A on macOS).')
+            btn.set_tooltip(
+                'Give all channels with an image of the same shape the pan, zoom, '
+                'and orientation of the channel in view (once; the channels are not '
+                f'linked).  Key: {self.align_key} (Cmd+Shift+A on macOS).'
+            )
             btn.add_callback('activated', lambda w: self.align_cb())
             toolbar.add_widget(btn)
             self._align_btn = btn
@@ -407,7 +417,7 @@ class PypeItViewer(GingaShellViewer):
         if channel is None:
             self.shell.status_msg('No channel to align with.')
             return
-        aligned = self.align_channels(channel.name)
+        aligned = self.align_channels(chname=channel.name)
         self.shell.status_msg(
             f'Aligned {len(aligned)} channel{"" if len(aligned) == 1 else "s"} with '
             f'{channel.name}.' if len(aligned) > 0
@@ -434,8 +444,7 @@ class PypeItViewer(GingaShellViewer):
         holder.add_widget(btn, stretch=0)
         self._continue_btn = btn
         try:
-            shortcut = QShortcut(QKeySequence(self.continue_key),
-                                 self.shell.w.root.get_widget())
+            shortcut = QShortcut(QKeySequence(self.continue_key), self.shell.w.root.get_widget())
             shortcut.setContext(QtCore.Qt.ShortcutContext.ApplicationShortcut)
             shortcut.activated.connect(self.continue_)
             self._continue_shortcut = shortcut
@@ -443,16 +452,16 @@ class PypeItViewer(GingaShellViewer):
             log.warning(f'Could not bind {self.continue_key} to Continue: {e}')
 
     def _update_continue(self):
-        """Enable the Continue button if anything waits for the user."""
+        """
+        Enable the Continue button if anything waits for the user.
+        """
         waiting = len(self._waiting) > 0 or self._message is not None
         if self._continue_btn is not None:
             self._continue_btn.set_enabled(waiting)
         if waiting:
-            messages = [m for m in [self._message] + self._waiting
-                            if m is not None and len(m) > 0]
-            message = messages[0] if len(messages) > 0 \
-                        else 'press Continue to let PypeIt continue'
-            self._set_title(message)
+            messages = [m for m in [self._message] + self._waiting if m is not None and len(m) > 0]
+            message = messages[0] if len(messages) > 0 else 'press Continue to let PypeIt continue'
+            self._set_title(message=message)
             self.shell.status_msg(f'PypeIt is paused: {message}.')
         else:
             self._set_title()
@@ -476,7 +485,9 @@ class PypeItViewer(GingaShellViewer):
             self.shell.gui_do(self._set_waiting, messages)
 
     def _set_waiting(self, messages):
-        """Set the waiting displays; see :meth:`set_waiting`."""
+        """
+        Set the waiting displays; see :meth:`set_waiting`.
+        """
         self._waiting = list(messages)
         self._update_continue()
         if len(self._waiting) > 0:
@@ -496,7 +507,9 @@ class PypeItViewer(GingaShellViewer):
             plugin.jobs.continue_waiting()
 
     def _window_close_cb(self, w):
-        """Window-close callback: end the process, or hide the window."""
+        """
+        Window-close callback: end the process, or hide the window.
+        """
         if self.standalone:
             self._quit = True
             return
@@ -507,13 +520,17 @@ class PypeItViewer(GingaShellViewer):
     title = 'PypeIt'
 
     def _set_title(self, message=None):
-        """Set the window title, including a message if provided."""
+        """
+        Set the window title, including a message if provided.
+        """
         title = self.title if message is None else f'{self.title}: {message}'
         for win in self.shell.ds.toplevels:
             win.set_title(title)
 
     def _raise_window(self):
-        """Show the window and bring it to the front."""
+        """
+        Show the window and bring it to the front.
+        """
         for win in self.shell.ds.toplevels:
             win.show()
             win.raise_()
@@ -542,8 +559,10 @@ class PypeItViewer(GingaShellViewer):
         # Fit the images of new channels to the window
         self.fit_channels()
         if block and not self._can_wait():
-            log.info('PypeIt viewer: not waiting for the user (automated or headless session; '
-                     'see pypeit.display.display.wait_for_user).')
+            log.info(
+                'PypeIt viewer: not waiting for the user (automated or headless session; '
+                'see pypeit.display.display.wait_for_user).'
+            )
             block = False
         if not block:
             self._update()
@@ -590,8 +609,10 @@ class PypeItViewer(GingaShellViewer):
         """
         # NOTE: sys.last_value is set if the program is ending because of an
         # uncaught exception; never wait for the user in that case.
-        if not self.closed and not self.standalone and self.pending \
-                and not hasattr(sys, 'last_value') and self._can_wait():
+        if (
+            not self.closed and not self.standalone and self.pending
+            and not hasattr(sys, 'last_value') and self._can_wait()
+        ):
             try:
                 self.show(message='press Continue to exit')
             except Exception:
@@ -599,7 +620,9 @@ class PypeItViewer(GingaShellViewer):
         self.shutdown()
 
     def shutdown(self):
-        """Stop the viewer and release its resources."""
+        """
+        Stop the viewer and release its resources.
+        """
         if self.closed:
             return
         self.closed = True

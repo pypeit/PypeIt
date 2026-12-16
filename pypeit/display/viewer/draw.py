@@ -35,12 +35,16 @@ from pypeit.display.viewer.slitimage import SlitImage
 
 
 def _canvas(ch):
-    """Return the canvas of a channel's main viewer."""
+    """
+    Return the canvas of a channel's main viewer.
+    """
     return ch.fitsimage.get_canvas()
 
 
 def _add(viewer, ch, obj, tagpfx=TAG_PREFIX):
-    """Add a canvas object to a channel, tagged as a PypeIt object."""
+    """
+    Add a canvas object to a channel, tagged as a PypeIt object.
+    """
     _canvas(ch).add(obj, tagpfx=tagpfx, redraw=False)
     # NOTE: Unlike a redraw of the canvas, this redraw is held while the
     # viewer's redraws are suppressed (see ``suppress_redraw``).
@@ -150,7 +154,7 @@ def show_mask_rgba(viewer, ch, rgba):
         The viewer.
     ch : ``ginga.rv.Channel.Channel``
         The channel.
-    rgba : `numpy.ndarray`_
+    rgba : :class:`numpy.ndarray`
         The RGBA image.
     """
     dc = get_canvas_types()
@@ -158,9 +162,12 @@ def show_mask_rgba(viewer, ch, rgba):
 
     # Legend
     legend = [('BPM', 'magenta'), ('CR', 'cyan'), ('EXTRACT', 'red'), ('OTHER', 'yellow')]
-    labels = [dc.Text(10, 20 + 20*i, label, color=color, fontsize=14, coord='window',
-                      bgcolor='black', bgalpha=0.6)
-              for i, (label, color) in enumerate(legend)]
+    labels = [
+        dc.Text(
+            10, 20 + 20*i, label, color=color, fontsize=14, coord='window', bgcolor='black',
+            bgalpha=0.6
+        ) for i, (label, color) in enumerate(legend)
+    ]
     _add(viewer, ch, dc.CompoundObject(*labels))
 
 
@@ -171,8 +178,10 @@ def show_points(
     Plot points; see :func:`pypeit.display.display.show_points`.
     """
     dc = get_canvas_types()
-    objs = [dc.Point(float(_spat), float(_spec), 2, style='plus', color=color)
-            for _spat, _spec in zip(spat, spec)]
+    objs = [
+        dc.Point(float(_spat), float(_spec), 2, style='plus', color=color)
+        for _spat, _spec in zip(spat, spec)
+    ]
     if legend is not None:
         spec_label = np.mean(np.array(spec)) if legend_spec is None else legend_spec
         spat_label = (np.mean(np.array(spat)) + 30) if legend_spat is None else legend_spat
@@ -196,7 +205,7 @@ def _edge_overlay(ch, x, y, rotate=False, pstep=50, **kwargs):
     ----------
     ch : ``ginga.rv.Channel.Channel``
         The channel.
-    x, y : `numpy.ndarray`_
+    x, y : :class:`numpy.ndarray`
         Spatial and spectral positions of the edges.
     rotate : :obj:`bool`, optional
         Swap the image axes.
@@ -264,17 +273,20 @@ def _show_slits(
     # Check input
     if synced:
         if left.shape != right.shape:
-            raise PypeItError('Input left and right traces must have the same shape if they have been '
-                       'synchronized into slits.')
+            raise PypeItError(
+                'Input left and right traces must have the same shape if they have been '
+                'synchronized into slits.'
+            )
         if left_ids is not None or right_ids is not None:
             log.warning('For showing synced edges, left and right ID numbers are ignored.')
         nslits = _left.shape[1]
         _slit_ids = np.arange(nslits) if slit_ids is None else np.atleast_1d(slit_ids)
         if len(_slit_ids) != nslits:
             raise PypeItError('Incorrect number of slit IDs provided.')
-        _maskdef_ids = np.atleast_1d(maskdef_ids) \
-                            if maskdef_ids is not None and np.asarray(maskdef_ids).size == nslits \
-                                else None
+        _maskdef_ids = (
+            None if maskdef_ids is None or np.asarray(maskdef_ids).size != nslits
+            else np.atleast_1d(maskdef_ids)
+        )
     else:
         _left_ids = -np.arange(nleft) if left_ids is None else np.atleast_1d(left_ids)
         if len(_left_ids) != nleft:
@@ -362,9 +374,11 @@ def show_trace(
         colors.append(_color)
     label_colors = [c if c is not None else 'orange' for c in colors]
 
-    overlay = TraceOverlay(x, y=y, colors=colors, labels=_trc_name, label_colors=label_colors,
-                           fontsize=17., rot_deg=0. if rotate else 90., min_stride=pstep,
-                           what='object traces', note_index=1, owner=ch.fitsimage)
+    overlay = TraceOverlay(
+        x, y=y, colors=colors, labels=_trc_name, label_colors=label_colors, fontsize=17.,
+        rot_deg=0. if rotate else 90., min_stride=pstep, what='object traces', note_index=1,
+        owner=ch.fitsimage
+    )
     _add(viewer, ch, overlay, tagpfx=tagpfx)
     if not rotate:
         overlay.enable_hover(ch.fitsimage)
@@ -400,9 +414,13 @@ def _show_tilts(
 
     # Plot traced tilts
     if 'goodpix_tilt' in tilt_traces.keys() and tilt_traces['goodpix_tilt'].size > 0 and points:
-        _add(viewer, ch, MarkerOverlay(tilt_traces['goodpix_spat'] + xoff,
-                                       tilt_traces['goodpix_tilt'] + yoff, color='cyan', owner=ch.fitsimage),
-             tagpfx=tagpfx)
+        _add(
+            viewer, ch,
+            MarkerOverlay(
+                tilt_traces['goodpix_spat'] + xoff, tilt_traces['goodpix_tilt'] + yoff,
+                color='cyan', owner=ch.fitsimage
+            ), tagpfx=tagpfx
+        )
 
     # Plot the 2D fitted tilts
     # loop over each line, this allows to use type='path' and therefore a faster plotting
@@ -413,24 +431,35 @@ def _show_tilts(
         # Group the points by line (keeping their order within each line)
         srt = np.argsort(lid, kind='stable')
         _, start = np.unique(lid[srt], return_index=True)
-        lines = [(x[::pstep], y[::pstep])
-                 for x, y in zip(np.split(spat[srt], start[1:]), np.split(tilt[srt], start[1:]))]
+        lines = [
+            (x[::pstep], y[::pstep])
+            for x, y in zip(np.split(spat[srt], start[1:]), np.split(tilt[srt], start[1:]))
+        ]
         if len(lines) > 0:
-            _add(viewer, ch, PolylineOverlay(lines, color='blue', linewidth=1,
-                                             owner=ch.fitsimage),
-                 tagpfx=tagpfx)
+            _add(
+                viewer, ch, PolylineOverlay(lines, color='blue', linewidth=1, owner=ch.fitsimage),
+                tagpfx=tagpfx
+            )
 
     # Now plot the masked traces and the rejected 2D fits
     # masked traces
     if 'badpix_tilt' in tilt_traces.keys() and tilt_traces['badpix_tilt'].size > 0:
-        _add(viewer, ch, MarkerOverlay(tilt_traces['badpix_spat'] + xoff,
-                                       tilt_traces['badpix_tilt'] + yoff, color='red', owner=ch.fitsimage),
-             tagpfx=tagpfx)
+        _add(
+            viewer, ch,
+            MarkerOverlay(
+                tilt_traces['badpix_spat'] + xoff, tilt_traces['badpix_tilt'] + yoff, color='red',
+                owner=ch.fitsimage
+            ), tagpfx=tagpfx
+        )
     # rejected fit
     if 'bad2dfit_tilt' in tilt_traces.keys() and tilt_traces['bad2dfit_tilt'].size > 0:
-        _add(viewer, ch, MarkerOverlay(tilt_traces['bad2dfit_spat'] + xoff,
-                                       tilt_traces['bad2dfit_tilt'] + yoff, color='yellow', owner=ch.fitsimage),
-             tagpfx=tagpfx)
+        _add(
+            viewer, ch,
+            MarkerOverlay(
+                tilt_traces['bad2dfit_spat'] + xoff, tilt_traces['bad2dfit_tilt'] + yoff,
+                color='yellow', owner=ch.fitsimage
+            ), tagpfx=tagpfx
+        )
 
     # Add text
     text_str = ['Masked pixel', 'Rejected in fit', 'Good tilt fit']
@@ -438,7 +467,14 @@ def _show_tilts(
     if points:
         text_str += ['Good pixel']
         text_color += ['cyan']
-    _add(viewer, ch, dc.CompoundObject(*[dc.Text(10, 20 + 20*i, s, color=c, fontsize=14,
-                                                 coord='window', bgcolor='black', bgalpha=0.6)
-                                         for i, (s, c) in enumerate(zip(text_str, text_color))]),
-         tagpfx=tagpfx)
+    _add(
+        viewer, ch,
+        dc.CompoundObject(
+            *[
+                dc.Text(
+                    10, 20 + 20*i, s, color=c, fontsize=14, coord='window', bgcolor='black',
+                    bgalpha=0.6
+                ) for i, (s, c) in enumerate(zip(text_str, text_color))
+            ]
+        ), tagpfx=tagpfx
+    )

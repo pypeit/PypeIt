@@ -16,16 +16,20 @@ class ChkTilts(scriptbase.PypeItDisplayScript):
 
     @classmethod
     def get_parser(cls, width=None):
-        parser = super().get_parser(description='Display Tiltimg image and 2D fitted tilts in Ginga '
-                                                'viewer. Tiltimg file must be in the same '
-                                                'directory as Tilts.',
-                                    width=width)
+        parser = super().get_parser(
+            description='Display Tiltimg image and 2D fitted tilts in Ginga '
+                        'viewer. Tiltimg file must be in the same '
+                        'directory as Tilts.',
+            width=width
+        )
 
         parser.add_argument('file', type=str, default=None,
                             help='PypeIt Tilts file [e.g. Tilt_A_1_01.fits]')
-        parser.add_argument('--show_traces', default=False, action='store_true',
-                            help='Show the traced tilts. This slows down the plotting. If not set, '
-                                 'only the fitted, masked and rejected in the fit tilts are shown.')
+        parser.add_argument(
+            '--show_traces', default=False, action='store_true',
+            help='Show the traced tilts. This slows down the plotting. If not set, '
+                 'only the fitted, masked and rejected in the fit tilts are shown.'
+        )
         parser.add_argument('--try_old', default=False, action='store_true',
                             help='Attempt to load old datamodel versions.  A crash may ensue..')
         return parser

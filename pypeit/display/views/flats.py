@@ -27,7 +27,7 @@ def chk_flats(fv, args, job):
     ----------
     fv : ``ginga.rv.Control.GingaShell``
         The ginga reference viewer shell.
-    args : `argparse.Namespace`_
+    args : :class:`argparse.Namespace`
         Arguments parsed by ``pypeit_chk_flats``.
     job : :class:`~pypeit.display.viewer.jobs.RemoteJob`
         The job running the command.
@@ -49,8 +49,10 @@ def chk_flats(fv, args, job):
         overlay, state.slits = slit_overlay(slits, shape=images[0][0].shape)
         if overlay is not None:
             state.overlays.append(overlay)
-    channels = [dict(image=img, chname=chname, cuts=cuts, overlays=['Slit edges'])
-                for img, chname, cuts in images]
+    channels = [
+        dict(image=img, chname=chname, cuts=cuts, overlays=['Slit edges'])
+        for img, chname, cuts in images
+    ]
     display_view(fv, job, state, channels, plugin_name='FlatsView')
 
 
@@ -109,12 +111,12 @@ class FlatsView(PypeItView):
 
         Parameters
         ----------
-        args : `argparse.Namespace`_
+        args : :class:`argparse.Namespace`
             A copy of the current arguments.
 
         Returns
         -------
-        `argparse.Namespace`_
+        :class:`argparse.Namespace`
             The arguments to re-run ``chk_flats`` with.
         """
         args.type = self.flat_types[self.w['type'].get_index()]

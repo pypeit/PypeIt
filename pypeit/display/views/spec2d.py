@@ -45,7 +45,7 @@ class ChannelImage:
     ----------
     name : :obj:`str`
         Channel name.
-    image : `numpy.ndarray`_
+    image : :class:`numpy.ndarray`
         Image to show.
     cuts : :obj:`tuple`, optional
         Lower and upper cut levels.
@@ -72,7 +72,7 @@ class Spec2DDisplay:
 
     Attributes
     ----------
-    file : `Path`_
+    file : :class:`pathlib.Path`
         The spec2d file.
     detname : :obj:`str`
         Name of the detector or mosaic shown.
@@ -80,30 +80,30 @@ class Spec2DDisplay:
         Names of all detectors/mosaics in the file.
     pyp_spec : :obj:`str`
         PypeIt name of the spectrograph, if available.
-    waveimg : `numpy.ndarray`_
+    waveimg : :class:`numpy.ndarray`
         Wavelength image, if available.
-    rms_img : `numpy.ndarray`_
+    rms_img : :class:`numpy.ndarray`
         Image with the RMS of the wavelength solution of the slit that each
         pixel falls in (see :func:`wave_rms_image`), shown with the wavelength
         in the cursor readout.  None if not requested or not available.
     channels : :obj:`list`
         :class:`ChannelImage` objects for each channel to show.  Other
         channels can be constructed using :meth:`make_channel`.
-    left, right : `numpy.ndarray`_
+    left, right : :class:`numpy.ndarray`
         Left and right edges of the selected slits, shape
         :math:`(N_{\\rm spec}, N_{\\rm slit})`.  None if not available.
-    slit_ids : `numpy.ndarray`_
+    slit_ids : :class:`numpy.ndarray`
         Slit or order IDs of the selected slits.
-    maskdef_ids : `numpy.ndarray`_
+    maskdef_ids : :class:`numpy.ndarray`
         Slit-mask IDs of the selected slits.
-    traces : `numpy.ndarray`_
+    traces : :class:`numpy.ndarray`
         Spatial positions of the object traces for this detector, shape
         :math:`(N_{\\rm spec}, N_{\\rm obj})`.  None if there are none.
-    trace_names : `numpy.ndarray`_
+    trace_names : :class:`numpy.ndarray`
         Names of the traced objects.
-    maskdef_extract : `numpy.ndarray`_
+    maskdef_extract : :class:`numpy.ndarray`
         Flags for objects extracted using the slit-mask design.
-    manual_extract : `numpy.ndarray`_
+    manual_extract : :class:`numpy.ndarray`
         Flags for manually extracted objects.
     prefix : :obj:`str`
         Prefix for the channel names.
@@ -118,13 +118,13 @@ class Spec2DDisplay:
     showmask : :obj:`list`
         Mask flags used to construct the mask channel; see
         :func:`load_spec2d_display`.
-    sciimg, skymodel, objmodel, ivarmodel : `numpy.ndarray`_
+    sciimg, skymodel, objmodel, ivarmodel : :class:`numpy.ndarray`
         The science image, sky and object models, and the inverse variance of
         the model, used to construct the channel images.
-    img_gpm, model_gpm : `numpy.ndarray`_
+    img_gpm, model_gpm : :class:`numpy.ndarray`
         Good-pixel masks for the science and model images.
-    bpmmask : :class:`~pypeit.images.imagebitmask.ImageBitMaskArray`, `numpy.ndarray`_
-        Bit mask of the science image.
+    bpmmask : :class:`~pypeit.images.imagebitmask.ImageBitMaskArray`
+        Bit mask of the science image.  Can also be a :class:`numpy.ndarray`.
     """
     file: Path
     detname: str
@@ -208,31 +208,43 @@ class Spec2DDisplay:
             if isinstance(self.bpmmask, np.ndarray):
                 _mask = self.bpmmask
             else:
-                _mask = self.bpmmask.mask if self.showmask is None or len(self.showmask) == 0 \
-                            else self.bpmmask.flagged(flag=self.showmask)
-            return ChannelImage(name=name, image=_mask, show_traces=False, show_slits=False,
-                                key=key)
+                _mask = (
+                    self.bpmmask.mask if self.showmask is None or len(self.showmask) == 0
+                    else self.bpmmask.flagged(flag=self.showmask)
+                )
+            return ChannelImage(
+                name=name, image=_mask, show_traces=False, show_slits=False, key=key
+            )
         if key == 0:
             # SCIIMG
-            return ChannelImage(name=name, image=self.sciimg,
-                                cuts=_cuts(self.sciimg, self.img_gpm), key=key)
+            return ChannelImage(
+                name=name, image=self.sciimg, cuts=_cuts(self.sciimg, self.img_gpm), key=key
+            )
         if key == 1 and self.skymodel is not None:
             # SKYSUB
             image = (self.sciimg - self.skymodel) * self.model_gpm.astype(float)
-            return ChannelImage(name=name, image=image, cuts=_cuts(image, self.model_gpm),
-                                show_traces=not self.removetrace, key=key)
+            return ChannelImage(
+                name=name, image=image, cuts=_cuts(image, self.model_gpm),
+                show_traces=not self.removetrace, key=key
+            )
         if key == 2 and self.skymodel is not None:
             # SKYRESIDS
-            image = (self.sciimg - self.skymodel) * np.sqrt(self.ivarmodel) \
-                        * self.model_gpm.astype(float)
-            return ChannelImage(name=name, image=image, cuts=(-5.0, 5.0),
-                                show_traces=not self.removetrace, key=key)
+            image = (
+                (self.sciimg - self.skymodel) * np.sqrt(self.ivarmodel)
+                * self.model_gpm.astype(float)
+            )
+            return ChannelImage(
+                name=name, image=image, cuts=(-5.0, 5.0), show_traces=not self.removetrace, key=key
+            )
         if key == 3 and self.objmodel is not None:
             # RESIDS: full model residual map
-            image = (self.sciimg - self.skymodel - self.objmodel) * np.sqrt(self.ivarmodel) \
-                        * self.img_gpm.astype(float)
-            return ChannelImage(name=name, image=image, cuts=(-5.0, 5.0),
-                                show_traces=not self.removetrace, key=key)
+            image = (
+                (self.sciimg - self.skymodel - self.objmodel) * np.sqrt(self.ivarmodel)
+                * self.img_gpm.astype(float)
+            )
+            return ChannelImage(
+                name=name, image=image, cuts=(-5.0, 5.0), show_traces=not self.removetrace, key=key
+            )
         return None
 
 
@@ -247,7 +259,7 @@ def wave_rms_image(slits, wavesol, flexure=None):
     ----------
     slits : :class:`~pypeit.slittrace.SlitTraceSet`
         Slit traces used to associate each pixel with a slit.
-    wavesol : `astropy.table.Table`_
+    wavesol : :class:`astropy.table.Table`
         Wavelength-calibration diagnostics table, as constructed by
         :func:`~pypeit.wavecalib.WaveCalib.wave_diagnostics`.  Can be None.
     flexure : :obj:`float`, optional
@@ -255,11 +267,11 @@ def wave_rms_image(slits, wavesol, flexure=None):
 
     Returns
     -------
-    `numpy.ndarray`_
+    :class:`numpy.ndarray`
         Image with the RMS, in pixels, of the wavelength solution for the slit
         that each pixel falls in.  Pixels that are not in an unmasked slit, or
-        that are in a slit without a wavelength solution, are set to 0.  None is
-        returned if the diagnostics table is unavailable.
+        that are in a slit without a wavelength solution, are set to 0.  None
+        is returned if the diagnostics table is unavailable.
     """
     if wavesol is None or any(c not in wavesol.colnames for c in ['SpatOrderID', 'RMS']):
         return None
@@ -284,7 +296,7 @@ def get_detnames(file):
 
     Parameters
     ----------
-    file : :obj:`str`, `Path`_
+    file : :obj:`str`, :class:`pathlib.Path`
         spec2d file.
 
     Returns
@@ -301,7 +313,7 @@ def parse_detname(file, det=None):
 
     Parameters
     ----------
-    file : :obj:`str`, `Path`_
+    file : :obj:`str`, :class:`pathlib.Path`
         spec2d file.
     det : :obj:`str`, :obj:`int`, optional
         Detector name (e.g., ``'DET01'`` or ``'MSC01'``) or number.  If None,
@@ -327,12 +339,13 @@ def read_spec1d_traces(file, detname):
     Read the object traces for one detector from a spec1d file.
 
     Only the traces and the few header keywords needed for display are read,
-    which is much faster than reading the full :class:`~pypeit.specobjs.SpecObjs`
-    object for files with many objects (e.g., fiber-fed IFUs).
+    which is much faster than reading the full
+    :class:`~pypeit.specobjs.SpecObjs` object for files with many objects
+    (e.g., fiber-fed IFUs).
 
     Parameters
     ----------
-    file : :obj:`str`, `Path`_
+    file : :obj:`str`, :class:`pathlib.Path`
         spec1d file.
     detname : :obj:`str`
         Name of the detector or mosaic.
@@ -359,12 +372,16 @@ def read_spec1d_traces(file, detname):
             manual_extract.append(hdr.get('HAND_EXTRACT_FLAG') is True)
     if len(traces) == 0:
         return None, None, None, None
-    return (np.column_stack(traces), np.array(names), np.array(maskdef_extract),
-            np.array(manual_extract))
+    return (
+        np.column_stack(traces), np.array(names), np.array(maskdef_extract),
+        np.array(manual_extract)
+    )
 
 
 def _cuts(image, gpm, lower=1.0, upper=4.0):
-    """Cut levels from sigma-clipped statistics of the good pixels."""
+    """
+    Cut levels from sigma-clipped statistics of the good pixels.
+    """
     if not np.any(gpm):
         return None
     mean, med, sigma = sigma_clipped_stats(image[gpm], sigma_lower=5.0, sigma_upper=5.0)
@@ -372,29 +389,38 @@ def _cuts(image, gpm, lower=1.0, upper=4.0):
 
 
 def _old_datamodel_message(file, chk_version):
-    """Error/warning message for a file with an incompatible datamodel."""
+    """
+    Error/warning message for a file with an incompatible datamodel.
+    """
     try:
         # Try to get the pypeit version used to write this file
         file_pypeit_version = fits.getval(file, 'VERSPYP', 0)
     except KeyError:
         file_pypeit_version = '*unknown*'
     if chk_version:
-        addendum = 'To allow the script to attempt to read the data anyway, use the ' \
-                   '--try_old command-line option.  This will first try to simply ' \
-                   'ignore the version number.  If the datamodels are incompatible ' \
-                   '(e.g., the new datamodel contains components not in a previous ' \
-                   'version), this may not be enough and the script will continue by ' \
-                   'trying to parse only the components necessary for use by this ' \
-                   'script. In either case, BEWARE that the displayed data may be in ' \
-                   'error!'
+        addendum = (
+            'To allow the script to attempt to read the data anyway, use the '
+            '--try_old command-line option.  This will first try to simply '
+            'ignore the version number.  If the datamodels are incompatible '
+            '(e.g., the new datamodel contains components not in a previous '
+            'version), this may not be enough and the script will continue by '
+            'trying to parse only the components necessary for use by this '
+            'script. In either case, BEWARE that the displayed data may be in '
+            'error!'
+        )
     else:
-        addendum = 'The datamodels are sufficiently different that the script will now ' \
-                   'try to parse only the components necessary for use by this ' \
-                   'script.  BEWARE that the displayed data may be in error!'
-    return (f'Your installed version of PypeIt ({__version__}) cannot be used to parse '
-            f'{file}, which was reduced using version {file_pypeit_version}.  You '
-            'are strongly encouraged to re-reduce your data using this (or, better yet, '
-            'the most recent) version of PypeIt.  ' + addendum)
+        addendum = (
+            'The datamodels are sufficiently different that the script will now '
+            'try to parse only the components necessary for use by this '
+            'script.  BEWARE that the displayed data may be in error!'
+        )
+    return (
+        f'Your installed version of PypeIt ({__version__}) cannot be used to parse '
+        f'{file}, which was reduced using version {file_pypeit_version}.  You '
+        'are strongly encouraged to re-reduce your data using this (or, better yet, '
+        'the most recent) version of PypeIt.  '
+        + addendum
+    )
 
 
 def _read_old_datamodel(file, detname):
@@ -420,9 +446,9 @@ def _read_old_datamodel(file, detname):
         objmodel = hdu[f'{detname}-OBJMODEL'].data
         ivarmodel = hdu[f'{detname}-IVARMODEL'].data
         _ext = f'{detname}-BPMMASK'
-        bpmmask = hdu[_ext].data if _ext in names else None
+        bpmmask = None if _ext not in names else hdu[_ext].data
         _ext = f'{detname}-WAVEIMG'
-        waveimg = hdu[_ext].data if _ext in names else None
+        waveimg = None if _ext not in names else hdu[_ext].data
 
         img_gpm = np.ones(sciimg.shape, dtype=bool) if bpmmask is None else bpmmask == 0
 
@@ -432,13 +458,17 @@ def _read_old_datamodel(file, detname):
         else:
             data = hdu[_ext].data
             columns = hdu[_ext].columns.names
-            slit_spat_id = data['spat_id'] if 'spat_id' in columns else None
-            slit_left = data['left_tweak'].T if 'left_tweak' in columns \
-                            else (data['left_init'].T if 'left_init' in columns else None)
-            slit_right = data['right_tweak'].T if 'right_tweak' in columns \
-                            else (data['right_init'].T if 'right_init' in columns else None)
-            slit_mask = data['mask'] if 'mask' in columns else None
-            slit_mask_id = data['maskdef_id'] if 'maskdef_id' in columns else None
+            slit_spat_id = None if 'spat_id' not in columns else data['spat_id']
+            slit_left = (
+                data['left_tweak'].T if 'left_tweak' in columns
+                else (None if 'left_init' not in columns else data['left_init'].T)
+            )
+            slit_right = (
+                data['right_tweak'].T if 'right_tweak' in columns
+                else (None if 'right_init' not in columns else data['right_init'].T)
+            )
+            slit_mask = None if 'mask' not in columns else data['mask']
+            slit_mask_id = None if 'maskdef_id' not in columns else data['maskdef_id']
             hdr = hdu[f'{detname}-SCIIMG'].header
             if 'SCI_SPAT_FLEXURE' in hdr and slit_left is not None and slit_right is not None:
                 sci_spat_flexure = float(hdr['SCI_SPAT_FLEXURE'])
@@ -447,27 +477,28 @@ def _read_old_datamodel(file, detname):
                 log.info(f'Offseting slits by {sci_spat_flexure} pixels.')
             # The pypeline is recorded with the slits
             slits_hdr = hdu[_ext].header
-            pypeline = slits_hdr['PYPELINE'] if 'PYPELINE' in slits_hdr \
-                            else hdr.get('PYPELINE')
+            pypeline = slits_hdr['PYPELINE'] if 'PYPELINE' in slits_hdr else hdr.get('PYPELINE')
             if pypeline in ['MultiSlit', 'SlicerIFU', 'Fiber']:
                 slit_slid_IDs = slit_spat_id
             elif pypeline == 'Echelle':
-                slit_slid_IDs = data['ech_order'] if 'ech_order' in columns else None
+                slit_slid_IDs = None if 'ech_order' not in columns else data['ech_order']
 
-    return (sciimg, skymodel, objmodel, ivarmodel, img_gpm, img_gpm.copy(), bpmmask, waveimg,
-            (slit_left, slit_right, slit_mask, slit_spat_id, slit_mask_id, slit_slid_IDs,
-             pypeline))
+    return (
+        sciimg, skymodel, objmodel, ivarmodel, img_gpm, img_gpm.copy(), bpmmask, waveimg,
+        (slit_left, slit_right, slit_mask, slit_spat_id, slit_mask_id, slit_slid_IDs, pypeline)
+    )
 
 
-def load_spec2d_display(file, det=None, channels=None, prefix='', showmask=None,
-                        removetrace=False, ignore_extract_mask=False, spat_id=None,
-                        maskID=None, try_old=False, show_wave_rms=False):
+def load_spec2d_display(
+    file, det=None, channels=None, prefix='', showmask=None, removetrace=False,
+    ignore_extract_mask=False, spat_id=None, maskID=None, try_old=False, show_wave_rms=False
+):
     """
     Read a spec2d file and construct what is needed to display one detector.
 
     Parameters
     ----------
-    file : :obj:`str`, `Path`_
+    file : :obj:`str`, :class:`pathlib.Path`
         spec2d file.  The spec1d file, if it exists, is found by replacing
         ``spec2d`` with ``spec1d`` in the file name.
     det : :obj:`str`, :obj:`int`, optional
@@ -503,11 +534,12 @@ def load_spec2d_display(file, det=None, channels=None, prefix='', showmask=None,
         The images and overlays to display.
     """
     _file = Path(file).absolute()
-    detname = parse_detname(_file, det)
+    detname = parse_detname(_file, det=det)
     detnames = get_detnames(_file)
     chk_version = not try_old
-    show_channels = list(range(len(CHANNEL_NAMES))) if channels is None \
-                        else [int(c) for c in channels]
+    show_channels = (
+        list(range(len(CHANNEL_NAMES))) if channels is None else [int(c) for c in channels]
+    )
     try:
         pyp_spec = fits.getval(_file, 'PYP_SPEC', 0)
     except (KeyError, OSError):
@@ -517,8 +549,10 @@ def load_spec2d_display(file, det=None, channels=None, prefix='', showmask=None,
     # for the datamodel version to be different
     # NOTE: Without version checking, files with an older datamodel can fail
     # to parse in other ways; they are then read component by component below.
-    errors = (PypeItDataModelError, PypeItBitMaskError) if chk_version \
-                else (PypeItDataModelError, PypeItBitMaskError, TypeError, ValueError, KeyError)
+    errors = (
+        (PypeItDataModelError, PypeItBitMaskError) if chk_version
+        else (PypeItDataModelError, PypeItBitMaskError, TypeError, ValueError, KeyError)
+    )
     try:
         spec2DObj = spec2dobj.Spec2DObj.from_file(_file, detname, chk_version=chk_version)
     except errors:
@@ -530,14 +564,18 @@ def load_spec2d_display(file, det=None, channels=None, prefix='', showmask=None,
 
     spec1d_file = None
     if spec2DObj is None:
-        sciimg, skymodel, objmodel, ivarmodel, img_gpm, model_gpm, bpmmask, waveimg, slits \
-                = _read_old_datamodel(_file, detname)
-        slit_left, slit_right, slit_mask, slit_spat_id, slit_mask_id, slit_slid_IDs, \
-                pypeline = slits
+        sciimg, skymodel, objmodel, ivarmodel, img_gpm, model_gpm, bpmmask, waveimg, slits = (
+            _read_old_datamodel(_file, detname)
+        )
+        slit_left, slit_right, slit_mask, slit_spat_id, slit_mask_id, slit_slid_IDs, pypeline = (
+            slits
+        )
         rms_img = None
         if show_wave_rms:
-            log.warning('Cannot show the wavelength RMS when the spec2d file cannot be '
-                        'parsed directly.')
+            log.warning(
+                'Cannot show the wavelength RMS when the spec2d file cannot be '
+                'parsed directly.'
+            )
         # Ignore any spec1d file
     else:
         # Use the parsed SpecObjs object
@@ -550,11 +588,14 @@ def load_spec2d_display(file, det=None, channels=None, prefix='', showmask=None,
         # RMS of the wavelength solution in each slit, shown with the wavelength
         rms_img = None
         if show_wave_rms and waveimg is not None:
-            rms_img = wave_rms_image(spec2DObj.slits, spec2DObj.wavesol,
-                                     flexure=spec2DObj.sci_spat_flexure)
+            rms_img = wave_rms_image(
+                spec2DObj.slits, spec2DObj.wavesol, flexure=spec2DObj.sci_spat_flexure
+            )
             if rms_img is None:
-                log.warning(f'{_file} does not include the wavelength-calibration '
-                            'diagnostics; cannot show the wavelength RMS.')
+                log.warning(
+                    f'{_file} does not include the wavelength-calibration '
+                    'diagnostics; cannot show the wavelength RMS.'
+                )
 
         img_gpm = spec2DObj.select_flag(invert=True)
         if not np.any(img_gpm):
@@ -566,8 +607,9 @@ def load_spec2d_display(file, det=None, channels=None, prefix='', showmask=None,
 
         if spec2DObj.sci_spat_flexure is not None:
             log.info(f'Offseting slits by {spec2DObj.sci_spat_flexure}')
-        slit_left, slit_right, slit_mask \
-                = spec2DObj.slits.select_edges(flexure=spec2DObj.sci_spat_flexure)
+        slit_left, slit_right, slit_mask = spec2DObj.slits.select_edges(
+            flexure=spec2DObj.sci_spat_flexure
+        )
         slit_spat_id = spec2DObj.slits.spat_id
         slit_mask_id = spec2DObj.slits.maskdef_id
         slit_slid_IDs = spec2DObj.slits.slitord_id
@@ -578,17 +620,19 @@ def load_spec2d_display(file, det=None, channels=None, prefix='', showmask=None,
         if spec1d_file.suffix == '.gz':
             spec1d_file = spec1d_file.with_suffix('')
         if not spec1d_file.is_file():
-            log.warning(f'Could not find spec1d file: {spec1d_file}\n'
-                        'No objects were extracted.')
+            log.warning(
+                f'Could not find spec1d file: {spec1d_file}\n'
+                'No objects were extracted.'
+            )
             spec1d_file = None
 
-    out = Spec2DDisplay(file=_file, detname=detname, detnames=detnames, pyp_spec=pyp_spec,
-                        waveimg=waveimg, rms_img=rms_img, prefix=prefix,
-                        removetrace=removetrace,
-                        id_name='Order' if pypeline == 'Echelle' else 'Slit',
-                        showmask=showmask, sciimg=sciimg, skymodel=skymodel,
-                        objmodel=objmodel, ivarmodel=ivarmodel, img_gpm=img_gpm,
-                        model_gpm=model_gpm, bpmmask=bpmmask)
+    out = Spec2DDisplay(
+        file=_file, detname=detname, detnames=detnames, pyp_spec=pyp_spec, waveimg=waveimg,
+        rms_img=rms_img, prefix=prefix, removetrace=removetrace,
+        id_name='Order' if pypeline == 'Echelle' else 'Slit', showmask=showmask, sciimg=sciimg,
+        skymodel=skymodel, objmodel=objmodel, ivarmodel=ivarmodel, img_gpm=img_gpm,
+        model_gpm=model_gpm, bpmmask=bpmmask
+    )
 
     # Select the slits to show
     if slit_mask is not None and slit_left is not None and slit_right is not None:
@@ -608,8 +652,9 @@ def load_spec2d_display(file, det=None, channels=None, prefix='', showmask=None,
     # Object traces for this detector
     if spec1d_file is not None:
         try:
-            out.traces, out.trace_names, out.maskdef_extract, out.manual_extract \
-                    = read_spec1d_traces(spec1d_file, detname)
+            out.traces, out.trace_names, out.maskdef_extract, out.manual_extract = (
+                read_spec1d_traces(spec1d_file, detname)
+            )
         except (KeyError, ValueError, TypeError):
             # Fall back to reading the full SpecObjs object
             sobjs = specobjs.SpecObjs.from_fitsfile(spec1d_file, chk_version=False)
@@ -619,13 +664,13 @@ def load_spec2d_display(file, det=None, channels=None, prefix='', showmask=None,
                 names = []
                 for k in in_det:
                     objname = sobjs[k].MASKDEF_OBJNAME
-                    names.append(f'{sobjs[k].NAME}     OBJNAME:{objname}'
-                                 if objname is not None else sobjs[k].NAME)
+                    names.append(
+                        f'{sobjs[k].NAME}     OBJNAME:{objname}' if objname is not None
+                        else sobjs[k].NAME
+                    )
                 out.trace_names = np.array(names)
-                out.maskdef_extract = np.array([sobjs[k].MASKDEF_EXTRACT is True
-                                                for k in in_det])
-                out.manual_extract = np.array([sobjs[k].hand_extract_flag is True
-                                               for k in in_det])
+                out.maskdef_extract = np.array([sobjs[k].MASKDEF_EXTRACT is True for k in in_det])
+                out.manual_extract = np.array([sobjs[k].hand_extract_flag is True for k in in_det])
         if out.traces is None:
             log.warning('spec1d file found, but no objects were extracted for this detector.')
 
@@ -649,13 +694,14 @@ def show_2dspec(fv, args, job):
     ----------
     fv : ``ginga.rv.Control.GingaShell``
         The ginga reference viewer shell.
-    args : `argparse.Namespace`_
+    args : :class:`argparse.Namespace`
         Arguments parsed by ``pypeit_show_2dspec``.
     job : :class:`~pypeit.display.viewer.jobs.RemoteJob`
         The job running the command.
     """
-    channels = None if args.channels is None \
-                    else [int(item) for item in str(args.channels).split(',')]
+    channels = (
+        None if args.channels is None else [int(item) for item in str(args.channels).split(',')]
+    )
     data = load_spec2d_display(
         args.file, det=args.det, channels=channels, prefix=args.prefix, showmask=args.showmask,
         removetrace=args.removetrace, ignore_extract_mask=args.ignore_extract_mask,
@@ -672,9 +718,10 @@ def show_2dspec(fv, args, job):
     state.suffix = fv.gui_call(channel_suffix, fv, args, 'show_2dspec', state.path, names)
     # The view plugin adds channels with the same suffix
     data.set_suffix(state.suffix)
-    channels = [dict(chname=name, image=chan.image, cuts=chan.cuts,
-                     overlays=spec2d_overlays(chan))
-                for name, chan in zip(names, data.channels)]
+    channels = [
+        dict(chname=name, image=chan.image, cuts=chan.cuts, overlays=spec2d_overlays(chan))
+        for name, chan in zip(names, data.channels)
+    ]
     display_view(fv, job, state, channels, plugin_name='Spec2dView')
 
 
@@ -684,7 +731,7 @@ def spec2d_state(args, data):
 
     Parameters
     ----------
-    args : `argparse.Namespace`_
+    args : :class:`argparse.Namespace`
         Arguments of ``pypeit_show_2dspec``.
     data : :class:`Spec2DDisplay`
         The data to show.
@@ -700,19 +747,25 @@ def spec2d_state(args, data):
     state.rms_img = data.rms_img
     state.options = dict(detname=data.detname, detectors=data.detnames)
     if data.left is not None:
-        state.overlays.append(Overlay(
-            'Slit edges', 'pypeit_slits', display.show_slits, left=data.left, right=data.right,
-            slit_ids=data.slit_ids, maskdef_ids=data.maskdef_ids
-        ))
+        state.overlays.append(
+            Overlay(
+                'Slit edges', 'pypeit_slits', display.show_slits, left=data.left, right=data.right,
+                slit_ids=data.slit_ids, maskdef_ids=data.maskdef_ids
+            )
+        )
         if data.left.shape[1] > 0:
-            state.slits = SlitTable(data.left, data.right, slit_ids=data.slit_ids,
-                                    maskdef_ids=data.maskdef_ids, id_name=data.id_name)
+            state.slits = SlitTable(
+                data.left, data.right, slit_ids=data.slit_ids, maskdef_ids=data.maskdef_ids,
+                id_name=data.id_name
+            )
     if data.traces is not None:
-        state.overlays.append(Overlay(
-            'Object traces', 'pypeit_traces', display.show_trace, trace=data.traces,
-            trc_name=data.trace_names, maskdef_extr=data.maskdef_extract,
-            manual_extr=data.manual_extract
-        ))
+        state.overlays.append(
+            Overlay(
+                'Object traces', 'pypeit_traces', display.show_trace, trace=data.traces,
+                trc_name=data.trace_names, maskdef_extr=data.maskdef_extract,
+                manual_extr=data.manual_extract
+            )
+        )
     return state
 
 
@@ -730,8 +783,10 @@ def spec2d_overlays(chan):
     :obj:`list`
         The overlay names.
     """
-    return (['Slit edges'] if chan.show_slits else []) \
-                + (['Object traces'] if chan.show_traces else [])
+    return (
+        (['Slit edges'] if chan.show_slits else [])
+        + (['Object traces'] if chan.show_traces else [])
+    )
 
 
 class Spec2dView(PypeItView):
@@ -781,7 +836,7 @@ class Spec2dView(PypeItView):
         fr = Widgets.Frame('Channels')
         box = Widgets.VBox()
         self.w['channels'] = {}
-        here = self.state.chnames[0] if len(self.state.chnames) > 0 else None
+        here = None if len(self.state.chnames) == 0 else self.state.chnames[0]
         for key, name in list(enumerate(CHANNEL_NAMES)) + [('mask', 'mask')]:
             cb = Widgets.CheckBox(name)
             chname = data.channel_name(key)
@@ -790,8 +845,9 @@ class Spec2dView(PypeItView):
                 cb.set_enabled(False)
                 cb.set_tooltip('This panel is on this channel, so it cannot be removed')
             else:
-                cb.set_tooltip('Show the mask bit values' if key == 'mask'
-                               else f'Show the {name} image')
+                cb.set_tooltip(
+                    'Show the mask bit values' if key == 'mask' else f'Show the {name} image'
+                )
             cb.add_callback('activated', self.toggle_channel_cb, key)
             box.add_widget(cb, stretch=0)
             self.w['channels'][key] = cb
@@ -826,10 +882,15 @@ class Spec2dView(PypeItView):
         self.w['det'] = combo
 
         for key, label, value, tip in (
-                ('show_wave_rms', 'Wavelength RMS', args.show_wave_rms,
-                 'Show the RMS of the wavelength solution in the cursor readout'),
-                ('ignore_extract_mask', 'Ignore extraction mask', args.ignore_extract_mask,
-                 'Ignore the extraction mask in the sky-subtracted images')):
+            (
+                'show_wave_rms', 'Wavelength RMS', args.show_wave_rms,
+                'Show the RMS of the wavelength solution in the cursor readout'
+            ),
+            (
+                'ignore_extract_mask', 'Ignore extraction mask', args.ignore_extract_mask,
+                'Ignore the extraction mask in the sky-subtracted images'
+            )
+        ):
             cb = Widgets.CheckBox(label)
             cb.set_state(value)
             cb.set_tooltip(tip)
@@ -843,19 +904,19 @@ class Spec2dView(PypeItView):
 
         Parameters
         ----------
-        args : `argparse.Namespace`_
+        args : :class:`argparse.Namespace`
             A copy of the current arguments.
 
         Returns
         -------
-        `argparse.Namespace`_
+        :class:`argparse.Namespace`
             The arguments to re-run ``show_2dspec`` with.
         """
         args.det = self.state.options['detectors'][self.w['det'].get_index()]
-        shown = [key for key, cb in self.w['channels'].items()
-                    if key != 'mask' and cb.get_state()]
-        args.channels = None if len(shown) == len(CHANNEL_NAMES) \
-                            else ','.join(str(key) for key in shown)
+        shown = [key for key, cb in self.w['channels'].items() if key != 'mask' and cb.get_state()]
+        args.channels = (
+            None if len(shown) == len(CHANNEL_NAMES) else ','.join(str(key) for key in shown)
+        )
         if not self.w['channels']['mask'].get_state():
             args.showmask = None
         elif args.showmask is None:
@@ -899,14 +960,16 @@ class Spec2dView(PypeItView):
             w.set_state(False)
             self.fv.show_error('The data needed to show this channel are not available.')
             return
-        show_channel(viewer, self.state, chan.name, chan.image, cuts=chan.cuts,
-                                     overlays=spec2d_overlays(chan))
+        show_channel(
+            viewer, self.state, chan.name, chan.image, cuts=chan.cuts,
+            overlays=spec2d_overlays(chan)
+        )
         if len(self.state.chnames) > 1:
             # Match the pan and zoom of the channels already shown
             viewer.set_wcs_match(self.state.chnames[0], chnames=self.state.chnames)
-            viewer.fit_channels([chan.name], fit=False)
+            viewer.fit_channels(chnames=[chan.name], fit=False)
         else:
-            viewer.fit_channels([chan.name])
+            viewer.fit_channels(chnames=[chan.name])
         self.fv.change_channel(chan.name)
 
     def start(self):

@@ -27,7 +27,7 @@ def chk_tilts(fv, args, job):
     ----------
     fv : ``ginga.rv.Control.GingaShell``
         The ginga reference viewer shell.
-    args : `argparse.Namespace`_
+    args : :class:`argparse.Namespace`
         Arguments parsed by ``pypeit_chk_tilts``.
     job : :class:`~pypeit.display.viewer.jobs.RemoteJob`
         The job running the command.
@@ -39,8 +39,12 @@ def chk_tilts(fv, args, job):
 
     state = ViewState('chk_tilts', args, args.file)
     state.waveimg = data.waveimg
-    state.overlays.append(Overlay('Tilts', 'pypeit_tilts', display.show_tilts,
-                                  tilt_traces=tilts.tilt_traces, points=args.show_traces))
+    state.overlays.append(
+        Overlay(
+            'Tilts', 'pypeit_tilts', display.show_tilts, tilt_traces=tilts.tilt_traces,
+            points=args.show_traces
+        )
+    )
     if data.left is not None:
         state.overlays.append(
             Overlay(

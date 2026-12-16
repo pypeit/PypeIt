@@ -18,9 +18,9 @@ from pypeit import log
 from pypeit import PypeItError
 
 
-class JobCancelled(Exception):
+class JobCanceled(Exception):
     """
-    Raised inside a command handler when its job has been cancelled.
+    Raised inside a command handler when its job has been canceled.
     """
     pass
 
@@ -30,7 +30,7 @@ class RemoteJob:
     State of a single command submitted to :class:`PypeItRemote`.
 
     A job moves through the states ``'queued'``, ``'running'`` and then one of
-    ``'done'``, ``'error'`` or ``'cancelled'``.  A job that pauses PypeIt until
+    ``'done'``, ``'error'`` or ``'canceled'``.  A job that pauses PypeIt until
     the user presses **Continue** in the viewer (see :meth:`wait_for_user`)
     is ``'waiting'`` between ``'running'`` and ``'done'``.
 
@@ -40,10 +40,10 @@ class RemoteJob:
         Unique ID of the job.
     command : :obj:`str`
         Name of the command to run.
-    args : `argparse.Namespace`_
+    args : :class:`argparse.Namespace`
         Parsed command-line arguments passed to the command handler.
     """
-    finished_states = ('done', 'error', 'cancelled')
+    finished_states = ('done', 'error', 'canceled')
     """
     States of a job that is no longer running.
     """
@@ -60,7 +60,7 @@ class RemoteJob:
         self._lock = threading.Lock()
 
     @property
-    def cancelled(self):
+    def canceled(self):
         """
         True if the job has been asked to stop.
         """
@@ -84,13 +84,13 @@ class RemoteJob:
 
     def check_cancel(self):
         """
-        Raise :class:`JobCancelled` if the job has been asked to stop.
+        Raise :class:`JobCanceled` if the job has been asked to stop.
 
         Command handlers call this between steps, e.g., before displaying each
         channel.
         """
-        if self.cancelled:
-            raise JobCancelled(f'Command {self.command} (job {self.id}) was cancelled.')
+        if self.canceled:
+            raise JobCanceled(f'Command {self.command} (job {self.id}) was canceled.')
 
     def wait_for_user(self, message=''):
         """
@@ -202,7 +202,7 @@ class JobManager:
         Command handlers, keyed by command name.  Each handler is called as
         ``handler(fv, args, job)``; see
         :func:`pypeit.display.views.get_handlers`.
-    logger : `logging.Logger`_, optional
+    logger : :class:`logging.Logger`, optional
         Logger for errors.  If None, the PypeIt logger is used.
     max_jobs : :obj:`int`, optional
         Maximum number of jobs to keep.  The oldest finished jobs are
@@ -240,7 +240,7 @@ class JobManager:
             where there is no terminal to report the error.
         replace : :obj:`bool`, optional
             The command replaces what the viewer shows, so any job that is
-            still queued, running or waiting is cancelled.  If False, the job
+            still queued, running or waiting is canceled.  If False, the job
             runs after the earlier jobs.
 
         Returns
@@ -253,18 +253,18 @@ class JobManager:
         with self._lock:
             job_id = self._next_id
             self._next_id += 1
-            cancelled = []
+            canceled = []
             if replace:
                 for job in self.jobs.values():
                     if not job.finished:
                         job.cancel()
-                        cancelled.append(job)
+                        canceled.append(job)
         # Jobs waiting for the user have already run; cancelling them ends
         # the wait.
-        for job in cancelled:
+        for job in canceled:
             if job.state == 'waiting':
-                job.set_state('cancelled', message='Superseded by a newer command.')
-        if len(cancelled) > 0:
+                job.set_state('canceled', message='Superseded by a newer command.')
+        if len(canceled) > 0:
             self._waiting_changed()
 
         try:
@@ -320,7 +320,7 @@ class JobManager:
         Run a job's command handler.
 
         This is called on a ginga worker thread.  Jobs run one at a time; a
-        job that is cancelled while it waits for the previous one is not run.
+        job that is canceled while it waits for the previous one is not run.
 
         Parameters
         ----------
@@ -328,16 +328,16 @@ class JobManager:
             Job to run.
         """
         with self._run_lock:
-            if job.cancelled:
-                job.set_state('cancelled', message='Superseded by a newer command.')
+            if job.canceled:
+                job.set_state('canceled', message='Superseded by a newer command.')
                 return
             job.set_state('running')
             log_handler = _JobLogHandler(job, threading.get_ident())
             log.addHandler(log_handler)
             try:
                 self.handlers[job.command](self.fv, job.args, job)
-            except JobCancelled:
-                job.set_state('cancelled', message='Superseded by a newer command.')
+            except JobCanceled:
+                job.set_state('canceled', message='Superseded by a newer command.')
             except PypeItError as e:
                 job.set_state('error', message=str(e))
             except Exception as e:
@@ -347,9 +347,9 @@ class JobManager:
                 if job.state == 'waiting':
                     # The handler asked the user to check the display; the
                     # job is done when the user presses Continue (or it is
-                    # cancelled by a newer command).
-                    if job.cancelled:
-                        job.set_state('cancelled', message='Superseded by a newer command.')
+                    # canceled by a newer command).
+                    if job.canceled:
+                        job.set_state('canceled', message='Superseded by a newer command.')
                     self._waiting_changed()
                 else:
                     job.set_state('done')
@@ -403,11 +403,13 @@ class JobManager:
         for job in jobs:
             job.cancel()
             if job.state in ('queued', 'waiting'):
-                job.set_state('cancelled', message=message)
+                job.set_state('canceled', message=message)
         self._waiting_changed()
 
     def _waiting_changed(self):
-        """Report the messages of the waiting jobs to :attr:`waiting_callback`."""
+        """
+        Report the messages of the waiting jobs to :attr:`waiting_callback`.
+        """
         if self.waiting_callback is not None:
             self.waiting_callback([job.message for job in self.waiting_jobs()])
 
@@ -454,6 +456,6 @@ class JobManager:
         if job is not None:
             job.cancel()
             if job.state == 'waiting':
-                job.set_state('cancelled', message='Cancelled by the script.')
+                job.set_state('canceled', message='Canceled by the script.')
                 self._waiting_changed()
         return self.status(job_id)

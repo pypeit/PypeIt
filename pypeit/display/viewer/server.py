@@ -82,19 +82,22 @@ class PypeItRemote(GingaPlugin.GlobalPlugin):
 
     def submit(self, command, args, version, notify=False, replace=True):
         """
-        Queue a command; see :meth:`~pypeit.display.viewer.jobs.JobManager.submit`.
+        Queue a command; see
+        :meth:`~pypeit.display.viewer.jobs.JobManager.submit`.
         """
         return self.jobs.submit(command, args, version, notify=notify, replace=replace)
 
     def status(self, job_id):
         """
-        Return the status of a job; see :meth:`~pypeit.display.viewer.jobs.JobManager.status`.
+        Return the status of a job; see
+        :meth:`~pypeit.display.viewer.jobs.JobManager.status`.
         """
         return self.jobs.status(job_id)
 
     def cancel(self, job_id):
         """
-        Ask a job to stop; see :meth:`~pypeit.display.viewer.jobs.JobManager.cancel`.
+        Ask a job to stop; see
+        :meth:`~pypeit.display.viewer.jobs.JobManager.cancel`.
         """
         return self.jobs.cancel(job_id)
 
@@ -122,7 +125,9 @@ class PypeItRemote(GingaPlugin.GlobalPlugin):
         self._thread.start()
 
     def _serve(self):
-        """Accept and handle requests until :meth:`stop_serving` is called."""
+        """
+        Accept and handle requests until :meth:`stop_serving` is called.
+        """
         while not self._stop.is_set():
             try:
                 conn, _ = self._server.accept()
@@ -184,8 +189,10 @@ class PypeItRemote(GingaPlugin.GlobalPlugin):
         if method == 'ping':
             return self.ping()
         if method == 'submit':
-            return self.submit(message['command'], message['args'], message['version'],
-                               replace=message.get('replace', True))
+            return self.submit(
+                message['command'], message['args'], message['version'],
+                replace=message.get('replace', True)
+            )
         if method == 'status':
             return self.status(int(message['job_id']))
         if method == 'cancel':
@@ -193,7 +200,9 @@ class PypeItRemote(GingaPlugin.GlobalPlugin):
         raise ValueError(f'Unknown request: {method}')
 
     def stop_serving(self):
-        """Stop accepting requests and cancel the unfinished jobs."""
+        """
+        Stop accepting requests and cancel the unfinished jobs.
+        """
         self._stop.set()
         if self._server is not None:
             self._server.close()
@@ -204,8 +213,13 @@ class PypeItRemote(GingaPlugin.GlobalPlugin):
         self.jobs.cancel_all()
 
     def stop(self):
-        """Called when the plugin is stopped."""
+        """
+        Called when the plugin is stopped.
+        """
         self.stop_serving()
 
     def __str__(self):
+        """
+        Return the name used by ginga for the plugin.
+        """
         return 'pypeitremote'

@@ -80,7 +80,9 @@ class GingaShellViewer:
         return getattr(draw, func)(*args, **kwargs)
 
     def _update(self, duration=0.):
-        """Process pending GUI events; nothing to do in the base class."""
+        """
+        Process pending GUI events; nothing to do in the base class.
+        """
         pass
 
     def fit_channels(self, chnames=None, fit=True):
@@ -102,14 +104,16 @@ class GingaShellViewer:
             If False, only record that the channels do not need to be fit
             (e.g., because they were linked to channels already shown).
         """
-        names = [name for name in (self.channel_names() if chnames is None else chnames)
-                    if name not in self._fit_channels]
+        names = [
+            name for name in (self.channel_names() if chnames is None else chnames)
+            if name not in self._fit_channels
+        ]
         if len(names) == 0:
             return
         if not fit:
             self._fit_channels.update(names)
             return
-        self._update(0.05)
+        self._update(duration=0.05)
         fitted = []
         for name in names:
             if not self.shell.has_channel(name):
@@ -167,7 +171,9 @@ class GingaShellViewer:
         self._fit_channels.discard(chname)
 
     def clear_all(self):
-        """Delete all channels."""
+        """
+        Delete all channels.
+        """
         for chname in self.channel_names():
             self.shell.delete_channel(chname)
         self._fit_channels.clear()
@@ -194,7 +200,9 @@ class GingaShellViewer:
         return gpmon.get_plugin(name)
 
     def _wait_for_plugin(self, name):
-        """Wait for a global plugin to start; nothing to do in the base class."""
+        """
+        Wait for a global plugin to start; nothing to do in the base class.
+        """
         pass
 
     #: Viewer settings shared by channels linked with :meth:`set_wcs_match`
@@ -217,8 +225,10 @@ class GingaShellViewer:
             Names of the channels to match to the reference.  If None, all
             channels are matched.
         """
-        _chnames = self.channel_names() if chnames is None \
-                        else [name for name in chnames if self.shell.has_channel(name)]
+        _chnames = (
+            self.channel_names() if chnames is None
+            else [name for name in chnames if self.shell.has_channel(name)]
+        )
         ref = self.channel(chname).fitsimage.get_settings()
         # Hold the redraws of all channels until all settings are shared, so
         # that each channel is only redrawn once.
@@ -229,8 +239,10 @@ class GingaShellViewer:
                 if name == chname:
                     continue
                 other = self.channel(name).fitsimage.get_settings()
-                keys = [key for key in self.linked_settings
-                            if other.group.get(key) is not ref.group[key]]
+                keys = [
+                    key for key in self.linked_settings
+                    if other.group.get(key) is not ref.group[key]
+                ]
                 if len(keys) > 0:
                     ref.share_settings(other, keylist=keys)
         self._update()
@@ -269,14 +281,19 @@ class GingaShellViewer:
         # Hold the redraws until all settings are copied, so that each
         # channel is only redrawn once, even if it is linked to others
         with contextlib.ExitStack() as stack:
-            others = {name: self.channel(name).fitsimage for name in self.channel_names()
-                        if name != chname}
-            others = {name: fi for name, fi in others.items()
-                        if getattr(fi.get_image(), 'shape', None) == shape}
+            others = {
+                name: self.channel(name).fitsimage for name in self.channel_names()
+                if name != chname
+            }
+            others = {
+                name: fi for name, fi in others.items()
+                if getattr(fi.get_image(), 'shape', None) == shape
+            }
             for fi in others.values():
                 stack.enter_context(fi.suppress_redraw)
             for name, fi in others.items():
-                ref.get_settings().copy_settings(fi.get_settings(),
-                                                 keylist=list(self.linked_settings))
+                ref.get_settings().copy_settings(
+                    fi.get_settings(), keylist=list(self.linked_settings)
+                )
                 aligned.append(name)
         return aligned

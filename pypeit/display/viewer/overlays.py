@@ -23,12 +23,15 @@ from ginga.canvas.types.basic import Path, Text, SquareBox
 
 
 def _view_key(viewer):
-    """Return a hashable description of what the viewer currently shows."""
+    """
+    Return a hashable description of what the viewer currently shows.
+    """
     x1, y1, x2, y2 = viewer.get_datarect()
     sx, sy = viewer.get_scale_xy()
     wd, ht = viewer.get_window_size()
-    return (round(x1, 1), round(y1, 1), round(x2, 1), round(y2, 1), round(sx, 6),
-            round(sy, 6), wd, ht)
+    return (
+        round(x1, 1), round(y1, 1), round(x2, 1), round(y2, 1), round(sx, 6), round(sy, 6), wd, ht
+    )
 
 
 class _ViewDependentOverlay(CompoundObject):
@@ -47,7 +50,9 @@ class _ViewDependentOverlay(CompoundObject):
         self._cache = {}
 
     def build(self, viewer):
-        """Return the objects to draw in ``viewer``; implemented by subclasses."""
+        """
+        Return the objects to draw in ``viewer``; implemented by subclasses.
+        """
         raise NotImplementedError
 
     def state_key(self):
@@ -87,10 +92,10 @@ class TraceOverlay(_ViewDependentOverlay):
 
     Parameters
     ----------
-    x : `numpy.ndarray`_
+    x : :class:`numpy.ndarray`
         Horizontal (spatial) image coordinates of the curves.  Shape must be
         :math:`(N_{\rm spec},)` or :math:`(N_{\rm spec}, N_{\rm curve})`.
-    y : `numpy.ndarray`_, optional
+    y : :class:`numpy.ndarray`, optional
         Vertical (spectral) image coordinates of the curves.  Shape must be
         :math:`(N_{\rm spec},)` or the same as ``x``.  If None, the
         coordinates are the pixel indices along the spectral axis.
@@ -141,10 +146,11 @@ class TraceOverlay(_ViewDependentOverlay):
     vertical labels) are not drawn.  The name of any curve can be seen by
     hovering over it (see :meth:`enable_hover`).
     """
-    def __init__(self, x, y=None, colors='orange', labels=None, label_colors=None,
-                 fontsize=12., rot_deg=90., label_offset=(0., 0.), draw_lines=True, linewidth=1,
-                 max_vertices=100, min_stride=1, lod_ncurve=200, min_spacing=4.,
-                 what='traces', note_index=0, owner=None):
+    def __init__(
+        self, x, y=None, colors='orange', labels=None, label_colors=None, fontsize=12.,
+        rot_deg=90., label_offset=(0., 0.), draw_lines=True, linewidth=1, max_vertices=100,
+        min_stride=1, lod_ncurve=200, min_spacing=4., what='traces', note_index=0, owner=None
+    ):
         super().__init__()
         self.owner = owner
         _x = np.asarray(x, dtype=float)
@@ -156,8 +162,9 @@ class TraceOverlay(_ViewDependentOverlay):
             _y = np.asarray(y, dtype=float)
             self.y = np.broadcast_to(_y.reshape(-1, 1) if _y.ndim == 1 else _y, self.x.shape)
         self.ncurve = ncurve
-        self.colors = [colors]*ncurve if colors is None or isinstance(colors, str) \
-                        else list(colors)
+        self.colors = (
+            [colors]*ncurve if colors is None or isinstance(colors, str) else list(colors)
+        )
         self.labels = None if labels is None else [str(lbl) for lbl in labels]
         if label_colors is None:
             self.label_colors = self.colors
@@ -205,22 +212,27 @@ class TraceOverlay(_ViewDependentOverlay):
         if self.ncurve > self.lod_ncurve and self.spacing * sx < self.min_spacing:
             if not self._is_owner(viewer):
                 return []
-            return [Text(10, 20 + 20*self.note_index,
-                         f'Zoom in to see the {self.ncurve} {self.what}', coord='window',
-                         color=self.colors[0], fontsize=12, bgcolor='black', bgalpha=0.6)]
+            return [
+                Text(
+                    10, 20 + 20*self.note_index, f'Zoom in to see the {self.ncurve} {self.what}',
+                    coord='window', color=self.colors[0], fontsize=12, bgcolor='black', bgalpha=0.6
+                )
+            ]
 
         # Only draw the labels if there is room for them between adjacent
         # curves; otherwise they overlap and are unreadable.
-        draw_labels = self.labels is not None and self._is_owner(viewer) \
-                        and (self.ncurve <= self.lod_ncurve
-                             or self.spacing * sx >= 1.2 * self.fontsize)
+        draw_labels = (
+            self.labels is not None and self._is_owner(viewer)
+            and (self.ncurve <= self.lod_ncurve or self.spacing * sx >= 1.2 * self.fontsize)
+        )
 
         # Expand the view by a margin so that curves entering the view are
         # drawn continuously up to the edge
         mx = 0.05*(x2 - x1) + 2.
         my = 0.05*(y2 - y1) + 2.
-        inview = (self.x >= x1 - mx) & (self.x <= x2 + mx) \
-                    & (self.y >= y1 - my) & (self.y <= y2 + my)
+        inview = (
+            (self.x >= x1 - mx) & (self.x <= x2 + mx) & (self.y >= y1 - my) & (self.y <= y2 + my)
+        )
         visible = np.where(np.any(inview, axis=0))[0]
         if visible.size == 0:
             return []
@@ -251,14 +263,18 @@ class TraceOverlay(_ViewDependentOverlay):
             if k == self.hover:
                 hover_span = (i0, i1)
         objs += self._declutter(labels, sx, sy)
-        if self.hover is not None and self.labels is not None and hover_span is not None \
-                and self._is_owner(viewer):
+        if (
+            self.hover is not None and self.labels is not None and hover_span is not None
+            and self._is_owner(viewer)
+        ):
             objs += self._hover_objects(viewer, *hover_span)
         return objs
 
 
     def _is_owner(self, viewer):
-        """Check if labels and notes should be drawn in this viewer."""
+        """
+        Check if labels and notes should be drawn in this viewer.
+        """
         return self.owner is None or viewer is self.owner
 
     def _declutter(self, labels, sx, sy):
@@ -294,12 +310,18 @@ class TraceOverlay(_ViewDependentOverlay):
                 continue
             last = coo[i]
             x, y, k = labels[i]
-            objs.append(Text(x, y, self.labels[k], color=self.label_colors[k],
-                             fontsize=self.fontsize, rot_deg=self.rot_deg))
+            objs.append(
+                Text(
+                    x, y, self.labels[k], color=self.label_colors[k], fontsize=self.fontsize,
+                    rot_deg=self.rot_deg
+                )
+            )
         return objs
 
     def state_key(self):
-        """Return the index of the curve under the cursor."""
+        """
+        Return the index of the curve under the cursor.
+        """
         return self.hover
 
     def enable_hover(self, viewer):
@@ -319,7 +341,9 @@ class TraceOverlay(_ViewDependentOverlay):
             viewer.add_callback('cursor-changed', self._cursor_cb)
 
     def _cursor_cb(self, viewer, button, data_x, data_y):
-        """Cursor callback: update the curve under the cursor."""
+        """
+        Cursor callback: update the curve under the cursor.
+        """
         canvas = viewer.get_canvas()
         if self.tag is None or not canvas.has_tag(self.tag):
             # The overlay has been removed from the canvas
@@ -346,12 +370,12 @@ class TraceOverlay(_ViewDependentOverlay):
         :obj:`int`
             Index of the closest curve, or None if no curve is close enough.
         """
-        if data_x is None or data_y is None or not np.isfinite(data_x) \
-                or not np.isfinite(data_y):
+        if data_x is None or data_y is None or not np.isfinite(data_x) or not np.isfinite(data_y):
             return None
         i = np.argmin(np.absolute(self.y[:, 0] - data_y))
-        if not (min(self.y[0, 0], self.y[-1, 0]) - 1 <= data_y
-                    <= max(self.y[0, 0], self.y[-1, 0]) + 1):
+        if not (
+            min(self.y[0, 0], self.y[-1, 0]) - 1 <= data_y <= max(self.y[0, 0], self.y[-1, 0]) + 1
+        ):
             return None
         dx = np.absolute(self.x[i] - data_x)
         if not np.any(np.isfinite(dx)):
@@ -359,10 +383,12 @@ class TraceOverlay(_ViewDependentOverlay):
         k = np.nanargmin(dx)
         sx = viewer.get_scale_xy()[0]
         tol = max(0.5 * self.spacing if np.isfinite(self.spacing) else 0., 5. / sx)
-        return int(k) if dx[k] <= tol else None
+        return None if dx[k] > tol else int(k)
 
     def _hover_objects(self, viewer, i0, i1):
-        """Objects highlighting the curve under the cursor."""
+        """
+        Objects highlighting the curve under the cursor.
+        """
         k = self.hover
         sx, sy = viewer.get_scale_xy()
         step = max(1, int(np.ceil((i1 - i0 + 1) / self.max_vertices)))
@@ -372,9 +398,12 @@ class TraceOverlay(_ViewDependentOverlay):
         objs = [] if len(pts) < 2 else [Path(pts, color='cyan', linewidth=2)]
         im = (i0 + i1) // 2
         if np.isfinite(self.x[im, k]) and np.isfinite(self.y[im, k]):
-            objs.append(Text(self.x[im, k] + 6 / sx, self.y[im, k], self.labels[k],
-                             color='cyan', fontsize=max(self.fontsize, 14.), bgcolor='black',
-                             bgalpha=0.7))
+            objs.append(
+                Text(
+                    self.x[im, k] + 6 / sx, self.y[im, k], self.labels[k], color='cyan',
+                    fontsize=max(self.fontsize, 14.), bgcolor='black', bgalpha=0.7
+                )
+            )
         return objs
 
 
@@ -409,8 +438,9 @@ class MarkerOverlay(_ViewDependentOverlay):
         drawn in this viewer, not in other viewers that draw the same canvas
         (e.g., ginga's Pan plugin).  If None, they are drawn in all viewers.
     """
-    def __init__(self, x, y, color='cyan', size=1., max_markers=2000, min_screen_size=3.,
-                 owner=None):
+    def __init__(
+        self, x, y, color='cyan', size=1., max_markers=2000, min_screen_size=3., owner=None
+    ):
         super().__init__()
         self.x = np.asarray(x, dtype=float).ravel()
         self.y = np.asarray(y, dtype=float).ravel()
@@ -433,7 +463,7 @@ class MarkerOverlay(_ViewDependentOverlay):
 
         Returns
         -------
-        `numpy.ndarray`_
+        :class:`numpy.ndarray`
             Indices of the markers to draw.
         """
         x1, y1, x2, y2 = viewer.get_datarect()
@@ -443,8 +473,12 @@ class MarkerOverlay(_ViewDependentOverlay):
             return indx
         # Keep one marker per screen patch
         patch = max(2. * self.size * min(sx, sy), self.min_screen_size)
-        cells = np.column_stack([np.floor((self.x[indx] - x1) * sx / patch),
-                                 np.floor((self.y[indx] - y1) * sy / patch)]).astype(np.int64)
+        cells = np.column_stack(
+            [
+                np.floor((self.x[indx] - x1) * sx / patch),
+                np.floor((self.y[indx] - y1) * sy / patch)
+            ]
+        ).astype(np.int64)
         _, first = np.unique(cells, axis=0, return_index=True)
         indx = indx[np.sort(first)]
         if indx.size > self.max_markers:
@@ -462,7 +496,7 @@ class MarkerOverlay(_ViewDependentOverlay):
 
         Returns
         -------
-        `numpy.ndarray`_
+        :class:`numpy.ndarray`
             Array with shape :math:`(N_{\\rm marker}, 4, 2)` with the corners of
             each marker in the renderer's (native) coordinates.
         """
@@ -538,12 +572,13 @@ class PolylineOverlay(_ViewDependentOverlay):
                 continue
             x, y = x[gpm], y[gpm]
             if x.size > max_vertices:
-                indx = np.unique(np.linspace(0, x.size - 1, max_vertices).astype(int))
+                indx = np.unique(np.linspace(0, x.size - 1, num=max_vertices).astype(int))
                 x, y = x[indx], y[indx]
             self.lines.append(np.column_stack([x, y]))
         # Bounding boxes used to select the lines in view
-        self.bbox = np.array([[ln[:, 0].min(), ln[:, 1].min(), ln[:, 0].max(), ln[:, 1].max()]
-                              for ln in self.lines]).reshape(-1, 4)
+        self.bbox = np.array(
+            [[ln[:, 0].min(), ln[:, 1].min(), ln[:, 0].max(), ln[:, 1].max()] for ln in self.lines]
+        ).reshape(-1, 4)
         self.owner = owner
         # Shape used to set the line style for the renderer
         self._style = Path(np.zeros((2, 2)), color=color, linewidth=linewidth)
@@ -559,7 +594,7 @@ class PolylineOverlay(_ViewDependentOverlay):
 
         Returns
         -------
-        `numpy.ndarray`_
+        :class:`numpy.ndarray`
             Indices of the lines to draw.
         """
         x1, y1, x2, y2 = viewer.get_datarect()
@@ -575,8 +610,10 @@ class PolylineOverlay(_ViewDependentOverlay):
         viewer : ``ginga.ImageView.ImageViewBase``
             The ginga viewer doing the rendering.
         """
-        if viewer.get_image() is None or len(self.lines) == 0 \
-                or (self.owner is not None and viewer is not self.owner):
+        if (
+            viewer.get_image() is None or len(self.lines) == 0
+            or (self.owner is not None and viewer is not self.owner)
+        ):
             return
         key = _view_key(viewer)
         cached = self._cache.get(id(viewer))

@@ -37,8 +37,9 @@ def _plugin(cls, args, options=None):
 
 
 def _spec2d_args(**kwargs):
-    args = dict(det=None, channels=None, showmask=None, show_wave_rms=False,
-                ignore_extract_mask=False)
+    args = dict(
+        det=None, channels=None, showmask=None, show_wave_rms=False, ignore_extract_mask=False
+    )
     args.update(kwargs)
     return argparse.Namespace(**args)
 
@@ -50,8 +51,9 @@ def _channel_boxes(states, mask):
 
 
 def test_spec2d_options():
-    plugin = _plugin(Spec2dView, _spec2d_args(),
-                     options=dict(detname='DET01', detectors=['DET01', 'MSC02']))
+    plugin = _plugin(
+        Spec2dView, _spec2d_args(), options=dict(detname='DET01', detectors=['DET01', 'MSC02'])
+    )
     plugin.w['det'] = FakeWidget(index=1)
     plugin.w['channels'] = _channel_boxes((True, False, False, True), True)
     plugin.w['show_wave_rms'] = FakeWidget(state=True)
@@ -100,8 +102,7 @@ class FakeShell:
         self.text = text
 
 
-@pytest.mark.parametrize('cls', [Spec2dView, EdgesView, FlatsView,
-                                 CalibView, TiltsView, FileView])
+@pytest.mark.parametrize('cls', [Spec2dView, EdgesView, FlatsView, CalibView, TiltsView, FileView])
 def test_help_is_unique_rst(cls):
     plugin = object.__new__(cls)
     plugin.fv = FakeShell()

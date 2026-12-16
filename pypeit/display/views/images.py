@@ -51,7 +51,7 @@ def view_fits_images(args):
 
     Parameters
     ----------
-    args : `argparse.Namespace`_
+    args : :class:`argparse.Namespace`
         Arguments parsed by ``pypeit_view_fits``; see
         :class:`~pypeit.scripts.view_fits.ViewFits`.
 
@@ -62,11 +62,15 @@ def view_fits_images(args):
         if requested with ``--showmask`` and ``--proc``.
     """
     if args.proc and args.exten is not None:
-        raise PypeItError('You cannot specify --proc and --exten, since --exten shows the raw '
-                          'image')
+        raise PypeItError(
+            'You cannot specify --proc and --exten, since --exten shows the raw '
+            'image'
+        )
     if args.exten is not None and 'mosaic' in args.det:
-        raise PypeItError('You cannot specify --exten and --det mosaic, since --mosaic '
-                          'displays multiple extensions by definition')
+        raise PypeItError(
+            'You cannot specify --exten and --det mosaic, since --mosaic '
+            'displays multiple extensions by definition'
+        )
 
     # Intermediate file?
     if args.inter:
@@ -76,21 +80,27 @@ def view_fits_images(args):
             return [(hdu[args.exten].data, args.chname)]
 
     spectrograph = util.load_spectrograph(args.spectrograph)
-    bad_read_message = 'Unable to construct image due to a read or image processing ' \
-                       'error.  Use case interpreted from command-line inputs requires ' \
-                       'a raw image, not an output image product from pypeit.  To show ' \
-                       'a pypeit output image, specify the extension using --exten.  ' \
-                       'Use --list to show the extension names.'
+    bad_read_message = (
+        'Unable to construct image due to a read or image processing '
+        'error.  Use case interpreted from command-line inputs requires '
+        'a raw image, not an output image product from pypeit.  To show '
+        'a pypeit output image, specify the extension using --exten.  '
+        'Use --list to show the extension names.'
+    )
     det, mosaic = _raw_detector(spectrograph, args.det)
     if not args.proc:
         if args.showmask:
-            log.info('You need to use --proc with --showmask to show the mask.  Ignoring your '
-                     'argument')
+            log.info(
+                'You need to use --proc with --showmask to show the mask.  Ignoring your '
+                'argument'
+            )
         try:
             return [(spectrograph.get_rawimage(args.file, det)[1], args.chname)]
         except Exception as e:
-            raise PypeItError(bad_read_message + f'  Original exception -- {type(e).__name__}: '
-                              f'{str(e)}') from e
+            raise PypeItError(
+                bad_read_message +f'  Original exception -- {type(e).__name__}: '
+                                  f'{str(e)}'
+            ) from e
 
     # Use the biasframe processing parameters because processing these frames
     # is independent of any other frames (ie., does not perform bias
@@ -99,11 +109,14 @@ def view_fits_images(args):
     images = []
     for f in [args.file] if args.bkg_file is None else [args.file, args.bkg_file]:
         try:
-            images.append(buildimage.buildimage_fromlist(spectrograph, det, par, [f],
-                                                         mosaic=mosaic))
+            images.append(
+                buildimage.buildimage_fromlist(spectrograph, det, par, [f], mosaic=mosaic)
+            )
         except Exception as e:
-            raise PypeItError(bad_read_message + f'  Original exception -- {type(e).__name__}: '
-                              f'{str(e)}') from e
+            raise PypeItError(
+                bad_read_message +f'  Original exception -- {type(e).__name__}: '
+                                  f'{str(e)}'
+            ) from e
     img = images[0] if len(images) == 1 else images[0].sub(images[1])
     shown = [(img.image, args.chname)]
     if args.showmask:
@@ -117,7 +130,7 @@ def pixflat_images(pixflat_file, det=None):
 
     Parameters
     ----------
-    pixflat_file : :obj:`str`, `Path`_
+    pixflat_file : :obj:`str`, :class:`pathlib.Path`
         The pixel-flat file.
     det : :obj:`list`, optional
         Detector numbers to read.  If None, all detectors are read.
@@ -133,13 +146,16 @@ def pixflat_images(pixflat_file, det=None):
         if det is not None:
             in_file = np.isin(det, file_dets)
             if not np.any(in_file):
-                raise PypeItError('Provided detector(s) not found in the file. Available '
-                                  f'detectors are {file_dets}')
+                raise PypeItError(
+                    'Provided detector(s) not found in the file. Available '
+                    f'detectors are {file_dets}'
+                )
             if np.any(np.logical_not(in_file)):
-                log.warning(f'Detector(s) {np.array(det)[np.logical_not(in_file)]} not found '
-                            f'in the file. Available detectors are {file_dets}')
-        return [(h.data, h.name) for h, d in zip(hdu[1:], file_dets)
-                if det is None or d in det]
+                log.warning(
+                    f'Detector(s) {np.array(det)[np.logical_not(in_file)]} not found '
+                    f'in the file. Available detectors are {file_dets}'
+                )
+        return [(h.data, h.name) for h, d in zip(hdu[1:], file_dets) if det is None or d in det]
 
 
 def view_fits(fv, args, job):
@@ -154,7 +170,7 @@ def view_fits(fv, args, job):
     ----------
     fv : ``ginga.rv.Control.GingaShell``
         The ginga reference viewer shell.
-    args : `argparse.Namespace`_
+    args : :class:`argparse.Namespace`
         Arguments parsed by ``pypeit_view_fits``.
     job : :class:`~pypeit.display.viewer.jobs.RemoteJob`
         The job running the command.
@@ -178,7 +194,7 @@ def show_pixflat(fv, args, job):
     ----------
     fv : ``ginga.rv.Control.GingaShell``
         The ginga reference viewer shell.
-    args : `argparse.Namespace`_
+    args : :class:`argparse.Namespace`
         Arguments parsed by ``pypeit_show_pixflat``.
     job : :class:`~pypeit.display.viewer.jobs.RemoteJob`
         The job running the command.

@@ -81,8 +81,7 @@ def server():
         # NOTE: Bypass the ginga plugin constructor, which needs a viewer
         plugin = object.__new__(PypeItRemote)
         plugin.logger = logging.getLogger('test_ginga_remote')
-        plugin.jobs = jobs.JobManager(FakeShell(threaded=threaded), handlers,
-                                             logger=plugin.logger)
+        plugin.jobs = jobs.JobManager(FakeShell(threaded=threaded), handlers, logger=plugin.logger)
         plugin.views = []
         plugin._server = None
         plugin._thread = None
@@ -202,11 +201,11 @@ def test_last_command_wins():
     second = manager.submit('fast', {}, __version__)
     release.set()
     fv.join()
-    assert manager.status(first['id'])['state'] == 'cancelled', \
-        'A running job should be cancelled when a command that replaces the display is ' \
+    assert manager.status(first['id'])['state'] == 'canceled', \
+        'A running job should be canceled when a command that replaces the display is ' \
         'submitted'
     assert manager.status(second['id'])['state'] == 'done', \
-        'The newest command should run after the cancelled one stops'
+        'The newest command should run after the canceled one stops'
 
 
 def test_adding_command_waits():
@@ -229,7 +228,7 @@ def test_cancel():
 
     manager = jobs.JobManager(FakeShell(), {'show': handler})
     status = manager.submit('show', {}, __version__)
-    assert status['state'] == 'cancelled', 'check_cancel() should stop a cancelled job'
+    assert status['state'] == 'canceled', 'check_cancel() should stop a canceled job'
     assert manager.cancel(999)['state'] == 'error', 'Cancelling an unknown job should be an error'
 
 
@@ -248,8 +247,7 @@ def test_waiting_jobs():
         job.wait_for_user(message='check the sky')
 
     reported = []
-    manager = jobs.JobManager(FakeShell(), {'debug': handler,
-                                                   'show': lambda fv, args, job: None})
+    manager = jobs.JobManager(FakeShell(), {'debug': handler, 'show': lambda fv, args, job: None})
     manager.waiting_callback = reported.append
     status = manager.submit('debug', {}, __version__, replace=False)
     assert status['state'] == 'waiting', \
@@ -262,12 +260,12 @@ def test_waiting_jobs():
 
     status = manager.submit('debug', {}, __version__, replace=False)
     manager.submit('show', {}, __version__)
-    assert manager.status(status['id'])['state'] == 'cancelled', \
+    assert manager.status(status['id'])['state'] == 'canceled', \
         'A command that replaces the display should end the wait'
 
     status = manager.submit('debug', {}, __version__, replace=False)
-    assert manager.cancel(status['id'])['state'] == 'cancelled', \
-        'A waiting job cancelled by its script (e.g., Ctrl-C) should be cancelled'
+    assert manager.cancel(status['id'])['state'] == 'canceled', \
+        'A waiting job canceled by its script (e.g., Ctrl-C) should be canceled'
 
 
 def test_notify_shows_error_in_ginga():
@@ -427,8 +425,9 @@ def test_send_command_done(server, caplog):
 
     plugin, port = server({'show': handler})
     with caplog.at_level(logging.WARNING, logger='pypeit'):
-        status = remote.send_command('show', dict(file='a.fits'), path_args=['file'],
-                                     port=port, start=False)
+        status = remote.send_command(
+            'show', dict(file='a.fits'), path_args=['file'], port=port, start=False
+        )
     assert status['state'] == 'done', 'send_command should return the finished status'
     assert received['file'] == str(Path('a.fits').absolute()), \
         'The viewer should receive absolute paths'
@@ -451,8 +450,9 @@ def test_send_command_timeout(server):
         release.wait(timeout=10)
 
     plugin, port = server({'show': handler}, threaded=True)
-    status = remote.send_command('show', {}, timeout=0.2, poll_interval=0.05, port=port,
-                                 start=False)
+    status = remote.send_command(
+        'show', {}, timeout=0.2, poll_interval=0.05, port=port, start=False
+    )
     release.set()
     assert status['state'] in ('queued', 'running'), \
         'On timeout, send_command should return without waiting for the job'
@@ -464,9 +464,14 @@ def test_send_command_waits_for_continue(server):
 
     plugin, port = server({'debug': handler}, threaded=True)
     result = {}
-    thread = threading.Thread(target=lambda: result.update(
-        status=remote.send_command('debug', {}, replace=False, timeout=None,
-                                   poll_interval=0.02, port=port, start=False)))
+    thread = threading.Thread(
+        target=lambda: result.update(
+            status=remote.send_command(
+                'debug', {}, replace=False, timeout=None, poll_interval=0.02, port=port,
+                start=False
+            )
+        )
+    )
     thread.start()
     for i in range(500):
         if len(plugin.jobs.waiting_jobs()) > 0:
@@ -485,8 +490,10 @@ def test_send_command_waits_for_continue(server):
 
 def test_handlers_are_registered():
     handlers = views.get_handlers()
-    for command in ['show_1dspec', 'show_2dspec', 'show_calib', 'chk_alignments', 'chk_edges',
-                    'chk_flats', 'chk_tilts', 'view_fits', 'show_pixflat', 'chk_scattlight', 'debug']:
+    for command in [
+        'show_1dspec', 'show_2dspec', 'show_calib', 'chk_alignments', 'chk_edges', 'chk_flats',
+        'chk_tilts', 'view_fits', 'show_pixflat', 'chk_scattlight', 'debug'
+    ]:
         assert command in handlers, f'{command} should have a handler'
     assert 'qlview' not in handlers, 'pypeit_qlview should open its own window'
     assert all(callable(h) for h in handlers.values()), 'Every handler should be callable'
@@ -495,8 +502,10 @@ def test_handlers_are_registered():
 def test_spec1d_extension(tmp_path):
     ofile = tmp_path / 'spec1d.fits'
     hdus = [fits.PrimaryHDU()]
-    for name, columns in [('SPAT0100-SLIT0001-DET01', ['OPT_WAVE', 'BOX_WAVE']),
-                          ('SPAT0200-SLIT0002-DET01', ['BOX_WAVE'])]:
+    for name, columns in [
+        ('SPAT0100-SLIT0001-DET01', ['OPT_WAVE', 'BOX_WAVE']),
+        ('SPAT0200-SLIT0002-DET01', ['BOX_WAVE'])
+    ]:
         hdu = fits.BinTableHDU.from_columns(
             [fits.Column(name=c, format='D', array=np.arange(3.)) for c in columns], name=name
         )
@@ -615,8 +624,7 @@ def test_channel_suffix():
         'Without --no_clear, the channels are replaced'
     assert state.channel_suffix(fv, keep, 'show_2dspec', '/a.fits', names) == ' (3)', \
         'With --no_clear, channel names in use should get the first unused suffix'
-    assert state.channel_suffix(fv, keep, 'show_2dspec', '/a.fits',
-                                          ['resid-DET01']) == '', \
+    assert state.channel_suffix(fv, keep, 'show_2dspec', '/a.fits', ['resid-DET01']) == '', \
         'With --no_clear, names not in use should not get a suffix'
     replace = argparse.Namespace(clear=False, replace_channels=names, channel_suffix=' (2)')
     assert state.channel_suffix(fv, replace, 'show_2dspec', '/a.fits', names) \
@@ -633,10 +641,9 @@ def test_channel_suffix():
 
 def test_slit_table():
     nspec = 100
-    left = np.column_stack([np.full(nspec, 10.), np.linspace(50., 60., nspec)])
+    left = np.column_stack([np.full(nspec, 10.), np.linspace(50., 60., num=nspec)])
     right = left + 20.
-    table = slits.SlitTable(left, right, slit_ids=[20, 20], maskdef_ids=[5],
-                                      id_name='Order')
+    table = slits.SlitTable(left, right, slit_ids=[20, 20], maskdef_ids=[5], id_name='Order')
     rows = table.rows()
     assert [r['index'] for r in rows] == [0, 1], \
         'Rows should be indexed by their position, so that equal IDs are not merged'

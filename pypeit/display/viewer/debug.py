@@ -17,7 +17,10 @@ from pypeit.display.viewer.shell import wrap_shell
 
 
 def _decode(value, directory):
-    """Decode an argument encoded by :func:`~pypeit.display.display.write_recorded`."""
+    """
+    Decode an argument encoded by
+    :func:`~pypeit.display.display.write_recorded`.
+    """
     if isinstance(value, list):
         return [_decode(v, directory) for v in value]
     if isinstance(value, dict):
@@ -38,7 +41,7 @@ def replay_recorded(viewer, manifest):
     ----------
     viewer : :class:`~pypeit.display.viewer.shell.GingaShellViewer`
         The viewer to draw in.
-    manifest : :obj:`str`, `Path`_
+    manifest : :obj:`str`, :class:`pathlib.Path`
         The file written by
         :func:`~pypeit.display.display.write_recorded`.
 
@@ -81,21 +84,25 @@ def debug(fv, args, job):
     ----------
     fv : ``ginga.rv.Control.GingaShell``
         The ginga reference viewer shell.
-    args : `argparse.Namespace`_
+    args : :class:`argparse.Namespace`
         The arguments.
     job : :class:`~pypeit.display.viewer.jobs.RemoteJob`
         The job running the command.
     """
     fv.gui_call(_replay, fv, args.manifest)
     if args.wait:
-        job.wait_for_user(message='press Continue to let PypeIt continue'
-                                  if args.message is None else args.message)
+        job.wait_for_user(
+            message='press Continue to let PypeIt continue' if args.message is None
+            else args.message
+        )
 
 
 def _replay(fv, manifest):
-    """Show recorded displays; see :func:`debug`.  GUI thread."""
+    """
+    Show recorded displays; see :func:`debug`.  GUI thread.
+    """
     viewer = wrap_shell(fv)
     chnames = replay_recorded(viewer, manifest)
-    viewer.fit_channels(chnames)
+    viewer.fit_channels(chnames=chnames)
     if len(chnames) > 0:
         fv.change_channel(chnames[0])

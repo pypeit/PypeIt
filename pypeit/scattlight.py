@@ -144,23 +144,29 @@ class ScatteredLight(calibframe.CalibFrame):
         _resid = _resid * offslitmask
 
         modmax = np.max(_model)
-        return [(_data, 'data', (0.0, modmax)), (_model, 'model', (0.0, modmax)),
-                (_resid, 'data-model', (-modmax/2, modmax/2))]
+        return [
+            (_data, 'data', (0.0, modmax)), (_model, 'model', (0.0, modmax)),
+            (_resid, 'data-model', (-modmax/2, modmax/2))
+        ]
 
     def show(self, image=None, slits=None, mask=False, wcs_match=True):
-        """ Display the master scattered light frame, the model, and data-model.
+        """
+        Display the master scattered light frame, the model, and data-model.
 
         Parameters
         ----------
-        image : `numpy.ndarray`_, optional
-            A 2D image that you want to display (including a scattered light model). If None,
-            the master Scattered Light frame wil be displayed by default
+        image : :class:`numpy.ndarray`, optional
+            A 2D image that you want to display (including a scattered light
+            model). If None, the master Scattered Light frame wil be displayed
+            by default
         slits : :class:`~pypeit.slittrace.SlitTraceSet`, optional
             The current slit traces
         mask : :obj:`bool`
-            If True, the slits will be masked to show only the scattered light regions
+            If True, the slits will be masked to show only the scattered light
+            regions
         wcs_match : :obj:`bool`, optional
-            Use a reference image for the WCS and match all image in other channels to it.
+            Use a reference image for the WCS and match all image in other
+            channels to it.
         """
         image_list = self.ginga_products(image=image, slits=slits, mask=mask)
         display.show_scattered_light(image_list, slits=slits, wcs_match=wcs_match)

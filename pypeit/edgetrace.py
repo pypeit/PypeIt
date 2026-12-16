@@ -1299,15 +1299,23 @@ class EdgeTraceSet(calibframe.CalibFrame):
             return None
         _flag = None if flag in ['any', None] else np.atleast_1d(flag)
         cen = np.ma.MaskedArray(self.edge_cen, mask=self.bitmask.flagged(self.edge_msk))
-        err = None if not include_error \
-                else np.ma.MaskedArray(self.edge_err, mask=np.ma.getmaskarray(cen).copy())
-        msk = None if flag is None \
-                else np.ma.MaskedArray(self.edge_cen, mask=np.logical_not(
-                                       self.bitmask.flagged(self.edge_msk, flag=_flag)))
+        err = (
+            None if not include_error
+            else np.ma.MaskedArray(self.edge_err, mask=np.ma.getmaskarray(cen).copy())
+        )
+        msk = (
+            None if flag is None
+            else np.ma.MaskedArray(
+                self.edge_cen, mask=np.logical_not(self.bitmask.flagged(self.edge_msk, flag=_flag))
+            )
+        )
         # This selects all unmasked traces, traces that were inserted, and
         # traces that have been identified as coming from box slits.
-        gpm = np.logical_not(self.fully_masked_traces(flag=self.bitmask.bad_flags,
-                                                      exclude=self.bitmask.exclude_flags))
+        gpm = np.logical_not(
+            self.fully_masked_traces(
+                flag=self.bitmask.bad_flags, exclude=self.bitmask.exclude_flags
+            )
+        )
         slit_ids = None
         maskdef_ids = None
         if self.is_synced:

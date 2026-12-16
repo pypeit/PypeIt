@@ -9,9 +9,14 @@ from pypeit.scripts import scriptbase
 
 
 class PypeItGinga(scriptbase.ScriptBase):
-
+    """
+    The ``pypeit_ginga`` script, which starts the PypeIt viewer.
+    """
     @classmethod
     def get_parser(cls, width=None):
+        """
+        Construct the command-line argument parser.
+        """
         parser = super().get_parser(
             description='Start the PypeIt viewer: a ginga viewer that shows the displays of the '
                         'PypeIt scripts (e.g., pypeit_show_2dspec, pypeit_chk_edges) and the '
@@ -31,6 +36,9 @@ class PypeItGinga(scriptbase.ScriptBase):
 
     @classmethod
     def main(cls, args):
+        """
+        Execute the script.
+        """
         from pypeit.display import remote
 
         # Initialize the log

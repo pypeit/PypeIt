@@ -13,8 +13,9 @@ def test_pixflat_images(tmp_path):
     ofile = tmp_path / 'pixelflat_test.fits'
     hdus = [fits.PrimaryHDU()]
     for det in (1, 2):
-        hdus.append(fits.ImageHDU(data=np.full((4,3), float(det)),
-                                  name=f'DET0{det}-PIXELFLAT_NORM'))
+        hdus.append(
+            fits.ImageHDU(data=np.full((4,3), float(det)), name=f'DET0{det}-PIXELFLAT_NORM')
+        )
     fits.HDUList(hdus).writeto(ofile)
     pixflats = images.pixflat_images(ofile)
     assert [name for _, name in pixflats] == ['DET01-PIXELFLAT_NORM', 'DET02-PIXELFLAT_NORM'], \

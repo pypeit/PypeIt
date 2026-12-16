@@ -19,7 +19,7 @@ class SlitTable:
 
     Parameters
     ----------
-    left, right : `numpy.ndarray`_
+    left, right : :class:`numpy.ndarray`
         Left and right edges of the slits, exactly as drawn, with shape
         :math:`(N_{\rm spec}, N_{\rm slits})`.
     slit_ids : array-like, optional
@@ -37,12 +37,14 @@ class SlitTable:
         nslits = self.left.shape[1]
         self.ids = np.arange(nslits) if slit_ids is None else np.atleast_1d(slit_ids)
         _maskdef = None if maskdef_ids is None else np.atleast_1d(maskdef_ids)
-        self.maskdef_ids = _maskdef if _maskdef is not None and _maskdef.size == nslits else None
+        self.maskdef_ids = None if _maskdef is None or _maskdef.size != nslits else _maskdef
         self.id_name = id_name
 
     @property
     def nslits(self):
-        """Number of slits."""
+        """
+        Number of slits.
+        """
         return self.left.shape[1]
 
     def rows(self):
@@ -61,12 +63,14 @@ class SlitTable:
         rows = []
         for i in range(self.nslits):
             maskdef_id = None if self.maskdef_ids is None else self.maskdef_ids[i]
-            rows.append(dict(
-                index=i, id=_as_scalar(self.ids[i]),
-                maskdef_id=None if maskdef_id is None else _as_scalar(maskdef_id),
-                center=float(0.5*(self.left[mid,i] + self.right[mid,i])),
-                width=float(self.right[mid,i] - self.left[mid,i])
-            ))
+            rows.append(
+                dict(
+                    index=i, id=_as_scalar(self.ids[i]),
+                    maskdef_id=None if maskdef_id is None else _as_scalar(maskdef_id),
+                    center=float(0.5*(self.left[mid,i] + self.right[mid,i])),
+                    width=float(self.right[mid,i] - self.left[mid,i])
+                )
+            )
         return rows
 
     def position(self, index, spec=None):
@@ -106,7 +110,9 @@ class SlitTable:
 
 
 def _as_scalar(value):
-    """Convert a numpy scalar to a python scalar for display in a table."""
+    """
+    Convert a numpy scalar to a python scalar for display in a table.
+    """
     return value.item() if isinstance(value, np.generic) else value
 
 
@@ -124,12 +130,12 @@ def find_slits_file(calib_key, calib_dir, directory):
         Calibration key, e.g. ``A_0_DET01``.  If None, no file is looked for.
     calib_dir : :obj:`str`
         Calibration directory recorded in the calibration file.  Can be None.
-    directory : `Path`_
+    directory : :class:`pathlib.Path`
         Directory of the calibration file being shown.
 
     Returns
     -------
-    `Path`_
+    :class:`pathlib.Path`
         The slits file, or None if it was not found.  A warning is logged if
         it was not found.
     """
@@ -156,7 +162,7 @@ def read_slits(slits_file, chk_version=True):
 
     Parameters
     ----------
-    slits_file : `Path`_
+    slits_file : :class:`pathlib.Path`
         The slits file.  If None, nothing is read.
     chk_version : :obj:`bool`, optional
         Perform strict version checking when reading the file.
@@ -206,14 +212,26 @@ def slit_overlay(slits, shape=None):
         # Rescale the edges to the binning of the image
         spec_fac, spat_fac = shape[0] / slits.nspec, shape[1] / slits.nspat
         spec = np.arange(shape[0], dtype=float) / spec_fac
-        left = np.stack([np.interp(spec, np.arange(slits.nspec), left[:,i]) * spat_fac
-                         for i in range(left.shape[1])], axis=1)
-        right = np.stack([np.interp(spec, np.arange(slits.nspec), right[:,i]) * spat_fac
-                          for i in range(right.shape[1])], axis=1)
+        left = np.stack(
+            [
+                np.interp(spec, np.arange(slits.nspec), left[:,i]) * spat_fac
+                for i in range(left.shape[1])
+            ], axis=1
+        )
+        right = np.stack(
+            [
+                np.interp(spec, np.arange(slits.nspec), right[:,i]) * spat_fac
+                for i in range(right.shape[1])
+            ], axis=1
+        )
     ids = slits.slitord_id[gpm]
     maskdef_ids = None if slits.maskdef_id is None else slits.maskdef_id[gpm]
-    overlay = Overlay('Slit edges', 'pypeit_slits', display.show_slits, left=left, right=right,
-                      slit_ids=ids, maskdef_ids=maskdef_ids)
-    table = SlitTable(left, right, slit_ids=ids, maskdef_ids=maskdef_ids,
-                      id_name='Order' if slits.pypeline == 'Echelle' else 'Slit')
+    overlay = Overlay(
+        'Slit edges', 'pypeit_slits', display.show_slits, left=left, right=right, slit_ids=ids,
+        maskdef_ids=maskdef_ids
+    )
+    table = SlitTable(
+        left, right, slit_ids=ids, maskdef_ids=maskdef_ids,
+        id_name='Order' if slits.pypeline == 'Echelle' else 'Slit'
+    )
     return overlay, table

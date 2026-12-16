@@ -56,7 +56,8 @@ class Show1DSpec(scriptbase.PypeItDisplayScript):
     @classmethod
     def main(cls, args):
         """
-        Show the spectrum in the PypeIt viewer, or list the spectra in the file.
+        Show the spectrum in the PypeIt viewer, or list the spectra in the
+        file.
         """
         from pathlib import Path
 

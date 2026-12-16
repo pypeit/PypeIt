@@ -227,8 +227,10 @@ def open_server(port=None):
     if port is None:
         running, reply = find_viewer()
         if running is not None:
-            raise PypeItError(f'A PypeIt viewer (process {reply.get("pid")}) is already running '
-                              f'on port {running}.  Use --port to open another one.')
+            raise PypeItError(
+                f'A PypeIt viewer (process {reply.get("pid")}) is already running '
+                f'on port {running}.  Use --port to open another one.'
+            )
     ports = get_ports() if port is None else [port]
     for _port in ports:
         server = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
@@ -251,13 +253,19 @@ def open_server(port=None):
         except PypeItError:
             continue
         if reply is not None and is_own_viewer(reply):
-            raise PypeItError(f'A PypeIt viewer (process {reply.get("pid")}) is already running '
-                              f'on port {_port}.  Use --port to open another one.')
+            raise PypeItError(
+                f'A PypeIt viewer (process {reply.get("pid")}) is already running '
+                f'on port {_port}.  Use --port to open another one.'
+            )
     if port is None:
-        raise PypeItError(f'Ports {ports[0]} to {ports[-1]} are all used by other programs; use '
-                          '--port to choose another port.')
-    raise PypeItError(f'Port {port} is used by another program (or user); use --port to choose '
-                      'another port.')
+        raise PypeItError(
+            f'Ports {ports[0]} to {ports[-1]} are all used by other programs; use '
+            '--port to choose another port.'
+        )
+    raise PypeItError(
+        f'Port {port} is used by another program (or user); use --port to choose '
+        'another port.'
+    )
 
 
 def spawn_viewer(port=None):
@@ -275,8 +283,11 @@ def spawn_viewer(port=None):
         Port for the viewer.  If None, the viewer uses the first free port in
         :func:`get_ports`.
     """
-    cmd = [sys.executable, '-c', 'from pypeit.scripts.ginga import PypeItGinga; '
-                                 'PypeItGinga.entry_point()']
+    cmd = [
+        sys.executable, '-c',
+        'from pypeit.scripts.ginga import PypeItGinga; '
+        'PypeItGinga.entry_point()'
+    ]
     if port is not None:
         cmd += ['--port', str(port)]
     try:
@@ -316,16 +327,22 @@ def connect(port=None, start=True, start_timeout=60., while_waiting=None):
     _port, reply = find_viewer() if port is None else (port, ping(port))
     if reply is not None:
         if not is_own_viewer(reply):
-            raise PypeItError(f'The PypeIt viewer on port {_port} belongs to another user; use '
-                              'a different --port.')
+            raise PypeItError(
+                f'The PypeIt viewer on port {_port} belongs to another user; use '
+                'a different --port.'
+            )
         if reply.get('version') != __version__:
-            log.warning(f'The PypeIt viewer runs PypeIt {reply.get("version")}, but this '
-                        f'script is from PypeIt {__version__}.  Close the viewer to use the '
-                        'same version.')
+            log.warning(
+                f'The PypeIt viewer runs PypeIt {reply.get("version")}, but this '
+                f'script is from PypeIt {__version__}.  Close the viewer to use the '
+                'same version.'
+            )
         return _port
     if not start:
-        raise ViewerNotRunning('No PypeIt viewer is running.' if port is None
-                               else f'No PypeIt viewer is listening on port {port}.')
+        raise ViewerNotRunning(
+            'No PypeIt viewer is running.' if port is None
+            else f'No PypeIt viewer is listening on port {port}.'
+        )
 
     log.info('Starting the PypeIt viewer (pypeit_ginga).')
     spawn_viewer(port=port)
@@ -353,7 +370,7 @@ def args_to_dict(args, path_args=None):
 
     Parameters
     ----------
-    args : `argparse.Namespace`_, :obj:`dict`
+    args : :class:`argparse.Namespace`, :obj:`dict`
         Parsed command-line arguments.  All values must be JSON serializable
         after the path arguments are converted to strings.
     path_args : :obj:`list`, optional
@@ -380,7 +397,8 @@ def send_command(
     start=True, on_waiting=None
 ):
     """
-    Run a PypeIt display command in the PypeIt viewer and wait for it to finish.
+    Run a PypeIt display command in the PypeIt viewer and wait for it to
+    finish.
 
     A viewer is started if none is running.  Warnings raised while the
     command runs are logged here, and an error in the command is raised here,
@@ -391,7 +409,7 @@ def send_command(
     command : :obj:`str`
         Name of the command; see
         :func:`pypeit.display.views.get_handlers`.
-    args : `argparse.Namespace`_, :obj:`dict`
+    args : :class:`argparse.Namespace`, :obj:`dict`
         Command arguments; see :func:`args_to_dict`.
     path_args : :obj:`list`, optional
         Names of the arguments that are paths; see :func:`args_to_dict`.
@@ -428,9 +446,10 @@ def send_command(
         Raised if the command fails, or if the viewer cannot be reached.
     """
     _port = connect(port=port, start=start)
-    message = dict(method='submit', command=command,
-                   args=args_to_dict(args, path_args=path_args), version=__version__,
-                   replace=replace)
+    message = dict(
+        method='submit', command=command, args=args_to_dict(args, path_args=path_args),
+        version=__version__, replace=replace
+    )
     status = None
     try:
         status = request(message, _port)
@@ -438,8 +457,10 @@ def send_command(
         waiting_logged = False
         while status['state'] in ('queued', 'running', 'waiting'):
             if status['state'] == 'waiting' and not waiting_logged:
-                log.info('PypeIt viewer: press Continue in the viewer (or Ctrl+Return) to '
-                         'continue.')
+                log.info(
+                    'PypeIt viewer: press Continue in the viewer (or Ctrl+Return) to '
+                    'continue.'
+                )
                 waiting_logged = True
                 if on_waiting is not None:
                     on_waiting()
@@ -461,8 +482,8 @@ def send_command(
         log.warning(warning)
     if status['state'] == 'error':
         raise PypeItError(status['message'])
-    if status['state'] == 'cancelled':
-        log.warning(f'{command} was cancelled in the PypeIt viewer: {status["message"]}')
+    if status['state'] == 'canceled':
+        log.warning(f'{command} was canceled in the PypeIt viewer: {status["message"]}')
     elif status['state'] != 'done':
         log.warning(
             f'{command} is still running in the PypeIt viewer after {timeout} s; it will '
