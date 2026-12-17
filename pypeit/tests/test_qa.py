@@ -156,3 +156,22 @@ def test_get_dimen():
     assert (len(pages) == 4) and (pages[0][0] * pages[0][1] == maxp+1) and (pages[1][0] * pages[1][1] == maxp+1) \
         and (pages[2][0] * pages[2][1] == maxp + 1) and (pages[3][0] * pages[3][1] == 1)
     assert (len(npp) == 4) and (npp[0] == maxp) and (npp[1] == maxp) and (npp[2] == maxp) and (npp[3] == 1)
+
+
+def test_annotate_spat_flexure_no_negative_zero():
+    """The spatial flexure printed in the QA panels never reads -0.00."""
+    nspec = 100
+    left = np.tile(np.array([10., 60.]), (nspec, 1))
+    right = left + 40.
+    spat_flexure = np.array([[-0.004, 0.3], [-0.2, -0.0004]])
+    for mode in ['slit', 'edge']:
+        fig, ax = plt.subplots()
+        flex = spat_flexure if mode == 'edge' else spat_flexure[:,[0,0]]
+        qa._annotate_spat_flexure(ax, left, right, flex, mode, (0, 110), (0, nspec))
+        # The arrows are annotations with no text
+        labels = sorted([txt.get_text() for txt in ax.texts if len(txt.get_text()) > 0])
+        plt.close(fig)
+        expected = ['+0.00', '+0.00', '+0.30', '-0.20'] if mode == 'edge' \
+                        else ['+0.00', '-0.20']
+        assert labels == expected, \
+            f'the {mode} labels must be {expected} (no -0.00), but are {labels}'

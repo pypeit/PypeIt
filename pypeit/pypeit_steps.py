@@ -33,48 +33,6 @@ from pypeit import calibrations
 
 from IPython import embed
 
-def get_manual_flexure(fitstbl, frame:int):
-    """
-    Return the user-supplied manual spatial flexure for a frame, if any.
-
-    The manual value is taken from the ``shift`` column of the pypeit
-    file.  A blank entry (or ``None``) means no manual value; any
-    numeric entry -- including ``0.`` -- is a user request to override
-    the automatically computed spatial flexure.  See Issue #2180.
-
-    Parameters
-    ----------
-    fitstbl : :class:`~pypeit.metadata.PypeItMetaData`
-        The class holding the metadata for all the frames in this
-        PypeIt run.  Any object supporting ``fitstbl[frame]['shift']``
-        row access (e.g., an `astropy.table.Table`_) may be used.
-    frame : :obj:`int`
-        The index of the frame in ``fitstbl``.
-
-    Returns
-    -------
-    :obj:`float` or None
-        The manual spatial flexure shift in pixels, or None if the
-        user did not provide one.
-    """
-    # The 'shift' column may be absent entirely, e.g. for metadata
-    # built without the user-added columns.
-    if 'shift' not in fitstbl.keys():
-        return None
-    # Blank (or 'None') is the "not set" sentinel; see
-    # PypeItMetaData.set_user_added_columns()
-    manual_flexure = str(fitstbl[frame]['shift']).strip()
-    if manual_flexure.lower() in ['', 'none']:
-        return None
-    try:
-        return float(manual_flexure)
-    except ValueError:
-        raise PypeItError(
-            'Invalid value in the pypeit-file shift column: '
-            f'{manual_flexure}.  Must be a number or blank.'
-        )
-
-
 def get_sci_metadata(spectrograph, fitstbl, frame:int, det):
     """
     Grab the meta data for a given science frame and specific detector
@@ -388,7 +346,9 @@ def process_one_det(spectrograph, fitstbl, par, frames:list,
     frame_par = par['calibrations']['standardframe'] \
                     if std_redux else par['scienceframe']
 
-    # Build Science image
+    # Build Science image.  Any manual (user-supplied) spatial flexure in the
+    # pypeit-file "shift" column (Issue #2180) overrides the automatically
+    # computed spatial flexure of the corresponding frame.
     sci_files = fitstbl.frame_paths(frames)
     sciImg = buildimage.buildimage_fromlist(
         spectrograph, det, frame_par,
@@ -397,6 +357,10 @@ def process_one_det(spectrograph, fitstbl, par, frames:list,
         scattlight=caliBrate.msscattlight,
         flatimages=caliBrate.flatimages,
         slits=caliBrate.slits,  # For flexure correction
+        manual_spat_flexure=fitstbl.get_shifts(frames),
+        # For the relative spectral illumination at the spatial flexure of
+        # each frame
+        wavetilts=caliBrate.wavetilts, wv_calib=caliBrate.wv_calib,
         ignore_saturation=False)
 
     # get no bkg subtracted sciImg to generate a global sky model without bkg subtraction.
@@ -419,21 +383,15 @@ def process_one_det(spectrograph, fitstbl, par, frames:list,
                                                 scattlight=caliBrate.msscattlight,
                                                 flatimages=caliBrate.flatimages,
                                                 slits=caliBrate.slits,
+                                                manual_spat_flexure=fitstbl.get_shifts(bg_frames),
+                                                wavetilts=caliBrate.wavetilts,
+                                                wv_calib=caliBrate.wv_calib,
                                                 ignore_saturation=False)
 
         # NOTE: If the spatial flexure exists for sciImg, the subtraction
         # function propagates that to the subtracted image, ignoring any
         # spatial flexure determined for the background image.
         sciImg = bkg_redux_sciimg.sub(bgimg)
-
-    # Manual (user-supplied) spatial flexure, restored per Issue #2180.
-    # A finite value in the pypeit-file "shift" column overrides the
-    # automatically computed spatial flexure.
-    manual_flexure = get_manual_flexure(fitstbl, frames[0])
-    if manual_flexure is not None:
-        log.info(f'Implementing manual flexure of {manual_flexure}')
-        sciImg.spat_flexure = manual_flexure
-    log.info(f'Spatial flexure being used is: {sciImg.spat_flexure}')
 
     # Write out the science image?
     if sci_outfile is not None:
@@ -773,9 +731,9 @@ def load_skyregions(spectrograph, fitstbl, user_regions, frame, det,
         Flag to use the initial slits before any tweaking based on the
         slit-illumination profile; see
         :func:`~pypeit.slittrace.SlitTraceSet.select_edges`.
-    spat_flexure : :obj:`float`, optional
-        Spatial flexure shift (in pixels) of the science frame.  If
-        None, no shift is applied.  See Notes.
+    spat_flexure (`numpy.ndarray`_, optional):
+        The spatial flexure for each slit, used to adjust the sky region selection.
+        Default is None, which means no spatial flexure adjustment is applied.
 
     Returns
     -------
@@ -796,6 +754,9 @@ def load_skyregions(spectrograph, fitstbl, user_regions, frame, det,
     """
     if user_regions in [None, '']:
         return None
+
+    # Set the spatial flexure
+    _spat_flexure = np.zeros((caliBrate.slits.nslits, 2)) if spat_flexure is None else spat_flexure
 
     # First priority given to user_regions first
     if user_regions == 'user':
@@ -831,7 +792,7 @@ def load_skyregions(spectrograph, fitstbl, user_regions, frame, det,
     # NOTE : Do not include spatial flexure here!
     #        It is included when generating the mask in the return statement below
     slits_left, slits_right, _ \
-        = caliBrate.slits.select_edges(initial=initial_slits, flexure=None)
+        = caliBrate.slits.select_edges(initial=initial_slits, spat_flexure=None)  # Don't change flexure - see comment above
 
     maxslitlength = np.max(slits_right-slits_left)
     # Get the regions
@@ -847,7 +808,7 @@ def load_skyregions(spectrograph, fitstbl, user_regions, frame, det,
         )
     # Generate and return image
     return skysub.generate_mask(spectrograph.pypeline, regions, caliBrate.slits,
-                                slits_left, slits_right, spat_flexure=spat_flexure)
+                                slits_left, slits_right, spat_flexure=_spat_flexure)
 
 
 def extract_det(spectrograph, fitstbl, par,
@@ -951,7 +912,7 @@ def extract_det(spectrograph, fitstbl, par,
         skymodel, bkg_redux_skymodel, objmodel, ivarmodel, outmask, sobjs, waveImg,\
             tilts, slits = exTract.run()
         slitgpm = np.logical_not(exTract.extract_bpm)
-        slitshift = exTract.slitshift
+        spec_flexure = exTract.spec_flexure
     else:
         log.info(f"Extraction skipped for {basename} on det={det}")
         # Since the extraction was not performed, fill the arrays with the best available information
@@ -963,14 +924,14 @@ def extract_det(spectrograph, fitstbl, par,
             sciImg.fullmask, \
             sobjs_obj
         slitgpm = (slits.mask == 0)
-        slitshift = sciImg.flex_shift
-        # get slitmask (same as in extract)
-        slitmask = slits.slit_img(flexure=sciImg.spat_flexure, exclude_flag=slits.bitmask.exclude_for_reducing)
-        # get spat_flexure and tilts (same as in extract)
-        _spat_flexure = 0. if sciImg.spat_flexure is None else sciImg.spat_flexure
-        _tilts_spat_flexure = 0. if caliBrate.wavetilts.spat_flexure is None else caliBrate.wavetilts.spat_flexure
-        tilts = caliBrate.wavetilts.fit2tiltimg(slitmask, flexure=_tilts_spat_flexure)
-        waveImg = caliBrate.wv_calib.build_waveimg(tilts, slits, spat_flexure=sciImg.spat_flexure, spec_flexure=slitshift)
+        spec_flexure = sciImg.spec_flexure
+        # get spatial flexure, slitmask, and tilts (same as in extract)
+        _spat_flexure = np.zeros((slits.nslits, 2)) if sciImg.spat_flexure is None else sciImg.spat_flexure
+        slitmask = slits.slit_img(spat_flexure=_spat_flexure, exclude_flag=slits.bitmask.exclude_for_reducing)
+        tilts = caliBrate.wavetilts.fit2tiltimg(slitmask, spat_flexure=sciImg.spat_flexure)
+        waveImg = caliBrate.wv_calib.build_waveimg(
+            tilts, slits, spat_flexure=_spat_flexure, spec_flexure=spec_flexure
+        )
 
     # Apply a reference frame correction to each object and the waveimg
     vel_corr, waveImg = refframe_correct(spectrograph, par, slits, 
@@ -986,9 +947,9 @@ def extract_det(spectrograph, fitstbl, par,
         sobj.WAVE_RMS =caliBrate.wv_calib.wv_fits[iwv].rms
 
     # Construct table of spectral flexure
-    spec_flex_table = Table()
-    spec_flex_table['spat_id'] = slits.spat_id
-    spec_flex_table['sci_spec_flexure'] = slitshift
+    spec_flexure_table = Table()
+    spec_flexure_table['spat_id'] = slits.spat_id
+    spec_flexure_table['sci_spec_flexure'] = spec_flexure
 
     # Construct the Spec2DObj
     spec2DObj = spec2dobj.Spec2DObj(sciimg=sciImg.image,
@@ -1002,7 +963,7 @@ def extract_det(spectrograph, fitstbl, par,
                                     bpmmask=outmask,
                                     detector=sciImg.detector,
                                     sci_spat_flexure=sciImg.spat_flexure,
-                                    sci_spec_flexure=spec_flex_table,
+                                    sci_spec_flexure=spec_flexure_table,
                                     vel_corr=vel_corr,
                                     vel_type=par['calibrations']['wavelengths']['refframe'],
                                     tilts=tilts,
@@ -1137,8 +1098,9 @@ def instantiate_objfind(sciImg, spectrograph, fitstbl, par, frames, det,
 
     # Deal with manual extraction
     row = fitstbl[frames[0]]
-    manual_obj = ManualExtractionObj.by_fitstbl_input(
-        row['filename'], row['manual'], spectrograph) if len(row['manual'].strip()) > 0 else None
+    manual_obj = None
+    if not np.ma.is_masked(row['manual']) and len(row['manual'].strip()) > 0:
+        manual_obj = ManualExtractionObj.by_fitstbl_input(row['filename'], row['manual'], spectrograph)
 
     # TODO - Move this into FindObjects class
     if par['reduce']['skysub']['user_regions'] in [None, '']:

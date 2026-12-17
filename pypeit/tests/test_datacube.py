@@ -10,12 +10,13 @@ from IPython import embed
 import numpy as np
 import pytest
 
+from pypeit import PypeItError
 from pypeit import utils
 from pypeit import slittrace
 from pypeit import alignframe
 from pypeit.core import datacube
 from pypeit.core.flexure import calculate_image_phase
-from pypeit.coadd3d import DataCube
+from pypeit.coadd3d import DataCube, SlicerIFUCoAdd3D
 
 
 def make_test_datacube(whitelight_range=None):
@@ -387,6 +388,98 @@ def test_fitgaussian2d_ginga_xy_convention():
         'manual_position did not lock the fit onto the faint source in x (column)'
     assert np.isclose(popt_manual[2], faint_row, atol=0.2), \
         'manual_position did not lock the fit onto the faint source in y (row)'
+
+
+def test_gaussian2d_integrated_flux():
+    """The ``intflux`` parameter of `gaussian2D` must be the integrated flux,
+    including for an asymmetric and rotated Gaussian."""
+    yy, xx = np.mgrid[-30:30:0.05, -30:30:0.05]
+    model = datacube.gaussian2D((xx, yy), 250.0, 0.3, -0.2, 1.7, 0.8, 0.6, 0.0)
+    assert np.isclose(np.sum(model) * 0.05**2, 250.0, rtol=1e-6), \
+        'gaussian2D is not normalised to its integrated flux'
+
+
+def _undersampled_star(x0, y0, sigma, flux, shape, noise, seed):
+    """Image of a pixel-integrated, circular Gaussian star plus Gaussian noise."""
+    from scipy.special import erf
+    ny, nx = shape
+    xedge, yedge = np.arange(nx + 1) - 0.5, np.arange(ny + 1) - 0.5
+    fx = np.diff(0.5 * (1 + erf((xedge - x0) / np.sqrt(2) / sigma)))
+    fy = np.diff(0.5 * (1 + erf((yedge - y0) / np.sqrt(2) / sigma)))
+    return flux * np.outer(fy, fx) + np.random.default_rng(seed).normal(0, noise, shape)
+
+
+@photutils_required
+@pytest.mark.parametrize('fwhm', [0.81, 1.1])
+def test_fitgaussian2d_undersampled_star(fwhm):
+    """An undersampled star (most of its flux in two pixels, as for the KCWI
+    GD50 datacube) must be fit at its position, with its integrated flux,
+    without normalising the image.  The input FWHM of 0.81 pixels (the
+    1.1 arcsec of the dev-suite extraction) is smaller than the FWHM of the
+    star, so the DAOStarFinder position can be wrong by more than a pixel."""
+    for seed in range(4):
+        image = _undersampled_star(10.5, 7.1, 0.45, 700.0, (17, 24), 1.0, seed)
+        popt, pcov, *_ = datacube.fitGaussian2D(image, fwhm=fwhm, norm=False)
+        assert np.all(np.isfinite(pcov)), 'the 2D Gaussian fit of an undersampled star failed'
+        assert np.isclose(popt[1], 10.5, atol=0.05) and np.isclose(popt[2], 7.1, atol=0.05), \
+            'wrong position of an undersampled star'
+        assert np.isclose(popt[0], 700.0, rtol=0.03), 'wrong integrated flux of an undersampled star'
+        # The (pixel-integrated) width is sqrt(0.45**2 + 1/12) = 0.54 pixels
+        assert np.allclose(popt[3:5], 0.54, atol=0.05), 'wrong width of an undersampled star'
+
+
+@photutils_required
+@pytest.mark.parametrize('x0, y0', [(9.70, 6.76), (9.83, 7.29), (10.25, 6.78)])
+def test_fitgaussian2d_undersampled_star_positions(x0, y0):
+    """Undersampled stars at positions where the DAOStarFinder position (with
+    an input FWHM of 0.81 pixels) is more than 1.5 pixels from the star."""
+    image = _undersampled_star(x0, y0, 0.45, 700.0, (17, 24), 1.0, 1)
+    popt, pcov, *_ = datacube.fitGaussian2D(image, fwhm=0.81, norm=False)
+    assert np.all(np.isfinite(pcov)), 'the 2D Gaussian fit of an undersampled star failed'
+    assert np.isclose(popt[1], x0, atol=0.05) and np.isclose(popt[2], y0, atol=0.05), \
+        'wrong position of an undersampled star'
+    assert np.isclose(popt[0], 700.0, rtol=0.03), 'wrong integrated flux of an undersampled star'
+
+
+@photutils_required
+def test_fitgaussian2d_circular_fit(monkeypatch):
+    """If the elliptical 2D Gaussian fit fails, the circular fit is adopted."""
+    image = _undersampled_star(10.5, 7.1, 0.45, 700.0, (17, 24), 1.0, 0)
+    curve_fit = datacube.opt.curve_fit
+
+    def circular_only(func, xdata, ydata, p0=None, **kwargs):
+        if len(p0) == 7:
+            raise RuntimeError('Optimal parameters not found')
+        return curve_fit(func, xdata, ydata, p0=p0, **kwargs)
+
+    monkeypatch.setattr(datacube.opt, 'curve_fit', circular_only)
+    popt, pcov, *_ = datacube.fitGaussian2D(image, fwhm=1.1, norm=False)
+    assert np.isclose(popt[1], 10.5, atol=0.05) and np.isclose(popt[2], 7.1, atol=0.05), \
+        'wrong position of the circular fit'
+    assert np.isclose(popt[3], popt[4]) and popt[5] == 0, 'the circular fit was not adopted'
+    assert np.isclose(popt[0], 700.0, rtol=0.03), 'wrong integrated flux of the circular fit'
+    assert np.all(np.isfinite(np.delete(np.delete(pcov, 5, axis=0), 5, axis=1))), \
+        'the covariance of the circular fit should be finite'
+    assert np.all(np.isinf(pcov[5])), 'the orientation of the circular fit is undetermined'
+
+
+@photutils_required
+def test_fitgaussian2d_failed_fit(monkeypatch):
+    """If the 2D Gaussian fit fails, the initial position and a symmetric
+    Gaussian with the input FWHM are adopted (rather than raising an error)."""
+    image = _undersampled_star(10.5, 7.1, 0.45, 700.0, (17, 24), 1.0, 0)
+
+    def failed_fit(*args, **kwargs):
+        raise RuntimeError('Optimal parameters not found')
+
+    monkeypatch.setattr(datacube.opt, 'curve_fit', failed_fit)
+    popt, pcov, model, init_pos, flux_opt, sigma_opt = datacube.fitGaussian2D(
+        image, init_obj_position=(10.4, 7.0), fwhm=1.1, norm=False)
+    assert np.allclose(popt[1:3], (10.4, 7.0)), 'the initial position was not adopted'
+    fwhm2sigma = 1.0 / (2 * np.sqrt(2 * np.log(2)))
+    assert np.allclose(popt[3:5], 1.1 * fwhm2sigma), 'the input FWHM was not adopted'
+    assert np.all(np.isinf(pcov)), 'the covariance of a failed fit should be infinite'
+    assert flux_opt > 0 and np.isfinite(sigma_opt), 'the optimal extraction failed'
 
 
 @photutils_required
@@ -944,6 +1037,92 @@ def _build_synthetic_single_exposure_cube():
     return cube_wcs, flxcube, raimg, decimg, bright, faint, dspat_cube
 
 
+
+def _shift_slit_pixels(img, slits, spat_flexure):
+    """
+    Shift the pixels of each slit of an image by the spatial flexure of the
+    slit, which must be an integer number of pixels, the same for both edges.
+    Pixels that are not on a shifted slit keep their values.
+    """
+    shift = spat_flexure[:, 0].astype(int)
+    slitidx_img = slits.slit_img(
+        pad=0, initial=True, spat_flexure=spat_flexure, use_spatial=False
+    )
+    shifted = img.copy()
+    for slit_idx in range(slits.nslits):
+        spec, spat = np.where(slitidx_img == slit_idx)
+        shifted[spec, spat] = img[spec, spat - shift[slit_idx]]
+    return shifted
+
+
+def test_generate_cube_subpixel_slit_dependent_flexure():
+    """A different spatial flexure for each slit (including a negative shift)
+    must reproduce the datacube built without flexure: the flux at the slice
+    edges is conserved, and the RA/Dec of each pixel is unchanged."""
+    slits, tilts, astrom_trans, sciImg, ivarImg, wghtImg, waveImg, wave0, dwv, bright, faint = \
+        _make_synthetic_three_slit_detector()
+    frame_wcs = _make_synthetic_frame_wcs(150.0, 10.0, wave0, dwv)
+    subpix = dict(spec_subpixel=2, spat_subpixel=3, slice_subpixel=1, skip_subpix_weights=True,
+                  correct_dar=False)
+
+    # Reference cube, without any spatial flexure
+    gpm = slits.slit_img(pad=0)
+    gpm[gpm < 0] = 0
+    raimg, decimg, _ = slits.get_radec_image(frame_wcs, astrom_trans, tilts)
+    onslit = gpm > 0
+    dspat_cube = 0.15 / 3600.0
+    pad = 3 * dspat_cube
+    cube_wcs, voxedges, _ = datacube.create_wcs(
+        raimg, decimg, waveImg, gpm, dspat_cube, dwv,
+        ra_min=raimg[onslit].min() - pad/np.cos(np.radians(10.0)),
+        ra_max=raimg[onslit].max() + pad/np.cos(np.radians(10.0)),
+        dec_min=decimg[onslit].min() - pad, dec_max=decimg[onslit].max() + pad)
+    flx_ref = datacube.generate_cube_subpixel(
+        cube_wcs, voxedges, sciImg, ivarImg, waveImg, gpm, wghtImg, frame_wcs, tilts, slits,
+        astrom_trans, None, 0.0, 0.0, **subpix)[0]
+
+    # Each slit is shifted by a different (integer) number of pixels.  The
+    # frame is constructed by shifting the pixels of each slit of the reference
+    # images, which is exact for integer shifts.
+    spat_flexure = np.array([[2., 2.], [-1., -1.], [1., 1.]])
+    remap = lambda img: _shift_slit_pixels(img, slits, spat_flexure)
+    gpm_flex = slits.slit_img(pad=0, spat_flexure=spat_flexure)
+    gpm_flex[gpm_flex < 0] = 0
+    tilts_flex = remap(tilts)
+    traces = np.stack(slits.select_edges(initial=True)[:2], axis=1)
+    astrom_flex = alignframe.AlignmentSplines(
+        SlicerIFUCoAdd3D.shift_alignment_traces(traces, [0.0, 1.0], spat_flexure),
+        np.array([0.0, 1.0]), tilts_flex)
+    # The RA/Dec of each pixel is the same as that of the corresponding
+    # pixel in the reference frame
+    raimg_flex, decimg_flex, _ = slits.get_radec_image(frame_wcs, astrom_flex, tilts_flex,
+                                                       initial=True, spat_flexure=spat_flexure)
+    onslit_flex = gpm_flex > 0
+    assert np.allclose(raimg_flex[onslit_flex], remap(raimg)[onslit_flex], rtol=0, atol=1e-9)
+    assert np.allclose(decimg_flex[onslit_flex], remap(decimg)[onslit_flex], rtol=0, atol=1e-9)
+    # The datacube is the same, including the flux at the slice edges
+    flx_flex = datacube.generate_cube_subpixel(
+        cube_wcs, voxedges, remap(sciImg), remap(ivarImg), remap(waveImg), gpm_flex,
+        remap(wghtImg), frame_wcs, tilts_flex, slits, astrom_flex, None, 0.0, 0.0,
+        spat_flexure=spat_flexure, initial=True, **subpix)[0]
+    assert np.isclose(np.sum(flx_flex), np.sum(flx_ref), rtol=1e-6), 'Flux is not conserved'
+    assert np.allclose(flx_flex, flx_ref, rtol=1e-6, atol=1e-10 * np.max(flx_ref)), \
+        'Datacube built with slit-dependent spatial flexure does not match the reference'
+    # The test is sensitive to the flexure of each slit: assigning the
+    # flexure to the wrong slits gives a different datacube (or an error)
+    wrong = spat_flexure[::-1]
+    try:
+        flx_wrong = datacube.generate_cube_subpixel(
+            cube_wcs, voxedges, remap(sciImg), remap(ivarImg), remap(waveImg), gpm_flex,
+            remap(wghtImg), frame_wcs, tilts_flex, slits, astrom_flex, None, 0.0, 0.0,
+            spat_flexure=wrong, initial=True, **subpix)[0]
+    except PypeItError:
+        pass
+    else:
+        assert not np.allclose(flx_wrong, flx_ref, rtol=1e-6, atol=1e-10 * np.max(flx_ref)), \
+            'Test is not sensitive to the spatial flexure of each slit'
+
+
 def test_generate_cube_subpixel_recovers_injected_source_position():
     """End-to-end synthetic-cube test of `subpixellate`/`generate_cube_subpixel`.
 
@@ -991,6 +1170,100 @@ def test_generate_cube_subpixel_recovers_injected_source_position():
     assert 0.15 * flux_bright_peak < flux_faint_at_expected < 0.7 * flux_bright_peak, \
         "flux at the faint source's expected cube position does not match its known " \
         "amplitude relative to the bright source"
+
+
+def test_shift_alignment_traces():
+    """The alignment traces are shifted by the spatial flexure, linearly
+    interpolated between the left and right slit edges."""
+    nspec, ntrace, nslits = 10, 3, 2
+    traces = np.tile(np.array([10., 15., 20.])[None, :, None], (nspec, 1, nslits))
+    locations = [0.0, 0.5, 1.0]
+    spat_flexure = np.array([[1.0, 3.0], [-2.0, -2.0]])
+    shifted = SlicerIFUCoAdd3D.shift_alignment_traces(traces, locations, spat_flexure)
+    assert np.allclose(shifted[:, :, 0] - traces[:, :, 0], [1.0, 2.0, 3.0]), \
+        'Alignment traces not shifted by the interpolated left/right edge flexure'
+    assert np.allclose(shifted[:, :, 1] - traces[:, :, 1], -2.0), \
+        'Alignment traces not shifted by a uniform flexure'
+    # No flexure means no shift
+    assert SlicerIFUCoAdd3D.shift_alignment_traces(traces, locations, None) is traces
+    # Inconsistent shapes raise an error
+    with pytest.raises(PypeItError):
+        SlicerIFUCoAdd3D.shift_alignment_traces(traces, locations, spat_flexure[:1])
+    # The traces are shifted by the flexure relative to that of the alignment frame
+    align_spat_flexure = np.array([[0.5, 0.5], [-1.0, 1.0]])
+    shifted = SlicerIFUCoAdd3D.shift_alignment_traces(traces, locations, spat_flexure,
+                                                      align_spat_flexure=align_spat_flexure)
+    assert np.allclose(shifted[:, :, 0] - traces[:, :, 0], [0.5, 1.5, 2.5]), \
+        'Alignment traces not shifted by the relative flexure'
+    assert np.allclose(shifted[:, :, 1] - traces[:, :, 1], [-1.0, -2.0, -3.0]), \
+        'Alignment traces not shifted by the relative flexure'
+    # Only the alignment frame has a spatial flexure
+    shifted = SlicerIFUCoAdd3D.shift_alignment_traces(traces, locations, None,
+                                                      align_spat_flexure=align_spat_flexure)
+    assert np.allclose(shifted[:, :, 1] - traces[:, :, 1], [1.0, 0.0, -1.0]), \
+        'Alignment traces not shifted by the alignment frame flexure'
+
+
+def test_generate_cube_subpixel_spatial_flexure():
+    """A datacube built from a frame with a known spatial flexure must match the
+    datacube built from the same data without flexure, provided the spatial
+    flexure is passed to `generate_cube_subpixel` (see `subpixellate`)."""
+    slits, tilts, astrom_trans, sciImg, ivarImg, wghtImg, waveImg, wave0, dwv, bright, faint = \
+        _make_synthetic_three_slit_detector()
+    frame_wcs = _make_synthetic_frame_wcs(150.0, 10.0, wave0, dwv)
+    # Common sub-pixel sampling, so that the RA/Dec interpolation is exercised
+    subpix = dict(spec_subpixel=2, spat_subpixel=3, slice_subpixel=1, skip_subpix_weights=True,
+                  correct_dar=False)
+
+    # Reference cube, without any spatial flexure
+    gpm = slits.slit_img(pad=0)
+    gpm[gpm < 0] = 0
+    raimg, decimg, _ = slits.get_radec_image(frame_wcs, astrom_trans, tilts)
+    onslit = gpm > 0
+    dspat_cube = 0.15 / 3600.0
+    pad = 3 * dspat_cube
+    cube_wcs, voxedges, _ = datacube.create_wcs(
+        raimg, decimg, waveImg, gpm, dspat_cube, dwv,
+        ra_min=raimg[onslit].min() - pad/np.cos(np.radians(10.0)),
+        ra_max=raimg[onslit].max() + pad/np.cos(np.radians(10.0)),
+        dec_min=decimg[onslit].min() - pad, dec_max=decimg[onslit].max() + pad)
+    flx_ref = datacube.generate_cube_subpixel(
+        cube_wcs, voxedges, sciImg, ivarImg, waveImg, gpm, wghtImg, frame_wcs, tilts, slits,
+        astrom_trans, None, 0.0, 0.0, **subpix)[0]
+    assert np.sum(flx_ref) > 0, 'Reference cube is empty'
+
+    # The same frame, shifted spatially by an integer number of pixels.  The
+    # slits object is unchanged (as for a spec2d file); the shift is provided as
+    # the spatial flexure.
+    dx = 2
+    spat_flexure = np.full((slits.nslits, 2), float(dx))
+    shift = lambda img: np.roll(img, dx, axis=1)
+    gpm_flex = slits.slit_img(pad=0, spat_flexure=spat_flexure)
+    gpm_flex[gpm_flex < 0] = 0
+    assert np.array_equal(gpm_flex, shift(gpm)), 'Slit image not shifted by the spatial flexure'
+    # Alignment splines built from the (flexure-shifted) traces of this frame
+    traces = np.stack(slits.select_edges(initial=True)[:2], axis=1)
+    astrom_flex = alignframe.AlignmentSplines(
+        SlicerIFUCoAdd3D.shift_alignment_traces(traces, [0.0, 1.0], spat_flexure),
+        np.array([0.0, 1.0]), shift(tilts))
+    args = (cube_wcs, voxedges, shift(sciImg), shift(ivarImg), shift(waveImg), gpm_flex,
+            shift(wghtImg), frame_wcs, shift(tilts), slits, astrom_flex, None, 0.0, 0.0)
+    flx_flex = datacube.generate_cube_subpixel(*args, spat_flexure=spat_flexure, initial=True,
+                                               **subpix)[0]
+    assert np.allclose(flx_flex, flx_ref, rtol=1e-6, atol=1e-10 * np.max(flx_ref)), \
+        'Datacube built with spatial flexure does not match the unshifted datacube'
+
+    # Ignoring the spatial flexure when computing the RA/Dec of each pixel
+    # (the previous behavior) assigns RA=Dec=0 to the pixels at the edge of
+    # each shifted slit, which either leads to non-finite voxel coordinates
+    # (raising an error) or loses/misplaces the flux at the slit edges.
+    try:
+        flx_noflex = datacube.generate_cube_subpixel(*args, **subpix)[0]
+    except PypeItError:
+        pass
+    else:
+        assert not np.allclose(flx_noflex, flx_ref, rtol=1e-6, atol=1e-10 * np.max(flx_ref)), \
+            'Test is not sensitive to the spatial flexure'
 
 
 def test_generate_cube_subpixel_combines_offset_frames_correctly():
@@ -1561,3 +1834,133 @@ def test_resample_spec_to_grid_masked_native_pixels_drop_out():
     # utils.inverse semantics: zero ivar -> zero variance contribution
     assert np.all(utils.inverse(ig) == 0.0), \
         "utils.inverse of zero ivar should be zero"
+
+
+def _check_spat_flexure_args():
+    """
+    Science frame and coadd3d namespace for the tests of
+    :func:`~pypeit.coadd3d.CoAdd3D.check_spat_flexure`.
+    """
+    from types import SimpleNamespace
+    from pypeit.par.pypeitpar import CubePar
+    nspec, nspat = 50, 100
+    left = np.full((nspec, 2), 10.) + np.array([0., 45.])[None, :]
+    right = left + 35.
+    slits = slittrace.SlitTraceSet(left_init=left, right_init=right, pypeline='SlicerIFU',
+                                   nspat=nspat, PYP_SPEC='dummy')
+    sci_spat_flexure = np.array([[1.5, 1.5], [1.6, 1.7]])
+    spec2DObj = SimpleNamespace(slits=slits, sci_spat_flexure=sci_spat_flexure)
+    coadd = SimpleNamespace(initial_slits=True, cubepar=CubePar())
+    return coadd, spec2DObj
+
+
+def test_check_spat_flexure_within_tolerance(caplog):
+    # An image from another frame (e.g., a sky frame) is applied to the science
+    # frame pixel by pixel.  A difference in spatial flexure within the
+    # tolerance is accepted, with a warning that gives the largest difference.
+    coadd, spec2DObj = _check_spat_flexure_args()
+    slits = spec2DObj.slits
+    sky_spat_flexure = spec2DObj.sci_spat_flexure + np.array([[0., 0.1], [-0.15, 0.]])
+    with caplog.at_level('WARNING', logger='pypeit'):
+        SlicerIFUCoAdd3D.check_spat_flexure(
+            coadd, spec2DObj, slits, sky_spat_flexure, 'sky', 'spec2d_sky.fits', 'skysub_frame'
+        )
+    assert any('differ by up to 0.150 pixels' in m for m in caplog.messages), \
+        'A warning should give the largest difference between the slit edges'
+    assert any('1.500 to 1.700 pixels' in m for m in caplog.messages), \
+        'The warning should give the spatial flexure of the science frame'
+    # Identical slit edges: no warning
+    caplog.clear()
+    with caplog.at_level('WARNING', logger='pypeit'):
+        SlicerIFUCoAdd3D.check_spat_flexure(
+            coadd, spec2DObj, slits, spec2DObj.sci_spat_flexure.copy(), 'sky',
+            'spec2d_sky.fits', 'skysub_frame'
+        )
+    assert len(caplog.messages) == 0, 'No warning should be printed for the same spatial flexure'
+    # The flexure can also be included in the slit edges of the other frame
+    sky_slits = slittrace.SlitTraceSet(
+        left_init=slits.left_init + spec2DObj.sci_spat_flexure[None, :, 0],
+        right_init=slits.right_init + spec2DObj.sci_spat_flexure[None, :, 1],
+        pypeline='SlicerIFU', nspat=slits.nspat, PYP_SPEC='dummy'
+    )
+    with caplog.at_level('WARNING', logger='pypeit'):
+        SlicerIFUCoAdd3D.check_spat_flexure(
+            coadd, spec2DObj, sky_slits, None, 'sky', 'spec2d_sky.fits', 'skysub_frame'
+        )
+    assert len(caplog.messages) == 0, 'The slit edges, including the flexure, should be compared'
+
+
+def test_check_spat_flexure_exceeds_tolerance(caplog):
+    # A difference in spatial flexure larger than the tolerance raises an
+    # error that explains how to accept it
+    coadd, spec2DObj = _check_spat_flexure_args()
+    slits = spec2DObj.slits
+    with pytest.raises(PypeItError) as excinfo:
+        SlicerIFUCoAdd3D.check_spat_flexure(
+            coadd, spec2DObj, slits, None, 'scale correction', 'spec2d_scale.fits', 'scale_corr'
+        )
+    msg = str(excinfo.value)
+    assert 'differ by up to 1.700 pixels' in msg, 'The error should give the largest difference'
+    assert 'tolerance of 0.2 pixels' in msg, 'The error should give the tolerance'
+    assert 'not determined' in msg, 'The error should give the spatial flexure of both frames'
+    assert 'spat_flexure_tol = 1.700' in msg, 'The error should say how to accept the difference'
+    assert 'scale_corr = image' in msg, 'The error should give the alternative'
+    # The tolerance given in the error message accepts the difference, with a
+    # warning
+    coadd.cubepar['spat_flexure_tol'] = float(msg.split('spat_flexure_tol = ')[1].split()[0])
+    with caplog.at_level('WARNING', logger='pypeit'):
+        SlicerIFUCoAdd3D.check_spat_flexure(
+            coadd, spec2DObj, slits, None, 'scale correction', 'spec2d_scale.fits', 'scale_corr'
+        )
+    assert any('within the tolerance of 1.7 pixels' in m for m in caplog.messages), \
+        'A difference equal to the tolerance should be accepted with a warning'
+
+
+def test_check_spat_flexure_different_slits(caplog):
+    # Frames with different slits cannot be compared, and a warning is printed
+    coadd, spec2DObj = _check_spat_flexure_args()
+    left = spec2DObj.slits.left_init[:, :1]
+    slits3 = slittrace.SlitTraceSet(left_init=np.tile(left, (1, 3)) + [0., 30., 60.],
+                                    right_init=np.tile(left, (1, 3)) + [25., 55., 85.],
+                                    pypeline='SlicerIFU', nspat=spec2DObj.slits.nspat,
+                                    PYP_SPEC='dummy')
+    with caplog.at_level('WARNING', logger='pypeit'):
+        SlicerIFUCoAdd3D.check_spat_flexure(
+            coadd, spec2DObj, slits3, None, 'sky', 'spec2d_sky.fits', 'skysub_frame'
+        )
+    assert any('do not match' in m for m in caplog.messages), \
+        'A warning should be printed for frames with different slits'
+
+
+def test_add_grating_corr_requires_waveimg(tmp_path):
+    # The grating correction uses the wavelength image of the pixel flat, and
+    # an old Flat file without it must be regenerated
+    from types import SimpleNamespace
+    from pypeit import flatfield
+    nspec, nspat = 50, 100
+    left = np.full((nspec, 1), 10.)
+    slits = slittrace.SlitTraceSet(left_init=left, right_init=left + 35., pypeline='SlicerIFU',
+                                   nspat=nspat, PYP_SPEC='dummy')
+    flatimages = flatfield.FlatImages(pixelflat_raw=np.ones((nspec, nspat)),
+                                      PYP_SPEC='dummy', spat_id=slits.spat_id)
+    flatimages.set_paths(tmp_path, 'A', '1', 'DET01')
+    flatimages.to_file()
+    coadd = SimpleNamespace(flat_splines={}, chk_version=True)
+    with pytest.raises(PypeItError, match='wavelength image'):
+        SlicerIFUCoAdd3D.add_grating_corr(coadd, flatimages.get_path(), slits)
+
+
+def test_spat_flexure_header(tmp_path):
+    # The spatial flexure of each input frame is recorded in the datacube header
+    hdr = make_test_cube_wcs().to_header()
+    datacube.spat_flexure_header(hdr, np.array([[1.0, 2.0], [0.5, 1.5]]), 1)
+    datacube.spat_flexure_header(hdr, None, 2)
+    assert np.isclose(hdr['SPATF001'], 1.25), 'Incorrect mean spatial flexure'
+    assert '0.50 to 2.00' in hdr.comments['SPATF001'], 'Incorrect spatial flexure range'
+    assert hdr['SPATF002'] == 0.0, 'Undetermined spatial flexure should be recorded as zero'
+    # The keywords are written to the datacube file
+    ofile = tmp_path / 'spec3d_test.fits'
+    make_test_datacube().to_file(str(ofile), hdr=hdr, overwrite=True)
+    with fits.open(ofile) as hdus:
+        assert np.isclose(hdus['FLUX'].header['SPATF001'], 1.25), \
+            'Spatial flexure not written to the datacube'

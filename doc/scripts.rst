@@ -778,7 +778,10 @@ This script creates a rectified 2D spectral image. Each slit/order in the
 spec2d output file is rectified onto a common wavelength grid. This rectified 2D
 image must be used only for quick-look visualization purposes, and not for
 scientific analysis. This image can be easily visualized using `ginga`_ (soon!) or
-`ds9`_.
+`ds9`_.  The header of each image gives a linear world coordinate system: the
+wavelength (in Angstroms) along the spectral axis (the first axis, unless
+``--no_rot`` is used), and the pixel number (starting at 0) along the spatial
+axis.
 
 The script usage can be displayed by calling the script with the
 ``-h`` option:
