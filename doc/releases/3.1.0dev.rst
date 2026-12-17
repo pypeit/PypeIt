@@ -49,6 +49,10 @@ Functionality/Performance Improvements and Additions
 Instrument-specific Updates
 ---------------------------
 
+- Added LDT/RIMAS VPH and grism modes to the QuickLook Viewer, with
+  configuration and dither metadata and arm-specific raw-image display.
+  Instrument matching no longer guesses a mode when several supported
+  spectrographs share the same ``INSTRUME`` keyword.
 - MMT/Binospec IFU: The ``RA`` and ``DEC`` of each science fiber in the
   ``spec1d`` files are now set to the position of the fiber on the sky.
   ``pypeit_binospec_ifu_extract`` uses them to place the fibers.

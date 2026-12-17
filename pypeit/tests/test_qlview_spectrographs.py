@@ -65,7 +65,7 @@ _HEADER_KEYS = [
     'BINNING',
 ]
 
-_CONFIG_KEYS = ['decker', 'decker_secondary', 'dispname', 'filter1', 'filter2', 'dichroic',
+_CONFIG_KEYS = ['arm', 'decker', 'decker_secondary', 'dispname', 'filter1', 'filter2', 'dichroic',
                 'slitwid', 'dispangle', 'binning']
 
 NAMES = ['keck_deimos', 'keck_hires', 'keck_lris_blue', 'keck_lris_red_mark4', 'keck_mosfire',
@@ -276,8 +276,11 @@ def test_reduced_info_unrelated_dir(tmp_path):
 # ---------------------------------------------------------------------------
 
 def test_supported_spectrographs():
-    assert spectrograph_support.supported_spectrographs() \
-            == ('keck_deimos', 'keck_lris_red_mark4', 'keck_mosfire')
+    expected = (
+        'keck_deimos', 'ldt_rimas_grism', 'ldt_rimas_vph', 'keck_lris_red_mark4', 'keck_mosfire'
+    )
+    assert spectrograph_support.supported_spectrographs() == expected, \
+        'The viewer should offer both RIMAS modes in display-label order.'
     for name in spectrograph_support.supported_spectrographs():
         spec = load_spectrograph(name)
         assert spec.header_name is not None
@@ -314,15 +317,36 @@ def test_match_header_name():
     assert spectrograph_support.label('keck_deimos') == 'DEIMOS'
 
 
+def test_rimas_viewer_registration():
+    for name in ['ldt_rimas_vph', 'ldt_rimas_grism']:
+        spec = spectrograph_support.load_qlview_spectrograph(name)
+        assert spectrograph_support.label(spec).startswith('LDT/RIMAS '), \
+            'Each RIMAS mode should have a distinct instrument-selector label.'
+        assert spectrograph_support.det_label(spec, '02') == 'DET02', \
+            'HK slit calibrations should keep their DET02 detector identity.'
+    assert spectrograph_support.match_header_name(' RIMAS ') is None, \
+        'The shared INSTRUME value must not cause an arbitrary VPH/grism mode switch.'
+
+
+@pytest.mark.parametrize('name', ['ldt_rimas_vph', 'ldt_rimas_grism'])
+def test_rimas_viewer_calibration_columns(name, tmp_path):
+    path = _write_calib_dir(tmp_path, name)
+    spec = load_spectrograph(name)
+    info = spectrograph_support.get_header_info(spec, str(path), 'reduced', _LOGGER)
+    assert info == dict(arm='c_arm', dispname='c_dispname', decker='c_decker'), \
+        'RIMAS calibration columns should read the setup arm, disperser, and slit.'
+
+
 def test_no_viewer_import_from_spectrographs():
     # The spectrograph classes must not depend on the viewer or on
     # pypeit.scripts.ql, which itself imports the spectrographs.
     code = ('import sys; import pypeit.spectrographs.spectrograph; '
             'from pypeit.spectrographs.util import load_spectrograph; '
-            '[load_spectrograph(n) for n in ["keck_deimos", "keck_mosfire"]]; '
+            '[load_spectrograph(n) for n in '
+            '["keck_deimos", "keck_mosfire", "ldt_rimas_vph", "ldt_rimas_grism"]]; '
             'bad = [m for m in sys.modules '
             'if m.startswith("pypeit.display") or m == "pypeit.scripts.ql"]; '
-            'print(bad); assert not bad')
+            'print(bad); assert not bad, "Spectrographs must not import viewer modules"')
     subprocess.run([sys.executable, '-c', code], check=True)
 
 
