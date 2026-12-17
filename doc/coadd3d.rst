@@ -100,6 +100,9 @@ corrections as part of the spec2d block, including:
             [[process]]
                 use_specillum = False
 
+    You can also use the keywords ``none`` (do not correct this frame), ``image`` (use the relative
+    scaling of the science frame), or ``default`` (use the value set in the ``[[cube]]`` block).
+
 * ``grating_corr``: A grating correction file that is used to correct the grating relative sensitivity
     of individual spec2d files. It is unlikely that you will require this correction. This is only required
     if you are combining spec2d files that have very slightly different wavelength solutions *and* you only
@@ -300,6 +303,35 @@ the same downsides as any histogram; the choice of bin sizes can change how the 
 This algorithm takes each pixel on the spec2d frame and puts the flux of this pixel into one voxel
 in the datacube. Depending on the binning used, some voxels may be empty (zero flux) while a
 neighbouring voxel might contain the flux from two spec2d pixels.
+
+.. _coadd3d_native:
+
+Datacubes at the native sampling
+================================
+
+Set ``save_native = True`` to write one datacube for each spec2d frame, at the
+native sampling of the instrument:
+
+.. code-block:: ini
+
+    [reduce]
+        [[cube]]
+            save_native = True
+
+These datacubes contain the data of the spec2d frames (after the sky subtraction
+and the flux calibration), rearranged into a cube without further spatial
+processing.  Each column is one slice, and each row is one pixel along the
+slices.  In particular:
+
+- The axes are those of the instrument, so North is usually not up.  The WCS
+  contains the rotation and the pixel scales, which can be different along the
+  two axes.
+- The differential atmospheric refraction is not corrected, because this would
+  move light between slices.  A source therefore moves with wavelength.  To
+  extract the spectrum of a point source, it is better to use a datacube that is
+  corrected (``combine = True`` or ``save_separate = True``).
+- If the frames are aligned (see :ref:`coadd3d_offsets`), the offset of each
+  frame is applied to the WCS of its datacube, not to the data.
 
 .. _coadd3d_fluxing:
 

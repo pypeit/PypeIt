@@ -227,11 +227,52 @@ class GTCOSIRISPlusSpectrograph(spectrograph.Spectrograph):
             return headarr[0]['GAIN']
         elif meta_key == 'slitwid':
             if self.name == "gtc_maat":
-                return 0.305 / 3600.0
+                # Step between the slices on the sky, measured with the dithers
+                # of a star, the images of SN2025wny, and a Gaia star near
+                # BD+28 4211 (0.316 +/- 0.003 arcsec).
+                return 0.316 / 3600.0
             elif self.name == "gtc_osiris_plus":
                 return headarr[0]['SLITW']/3600.0   # Convert slit width from arcseconds to degrees
             else:
                 raise PypeItError("Could not determine slit width from header information")
+
+    def get_meta_value(self, inp, meta_key, **kwargs):
+        """
+        Return the value of a metadata keyword; see
+        :func:`~pypeit.spectrographs.spectrograph.Spectrograph.get_meta_value`.
+
+        For files written by PypeIt (e.g., spec2d files), the base class
+        returns the value in the header.  Here, the airmass, the parallactic
+        angle, and the slit width are computed again from the cards of the raw
+        frame (if they are computed for this spectrograph; see
+        :func:`compound_meta`).  This is needed because (1) the ``AIRMASS``
+        card of the raw frame is the value at the start of the exposure, and
+        it is copied to the spec2d files; and (2) the values in spec2d files
+        written by previous versions are out of date.
+
+        Parameters
+        ----------
+        inp : :obj:`str`, :class:`astropy.io.fits.Header`, :obj:`list`
+            The file name, header, or list of headers.
+        meta_key : :obj:`str`, :obj:`list`
+            The metadata keyword(s).
+        **kwargs
+            Passed to the base class.
+
+        Returns
+        -------
+        value : object
+            The metadata value(s).
+        """
+        if (
+            meta_key in ['airmass', 'parangle', 'slitwid']
+            and self.meta[meta_key].get('compound', False)
+            and isinstance(inp, (fits.Header, list))
+        ):
+            headarr = [inp] if isinstance(inp, fits.Header) else inp
+            if headarr[0].get('PIPELINE', '').strip() == 'PYPEIT':
+                return self.compound_meta(headarr, meta_key)
+        return super().get_meta_value(inp, meta_key, **kwargs)
 
     def configuration_keys(self):
         """
@@ -895,13 +936,18 @@ class GTCMAATSpectrograph(GTCOSIRISPlusSpectrograph):
         slices (i.e., the direction of increasing spatial pixel).  The slice
         number increases toward this angle minus 90 degrees.
 
-        The angle is zero when the instrument position angle (the ``IPA``
-        card) is 127.215 degrees, as in the WCS that the telescope writes to
-        the raw OSIRIS+ headers:
+        The WCS that the telescope writes to the raw OSIRIS+ headers is not
+        rotated when the instrument position angle (the ``IPA`` card) is
+        127.215 degrees.  The slices are rotated by 1.87 +/- 0.35 degrees from
+        this direction, so
 
         .. math::
 
-            {\rm PA} = {\rm IPA} - 127.215^\circ
+            {\rm PA} = {\rm IPA} - 127.215^\circ + 1.87^\circ
+
+        The rotation was measured with the dithers of a star, the images of
+        SN2025wny, and a *Gaia* star near BD+28 4211, at several rotator
+        angles.
 
         If the rotator is held at a fixed mechanical angle, instead of
         following a position angle on the sky, ``IPA`` is a copy of the
@@ -947,8 +993,51 @@ class GTCMAATSpectrograph(GTCOSIRISPlusSpectrograph):
                     f'rotator was held at a fixed angle.  Using {ipa_rot % 360.:.2f} deg instead.'
                 )
                 ipa = ipa_rot
-        # Rounded, so that an angle of 0 in the headers (127.215000000001) is 0
-        return np.round((ipa - 127.215 + 180.) % 360. - 180., 6)
+        return (ipa - 127.215 + 1.87 + 180.) % 360. - 180.
+
+    def field_center(self, hdr, posang):
+        """
+        Sky coordinates of the center of the MAAT field.
+
+        The RA and Dec in the headers are the pointing of the telescope, i.e.,
+        the axis of the rotator.  In the frame of the instrument, the center
+        of the field (the middle of the 12th slice) is offset from it by 102.8
+        arcsec along the slices, toward the position angle of the field, and
+        by 65.0 arcsec toward increasing slice number.
+
+        The offset was measured with targets with known coordinates.  It is
+        the same, to within about 1 arcsec, for all targets and rotator angles
+        in December 2026, and in October 2026 and May 2026 to within the
+        errors of the telescope pointing (up to about 5 arcsec).  The latter
+        are not recorded in the headers, so they limit the accuracy of the
+        coordinates.
+
+        Parameters
+        ----------
+        hdr : :class:`astropy.io.fits.Header`
+            The header of the raw frame.
+        posang : :obj:`float`
+            The position angle of the field in degrees; see
+            :func:`sky_position_angle`.
+
+        Returns
+        -------
+        center : :class:`astropy.coordinates.SkyCoord`
+            The coordinates of the center of the field.  If the header has no
+            ``IPA`` card (e.g., simulated data), this is the RA and Dec in the
+            header.
+        """
+        pointing = SkyCoord(
+            self.get_meta_value([hdr], 'ra'), self.get_meta_value([hdr], 'dec'),
+            unit=(units.deg, units.deg)
+        )
+        if 'IPA' not in hdr:
+            return pointing
+        along, across = 102.8, 65.0
+        return pointing.directional_offset_by(
+            (posang - np.degrees(np.arctan2(across, along)))*units.deg,
+            np.hypot(along, across)*units.arcsec
+        )
 
     def get_wcs(self, hdr, slits, platescale, wave0, dwv, spatial_scale=None):
         """
@@ -973,7 +1062,7 @@ class GTCMAATSpectrograph(GTCOSIRISPlusSpectrograph):
         """
         log.info("Calculating the WCS")
         # Get the x and y binning factors, and the typical slit length
-        binspec, binspat = parse.parse_binning(self.get_meta_value([hdr], 'binning'))
+        _, binspat = parse.parse_binning(self.get_meta_value([hdr], 'binning'))
 
         # Get the pixel and slice scales
         pxscl = platescale * binspat / 3600.0  # Need to convert arcsec to degrees
@@ -991,45 +1080,25 @@ class GTCMAATSpectrograph(GTCOSIRISPlusSpectrograph):
         # the RA and Dec of each pixel (see SlitTraceSet.get_radec_image).
         slitlength = int(np.round(np.median(slits.get_slitlengths(median=True))))
 
-        # Get RA/DEC
-        raval = self.get_meta_value([hdr], 'ra')
-        decval = self.get_meta_value([hdr], 'dec')
-
-        # Create a coordinate
-        coord = SkyCoord(raval, decval, unit=(units.deg, units.deg))
-
-        # Get the position angle of the IFU (degrees)
+        # Get the position angle (degrees) and the center of the field
         skypa = self.sky_position_angle(hdr)
         crota = np.radians(-skypa)
+        coord = self.field_center(hdr, skypa)
 
         # Calculate the fits coordinates
         cdelt1 = -slscl
         cdelt2 = pxscl
-        if coord is None:
-            ra = 0.
-            dec = 0.
-            crota = 1
-        else:
-            ra = coord.ra.degree
-            dec = coord.dec.degree
         # Calculate the CD Matrix
         cd11 = cdelt1 * np.cos(crota)                          # RA degrees per column
         cd12 = abs(cdelt2) * np.sign(cdelt1) * np.sin(crota)   # RA degrees per row
         cd21 = -abs(cdelt1) * np.sign(cdelt2) * np.sin(crota)  # DEC degress per column
         cd22 = cdelt2 * np.cos(crota)                          # DEC degrees per row
-        # Get reference pixels (set these to the middle of the FOV)
-        crpix1 = 0   # i.e. see get_datacube_bins (0 is used as the reference point - a value of 11 would be somewhere in the middle of the FOV)
-        crpix2 = slitlength / 2.
+        # Get reference pixels: the middle of the 12th of the 23 slices (slices
+        # and pixels along the slices are counted from 1 in the WCS, but from 0
+        # by SlitTraceSet.get_radec_image)
+        crpix1 = 12.
+        crpix2 = slitlength / 2. + 1.
         crpix3 = 1.
-        # Get the offset
-        # TODO :: This needs to be implemented
-        log.warning("HACK FOR MAAT SIMS --- Need to obtain offset from header?")
-        off1 = 0.
-        off2 = 0.
-        off1 /= binspec
-        off2 /= binspat
-        crpix1 += off1
-        crpix2 += off2
 
         # Create a new WCS object.
         log.info("Generating MAAT WCS")
@@ -1041,7 +1110,7 @@ class GTCMAATSpectrograph(GTCOSIRISPlusSpectrograph):
         w.wcs.cname = ['MAAT RA', 'MAAT DEC', 'MAAT Wavelength']
         w.wcs.cunit = [units.degree, units.degree, units.Angstrom]
         w.wcs.ctype = ["RA---TAN", "DEC--TAN", "WAVE"]
-        w.wcs.crval = [ra, dec, wave0]  # RA, DEC, and wavelength zeropoints
+        w.wcs.crval = [coord.ra.deg, coord.dec.deg, wave0]  # RA, DEC, and wavelength zeropoints
         w.wcs.crpix = [crpix1, crpix2, crpix3]  # RA, DEC, and wavelength reference pixels
         w.wcs.cd = np.array([[cd11, cd12, 0.0], [cd21, cd22, 0.0], [0.0, 0.0, dwv]])
         w.wcs.lonpole = 180.0  # Native longitude of the Celestial pole
@@ -1055,11 +1124,12 @@ class GTCMAATSpectrograph(GTCOSIRISPlusSpectrograph):
 
         Args:
             slitlength (:obj:`int`):
-                Length of the slit in pixels
+                Length of the slit in pixels.  Not used: the number of bins
+                along the slices is set by ``minmax``.
             minmax (`numpy.ndarray`_):
                 An array with the minimum and maximum pixel locations on each
-                slit relative to the reference location (usually the centre
-                of the slit). Shape must be :math:`(N_{\rm slits},2)`, and is
+                slit, in the spatial pixel coordinates of the WCS of the
+                frame. Shape must be :math:`(N_{\rm slits},2)`, and is
                 typically the array returned by
                 :func:`~pypeit.slittrace.SlitTraceSet.get_radec_image`.
             num_wave (:obj:`int`):
@@ -1071,8 +1141,8 @@ class GTCMAATSpectrograph(GTCOSIRISPlusSpectrograph):
             when constructing a histogram of the spec2d files. The elements
             are :math:`(\lambda,y,x)`.
         """
-        xbins = np.arange(1 + 23) - 0.0 - 0.5  # 23 is for 23 slices, and 0.0 is the reference slit
-        ybins = np.linspace(np.min(minmax[:, 0]), np.max(minmax[:, 1]), 1+slitlength) - 0.5
+        xbins = np.arange(1 + 23) - 0.5  # 23 is for 23 slices
+        ybins = self.slice_pixel_bins(minmax)
         spec_bins = np.arange(1+num_wave) - 0.5
         return spec_bins, ybins, xbins
 

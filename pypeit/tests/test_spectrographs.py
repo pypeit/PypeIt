@@ -358,11 +358,29 @@ def test_ifu_get_datacube_bins_wavelength_axis_first():
         assert spec_bins.size - 1 == num_wave, \
             f"{spec_name}: get_datacube_bins()[0] should be the {num_wave} wavelength bins, " \
             f"not the {spec_bins.size - 1} slice bins"
-        assert ybins.size - 1 == slitlength, \
-            f"{spec_name}: get_datacube_bins()[1] should be the {slitlength} along-slit bins"
+        assert ybins.size - 1 == 51, \
+            f"{spec_name}: get_datacube_bins()[1] should be the 51 along-slit bins " \
+            "that cover the pixels -25 to 25"
         assert xbins.size - 1 == num_slices, \
             f"{spec_name}: get_datacube_bins()[2] should be the {num_slices} slice bins, " \
             f"not the {xbins.size - 1} wavelength bins"
+
+
+def test_ifu_get_datacube_bins_match_wcs():
+    # The bins of the native datacubes must match the pixels of the WCS: one
+    # slice per column, and one pixel along the slices per row
+    minmax = np.array([[0.2, 38.6], [0., 40.7], [0.1, 39.5]])
+    for spec_name, num_slices in [
+        ('keck_kcwi', 24), ('keck_kcrm', 24), ('gemini_gnirs_ifu', 21), ('gtc_maat', 23)
+    ]:
+        _, ybins, xbins = load_spectrograph(spec_name).get_datacube_bins(39, minmax, 10)
+        assert np.array_equal(xbins, np.arange(num_slices + 1) - 0.5), \
+            f'{spec_name}: each slice should be the center of one column'
+        assert np.allclose(np.diff(ybins), 1., rtol=0., atol=1e-12), \
+            f'{spec_name}: the bins along the slices should be one pixel wide'
+        assert ybins[0] == -0.5, f'{spec_name}: the first row should be centered on pixel 0'
+        assert ybins[-1] >= minmax.max() + 0.5, \
+            f'{spec_name}: the bins should include the full extent of the last pixel'
 
 
 def test_keck_lris_long_slit_edge_thresh():

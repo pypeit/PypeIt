@@ -1516,8 +1516,8 @@ class SlicerIFUCoAdd3D(CoAdd3D):
         This function should be called in the __init__ method, and initialises multiple variables. The variables
         initialised by this function include:
 
-        * self.ifu_ra  -  The RA of the IFU pointing
-        * self.ifu_dec  -  The Dec of the IFU pointing
+        * self.ifu_ra  -  The RA of the IFU (the reference position of the WCS of each frame)
+        * self.ifu_dec  -  The Dec of the IFU (the reference position of the WCS of each frame)
         * self.mnmx_wv  -  The minimum and maximum wavelengths of every slit and frame.
         * self._spatscale  -  The native spatial scales of all spec2d frames.
         * self._specscale  -  The native spectral scales of all spec2d frames.
@@ -1556,8 +1556,6 @@ class SlicerIFUCoAdd3D(CoAdd3D):
             # Load the header
             hdr0 = spec2DObj.head0
             self.all_header.append(hdr0)
-            self.ifu_ra = np.append(self.ifu_ra, self.spectrograph.get_meta_value([hdr0], 'ra'))
-            self.ifu_dec = np.append(self.ifu_dec, self.spectrograph.get_meta_value([hdr0], 'dec'))
 
             # Get the exposure time
             exptime = self.spectrograph.get_meta_value([hdr0], 'exptime')
@@ -1721,6 +1719,10 @@ class SlicerIFUCoAdd3D(CoAdd3D):
             self.all_wcs.append(self.spectrograph.get_wcs(
                 spec2DObj.head0, slits, detector.platescale, crval_wv, cd_wv
             ))
+            # The position of the IFU, which can be offset from the pointing of
+            # the telescope
+            self.ifu_ra = np.append(self.ifu_ra, self.all_wcs[ff].wcs.crval[0])
+            self.ifu_dec = np.append(self.ifu_dec, self.all_wcs[ff].wcs.crval[1])
             ra_img, dec_img, delta_pix = slits.get_radec_image(
                 self.all_wcs[ff], alignSplines, spec2DObj.tilts,
                 initial=initial, spat_flexure=spat_flexure
@@ -1971,6 +1973,12 @@ class SlicerIFUCoAdd3D(CoAdd3D):
         """
         If the user requests to store datacubes at the native sampling of the spectrograph,
         loop through all files and write them to disk.
+
+        These datacubes contain the data of the spec2d frames, rearranged into
+        a cube: each column is one slice, and each row is one pixel along the
+        slices.  The light is not moved between slices, so the differential
+        atmospheric refraction is not corrected.  The alignment offsets of the
+        frame are applied to the WCS, not to the data.
         """
         # Loop through all input spec2d files and save datacubes at a spectrographs native sampling.
         for ff, fil in enumerate(self.spec2d):
@@ -1982,12 +1990,21 @@ class SlicerIFUCoAdd3D(CoAdd3D):
                 outfile = datacube.get_output_filename(self.scidir, fil, self.cubepar['output_filename'],
                                                        False, native=True, idx=ff+1)
             # Get the coordinate bounds
-            wave0 = self.all_wave[ff][self.all_wave[ff] != 0.0].min()
+            wave0 = self.cubepar['wave_min'] if self.cubepar['wave_min'] is not None \
+                else self.all_wave[ff][self.all_wave[ff] != 0.0].min()
             # NOTE: As for the WCS (see the get_wcs method of the spectrograph),
             # the slit length does not include the spatial flexure of the frame
             slitlength = int(np.round(np.median(self.all_slits[ff].get_slitlengths(median=True))))
             numwav = int((np.max(self.all_wave[ff]) - wave0) / self._specscale[ff])
             bins = self.spectrograph.get_datacube_bins(slitlength, self.all_deltapix[ff], numwav)
+            # The WCS of the datacube, including the alignment offsets (which
+            # are subtracted from the coordinates; see datacube.subpixellate).
+            # Its first pixels are the first bins.
+            cube_wcs = self.all_wcs[ff].deepcopy()
+            cube_wcs.wcs.crval = cube_wcs.wcs.crval \
+                - np.array([self.ra_offsets[ff], self.dec_offsets[ff], 0.])
+            cube_wcs.wcs.crpix = cube_wcs.wcs.crpix \
+                - np.array([bins[2][0] + 0.5, bins[1][0] + 0.5, 0.])
             # Set the default wavelength range of the white light image and extraction.
             wl_wvrng = datacube.get_whitelight_range(np.max(self.mnmx_wv[ff, :, 0]),
                                                      np.min(self.mnmx_wv[ff, :, 1]),
@@ -2001,16 +2018,16 @@ class SlicerIFUCoAdd3D(CoAdd3D):
                                                     self.all_wave[ff], self.all_slitid[ff], wghts,
                                                     self.all_wcs[ff], self.all_tilts[ff], self.all_slits[ff],
                                                     self.all_align[ff], self.all_dar[ff],
-                                                    self.ra_offsets[ff], self.dec_offsets[ff],
+                                                    0.0, 0.0,
                                                     spec_subpixel=self.spec_subpixel,
                                                     spat_subpixel=self.spat_subpixel,
                                                     slice_subpixel=self.slice_subpixel,
                                                     skip_subpix_weights=self.skip_subpix_weights,
-                                                    correct_dar=self.correct_dar,
+                                                    correct_dar=False,
                                                     spat_flexure=self.all_spat_flexure[ff],
                                                     initial=self.initial_slits)
                 # Prepare the header
-                hdr = self.all_wcs[ff].to_header()
+                hdr = cube_wcs.to_header()
                 if self.fluxcal:
                     hdr['FLUXUNIT'] = (flux_calib.PYPEIT_FLUX_SCALE, "Flux units -- erg/s/cm^2/Angstrom/arcsec^2")
                 else:
@@ -2033,7 +2050,7 @@ class SlicerIFUCoAdd3D(CoAdd3D):
                 ivarcube = utils.inverse(np.square(sigcube))
                 if self.cubepar['save_whitelight']:
                     datacube.make_whitelight(
-                        self.all_wcs[ff], flxcube, ivarcube, np.logical_not(bpmcube),
+                        cube_wcs, flxcube, ivarcube, np.logical_not(bpmcube),
                         wave, self.scidir, outfile, whitelight_range=wl_wvrng, overwrite=self.overwrite)
 
     def compute_pixel_weights(self, show_qa=False):

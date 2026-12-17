@@ -1791,8 +1791,15 @@ class CubePar(ParSet):
 
         defaults['save_native'] = False
         dtypes['save_native'] = [bool]
-        descr['save_native'] = ('If set to True, PypeIt will write spec3d datacube files for each of the '
-                                'input spec2d files, at the native sampling of the instrument.')
+        descr['save_native'] = (
+            'If set to True, PypeIt will write spec3d datacube files for each of the '
+            'input spec2d files, at the native sampling of the instrument. These '
+            'datacubes contain the data of the spec2d files without further '
+            'spatial processing: each column is one slice, and each row is one '
+            'pixel along the slices. The differential atmospheric refraction is '
+            'not corrected (see ``correct_dar``), and any alignment offsets are '
+            'applied to the WCS.'
+        )
 
         defaults['save_separate'] = False
         dtypes['save_separate'] = [bool]
@@ -1960,7 +1967,11 @@ class CubePar(ParSet):
 
         defaults['correct_dar'] = True
         dtypes['correct_dar'] = bool
-        descr['correct_dar'] = 'If True, the data will be corrected for differential atmospheric refraction (DAR).'
+        descr['correct_dar'] = (
+            'If True, the data will be corrected for differential atmospheric refraction '
+            '(DAR). This does not apply to the datacubes at the native sampling '
+            '(``save_native``).'
+        )
 
         defaults['skysub_frame'] = 'image'
         dtypes['skysub_frame'] = str

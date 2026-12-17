@@ -138,6 +138,33 @@ def test_gtc_parangle_card_ignored():
         spec = load_spectrograph(name)
         assert spec.get_meta_value([hdr], 'parangle') == pytest.approx(q, abs=1e-12), \
             f'{name} should compute the parallactic angle, not read the PARANGLE card'
+    # spec2d files are written by PypeIt, and usually their cards are read back.
+    # Their RA and Dec are in degrees.
+    hdr['RA'], hdr['DEC'] = meta.convert_radec(hdr['RA'], hdr['DEC'])
+    hdr['PIPELINE'] = 'PYPEIT'
+    for name in ['gtc_maat', 'gtc_osiris_plus']:
+        spec = load_spectrograph(name)
+        assert spec.get_meta_value([hdr], 'parangle') == pytest.approx(q, abs=1e-12), \
+            f'{name} should not read the PARANGLE card of a spec2d file'
+
+
+def test_gtc_maat_spec2d_header():
+    # Header cards from a GTC/MAAT frame (0006773500, 2026-12-03)
+    hdr = fits.Header()
+    hdr['RA'] = 8.728883333333333
+    hdr['DEC'] = -9.286065833333334
+    hdr['DATE-OBS'] = '2026-12-03T23:46:22.011'
+    hdr['EXPTIME'] = 1200.
+    # The spec2d files have the airmass at the start of the exposure, and the
+    # slit width of the version of PypeIt that wrote them
+    hdr['AIRMASS'] = 1.7733
+    hdr['SLITWID'] = 0.305 / 3600.
+    hdr['PIPELINE'] = 'PYPEIT'
+    spec = load_spectrograph('gtc_maat')
+    assert spec.get_meta_value([hdr], 'airmass') == pytest.approx(1.8655, abs=1e-3), \
+        'The airmass should be computed at the midpoint of the exposure'
+    assert spec.get_meta_value(hdr, 'slitwid')*3600. == pytest.approx(0.316, abs=1e-6), \
+        'The width of the slices should not be read from the spec2d file'
 
 
 def test_gtc_maat_airmass():

@@ -1200,6 +1200,30 @@ class Coadd3DFile(InputFile):
         # Done
         log.info('.coadd3d file successfully vetted.')
 
+    def _mode_or_files(self, key):
+        """
+        Read a column that contains file names or correction modes.
+
+        Parameters
+        ----------
+        key : :obj:`str`
+            The column of :attr:`data`.
+
+        Returns
+        -------
+        entries : :obj:`list`
+            The full path of each file.  The path is not added to the keywords
+            that select a mode: ``default``, ``image``, and ``none``.  None is
+            returned if the column does not exist.
+        """
+        entries = self.path_and_files(key, skip_blank=False, check_exists=False)
+        if entries is None:
+            return None
+        return [
+            Path(entry).name if Path(entry).name.lower() in ['default', 'image', 'none']
+            else entry for entry in entries
+        ]
+
     @property
     def options(self):
         """
@@ -1227,6 +1251,10 @@ class Coadd3DFile(InputFile):
                 [reduce]
                     [[cube]]
                         scale_corr = spec2d_alternative.fits
+
+          Instead of a file name, the keywords ``none`` (no correction),
+          ``image`` (use the relative scaling of the science frame), and
+          ``default`` (use the value set by the default command) can be used.
 
         - ``grating_corr``: The name of a Flat calibrations file that is used
             for the grating tilt correction.  This parameter can also be set for all frames
@@ -1276,7 +1304,7 @@ class Coadd3DFile(InputFile):
             opts['sensfile'] = sensfile
 
         # Get the scale correction files
-        scale_corr = self.path_and_files('scale_corr', skip_blank=False, check_exists=False)
+        scale_corr = self._mode_or_files('scale_corr')
         if scale_corr is None:
             opts['scale_corr'] = [None]*len(self.filenames)
         elif len(scale_corr) == 1 and len(self.filenames) > 1:
@@ -1294,14 +1322,7 @@ class Coadd3DFile(InputFile):
             opts['grating_corr'] = grating_corr
 
         # Get the skysub files
-        # NOTE: Keywords that select a sky subtraction mode are not files, so the
-        # path must not be added to them.
-        skysub_frame = self.path_and_files('skysub_frame', skip_blank=False, check_exists=False)
-        if skysub_frame is not None:
-            skysub_frame = [
-                Path(frame).name if Path(frame).name.lower() in ['default', 'image', 'none']
-                else frame for frame in skysub_frame
-            ]
+        skysub_frame = self._mode_or_files('skysub_frame')
         if skysub_frame is None:
             opts['skysub_frame'] = ["default"]*len(self.filenames)
         elif len(skysub_frame) == 1 and len(self.filenames) > 1:

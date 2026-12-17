@@ -2087,17 +2087,41 @@ class Spectrograph:
         log.warning("No WCS setup for spectrograph: {0:s}".format(self.name))
         return None
 
+    @staticmethod
+    def slice_pixel_bins(minmax):
+        """
+        Calculate the edges of the bins along the slices of a datacube at the
+        native sampling of the spectrograph.
+
+        Every bin is one pixel wide, and it is centered on an integer pixel
+        coordinate, so that the bins match the pixels of the WCS of the frame.
+
+        Parameters
+        ----------
+        minmax : :class:`numpy.ndarray`
+            The minimum and maximum pixel coordinate along each slice; see
+            :func:`get_datacube_bins`.  The shape is (nslits, 2).
+
+        Returns
+        -------
+        bins : :class:`numpy.ndarray`
+            The bin edges.  They cover the full extent of all pixels.
+        """
+        first, last = np.floor(np.min(minmax[:,0])), np.ceil(np.max(minmax[:,1]))
+        return np.arange(first, last + 2) - 0.5
+
     def get_datacube_bins(self, slitlength, minmax, num_wave):
         r"""
         Calculate the bin edges to be used when making a datacube.
 
         Args:
             slitlength (:obj:`int`):
-                Length of the slit in pixels
+                Length of the slit in pixels.  Not used: the number of bins
+                along the slices is set by ``minmax``.
             minmax (`numpy.ndarray`_):
                 An array with the minimum and maximum pixel locations on each
-                slit relative to the reference location (usually the centre
-                of the slit). Shape must be :math:`(N_{\rm slits},2)`, and is
+                slit, in the spatial pixel coordinates of the WCS of the
+                frame. Shape must be :math:`(N_{\rm slits},2)`, and is
                 typically the array returned by
                 :func:`~pypeit.slittrace.SlitTraceSet.get_radec_image`.
             num_wave (:obj:`int`):

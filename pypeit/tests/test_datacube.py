@@ -2,7 +2,10 @@
 Module to run tests on datacube generation
 """
 
+from types import SimpleNamespace
+
 from astropy.wcs import WCS
+from astropy.wcs.utils import proj_plane_pixel_scales
 from astropy.io import fits
 import astropy.units as u
 from astropy.coordinates import SkyCoord
@@ -17,6 +20,7 @@ from pypeit import alignframe
 from pypeit.core import datacube
 from pypeit.core.flexure import calculate_image_phase
 from pypeit.coadd3d import DataCube, SlicerIFUCoAdd3D
+from pypeit.spectrographs.util import load_spectrograph
 
 
 def make_test_datacube(whitelight_range=None):
@@ -1170,6 +1174,99 @@ def test_generate_cube_subpixel_recovers_injected_source_position():
     assert 0.15 * flux_bright_peak < flux_faint_at_expected < 0.7 * flux_bright_peak, \
         "flux at the faint source's expected cube position does not match its known " \
         "amplitude relative to the bright source"
+
+
+class _ShiftedDAR:
+    """
+    A refraction correction that moves the light by several slices.
+    """
+    @staticmethod
+    def correction(waves):
+        return np.full(waves.shape, 2.*SYNTH_SLICE_SCALE_DEG), np.zeros(waves.shape)
+
+
+def _save_synthetic_native_cube(tmp_path, sciImg, ra_offset, dec_offset):
+    """
+    Run `SlicerIFUCoAdd3D.save_native` on the synthetic three-slit detector,
+    with a rotated WCS, and return the file and the RA/Dec images of the frame.
+    """
+    slits, tilts, astrom_trans, _, ivarImg, _, waveImg, wave0, dwv, _, _ = \
+        _make_synthetic_three_slit_detector()
+    slitid = slits.slit_img(pad=0)
+    slitid[slitid < 0] = 0
+    frame_wcs = _make_synthetic_frame_wcs(150., 10., wave0, dwv)
+    ang = np.radians(35.)
+    rot = np.array([
+        [np.cos(ang), np.sin(ang), 0.], [-np.sin(ang), np.cos(ang), 0.], [0., 0., 1.]
+    ])
+    frame_wcs.wcs.cd = rot @ frame_wcs.wcs.cd
+    raimg, decimg, deltapix = slits.get_radec_image(frame_wcs, astrom_trans, tilts)
+
+    coadd = SimpleNamespace(
+        spec2d=['spec2d_test.fits'], numfiles=1, scidir=tmp_path,
+        cubepar={
+            'output_filename': 'test.fits', 'wave_min': None, 'whitelight_range': [None, None],
+            'save_whitelight': False
+        },
+        spectrograph=load_spectrograph('gtc_maat'), specname='gtc_maat', method='subpixel',
+        all_header=[fits.Header()], all_sci=[sciImg], all_ivar=[ivarImg], all_wave=[waveImg],
+        all_slitid=[slitid], all_wcs=[frame_wcs], all_tilts=[tilts], all_slits=[slits],
+        all_align=[astrom_trans], all_dar=[_ShiftedDAR()], all_deltapix=[deltapix],
+        all_spat_flexure=[None], initial_slits=False, ra_offsets=[ra_offset],
+        dec_offsets=[dec_offset], _specscale=[dwv],
+        mnmx_wv=np.array([[[waveImg.min(), waveImg.max()]]*3]), spec_subpixel=3, spat_subpixel=3,
+        slice_subpixel=3, skip_subpix_weights=False, correct_dar=True, fluxcal=False,
+        blaze_wave=None, blaze_spec=None, overwrite=True
+    )
+    SlicerIFUCoAdd3D.save_native(coadd)
+    return tmp_path / 'test_native.fits', raimg, decimg
+
+
+def test_save_native_one_slice_per_column(tmp_path):
+    # Every pixel of a slice has the same flux, which is different in each slice
+    slits = _make_synthetic_three_slit_detector()[0]
+    sciImg = np.zeros((slits.nspec, slits.nspat))
+    for i, spat_id in enumerate(slits.spat_id):
+        sciImg[slits.slit_img(pad=0) == spat_id] = i + 1.
+    # The alignment offset is much larger than the field
+    ofile = _save_synthetic_native_cube(tmp_path, sciImg, 100./3600., -50./3600.)[0]
+    with fits.open(ofile) as hdu:
+        flux, bpm = hdu['FLUX'].data, hdu['BPM'].data
+    for i in range(slits.nslits):
+        good = bpm[:,:,i] == 0
+        assert np.mean(good) > 0.5, f'Slice {i} is missing from the native datacube'
+        assert np.allclose(flux[:,:,i][good], i + 1., rtol=0., atol=1e-5), \
+            f'Column {i} of the native datacube should only contain the light of slice {i}'
+    assert np.all(bpm[:,:,slits.nslits:] != 0), 'There should only be one column for each slice'
+
+
+def test_save_native_wcs(tmp_path):
+    # The WCS of the native datacube should give the position of each source,
+    # including the alignment offset.  The offsets are subtracted.
+    sciImg, bright, faint = [
+        _make_synthetic_three_slit_detector()[i] for i in [3, 9, 10]
+    ]
+    for ra_offset, dec_offset in [(0., 0.), (100./3600., -50./3600.)]:
+        ofile, raimg, decimg = _save_synthetic_native_cube(
+            tmp_path, sciImg, ra_offset, dec_offset
+        )
+        with fits.open(ofile) as hdu:
+            flux, bpm = hdu['FLUX'].data, hdu['BPM'].data
+            wcs = WCS(hdu['FLUX'].header)
+        image = np.sum(flux*(bpm == 0), axis=0)
+        scales = proj_plane_pixel_scales(wcs.celestial)*3600.
+        assert np.allclose(scales, 0.5, rtol=1e-6), \
+            'The pixel scales of the native datacube should be those of the instrument'
+        for col, src in [(0, bright), (2, faint)]:
+            row = np.argmax(image[:,col])
+            measured = wcs.celestial.pixel_to_world(col, row)
+            expected = SkyCoord(
+                raimg[src['row'],src['col']] - ra_offset,
+                decimg[src['row'],src['col']] - dec_offset, unit='deg', frame='fk5'
+            )
+            assert measured.separation(expected).arcsec < 0.3, \
+                'The WCS of the native datacube should give the position of the source, ' \
+                'including the alignment offset'
 
 
 def test_shift_alignment_traces():

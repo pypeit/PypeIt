@@ -866,11 +866,12 @@ class GNIRSIFUSpectrograph(GeminiGNIRSSpectrograph):
 
         Args:
             slitlength (:obj:`int`):
-                Length of the slit in pixels
+                Length of the slit in pixels.  Not used: the number of bins
+                along the slices is set by ``minmax``.
             minmax (`numpy.ndarray`_):
                 An array with the minimum and maximum pixel locations on each
-                slit relative to the reference location (usually the centre
-                of the slit). Shape must be :math:`(N_{\rm slits},2)`, and is
+                slit, in the spatial pixel coordinates of the WCS of the
+                frame. Shape must be :math:`(N_{\rm slits},2)`, and is
                 typically the array returned by
                 :func:`~pypeit.slittrace.SlitTraceSet.get_radec_image`.
             num_wave (:obj:`int`):
@@ -882,9 +883,9 @@ class GNIRSIFUSpectrograph(GeminiGNIRSSpectrograph):
             when constructing a histogram of the spec2d files. The elements
             are :math:`(\lambda,y,x)`.
         """
-        # TODO :: The HRIFU might have 25 slits with 13 being the reference
-        xbins = np.arange(1 + 21) - 11.0 - 0.5  # 21 is for 21 slices, and 11 is the reference slit
-        ybins = np.linspace(np.min(minmax[:, 0]), np.max(minmax[:, 1]), 1+slitlength) - 0.5
+        # TODO :: The HRIFU might have 25 slits
+        xbins = np.arange(1 + 21) - 0.5  # 21 is for 21 slices
+        ybins = self.slice_pixel_bins(minmax)
         spec_bins = np.arange(1+num_wave) - 0.5
         return spec_bins, ybins, xbins
 
