@@ -515,11 +515,16 @@ def tweak_slit_edges_gradient(left, right, spat_coo, norm_flat, maxfrac=0.1, deb
             - The threshold used to set the left edge
             - The fraction of the slit that the left edge is shifted to
               the right
-            - The adjusted left edge
+            - The shift of the left edge, in pixels (positive to the
+              right).  The edge is shifted by the same amount at all
+              spectral positions, so the adjusted left edge is ``left``
+              plus this shift.
             - The threshold used to set the right edge
             - The fraction of the slit that the right edge is shifted to
-              the left
-            - The adjusted right edge
+              the right (i.e., negative if the slit is narrowed)
+            - The shift of the right edge, in pixels (positive to the
+              right).  The adjusted right edge is ``right`` plus this
+              shift.
     """
     # Check input
     nspec = len(left)
@@ -562,9 +567,9 @@ def tweak_slit_edges_gradient(left, right, spat_coo, norm_flat, maxfrac=0.1, deb
         log.info('Tweaking right slit boundary by {0:.1f}%'.format(100 * right_shift) +
                   ' ({0:.2f} pixels)'.format(right_shift * slitwidth))
 
-    # Calculate the tweak for the left edge
-    new_left = left + left_shift * slitwidth
-    new_right = right + right_shift * slitwidth
+    # The shift of each edge, in pixels
+    left_offset = left_shift * slitwidth
+    right_offset = right_shift * slitwidth
 
     # Calculate the value of the threshold at the new slit edges
     left_thresh = np.interp(left_shift, spat_coo, norm_flat)
@@ -588,7 +593,7 @@ def tweak_slit_edges_gradient(left, right, spat_coo, norm_flat, maxfrac=0.1, deb
         plt.axvline(left_shift, color='g', linestyle='-')
         plt.axvline(1+right_shift, color='g', linestyle='-')
         plt.show()
-    return left_thresh, left_shift, new_left, right_thresh, right_shift, new_right
+    return left_thresh, left_shift, left_offset, right_thresh, right_shift, right_offset
 
 
 # TODO: See pypeit/deprecated/flat.py for the previous version. We need
@@ -634,11 +639,16 @@ def tweak_slit_edges_threshold(left, right, spat_coo, norm_flat, thresh=0.93, ma
             - The threshold used to set the left edge
             - The fraction of the slit that the left edge is shifted to
               the right
-            - The adjusted left edge
+            - The shift of the left edge, in pixels (positive to the
+              right).  The edge is shifted by the same amount at all
+              spectral positions, so the adjusted left edge is ``left``
+              plus this shift.
             - The threshold used to set the right edge
             - The fraction of the slit that the right edge is shifted to
               the left
-            - The adjusted right edge
+            - The shift of the right edge, in pixels (positive to the
+              right).  The adjusted right edge is ``right`` plus this
+              shift.
 
     """
     # Check input
@@ -672,7 +682,7 @@ def tweak_slit_edges_threshold(left, right, spat_coo, norm_flat, thresh=0.93, ma
     # To tweak, there must be at least one pixel that meet the above
     # criteria
     left_shift = 0.
-    new_left = np.copy(left)
+    left_offset = 0.
     if not np.all(masked_flat.mask):
         # Find the last index of the first contiguous region
         contiguous_region = np.ma.flatnotmasked_contiguous(masked_flat)[0]
@@ -704,7 +714,7 @@ def tweak_slit_edges_threshold(left, right, spat_coo, norm_flat, thresh=0.93, ma
                                                   spat_coo[i+1], left_thresh)
         log.info('Tweaking left slit boundary by {0:.1f}%'.format(100*left_shift) +
                   ' ({0:.2f} pixels)'.format(left_shift*slitwidth))
-        new_left += left_shift * slitwidth
+        left_offset = left_shift * slitwidth
 
     # ------------------------------------------------------------------
     # Adjust the right edge
@@ -726,7 +736,7 @@ def tweak_slit_edges_threshold(left, right, spat_coo, norm_flat, thresh=0.93, ma
     # To tweak, there must be at least one pixel that meets the above
     # criteria
     right_shift = 0.
-    new_right = np.copy(right)
+    right_offset = 0.
     if not np.all(masked_flat.mask):
         # Find the first index of the last contiguous region
         contiguous_region = np.ma.flatnotmasked_contiguous(masked_flat)[-1]
@@ -758,9 +768,9 @@ def tweak_slit_edges_threshold(left, right, spat_coo, norm_flat, thresh=0.93, ma
                                                      spat_coo[i], right_thresh)
         log.info('Tweaking right slit boundary by {0:.1f}%'.format(100*right_shift) +
                   ' ({0:.2f} pixels)'.format(right_shift*slitwidth))
-        new_right -= right_shift * slitwidth
+        right_offset = -right_shift * slitwidth
 
-    return left_thresh, left_shift, new_left, right_thresh, right_shift, new_right
+    return left_thresh, left_shift, left_offset, right_thresh, right_shift, right_offset
 
 
 def flatfield(sciframe, flatframe, varframe=None):

@@ -17,6 +17,11 @@ Breaking Changes
   processed images, the processed calibration frames, and the tilts.  The
   alignment calibration frames (datamodel version 1.2.0) and the flat-field
   calibration frames (``Flat``; datamodel version 1.2.2) now also store their
+  spatial flexure.  The flat-field calibration frames also store the tweak of
+  the slit edges of the pixel and illumination flats
+  (``pixelflat_edge_tweak`` and ``illumflat_edge_tweak``).  Processed files
+  from previous versions should be regenerated.
+  calibration frames (``Flat``; datamodel version 1.2.2) now also store their
   spatial flexure.  The flat-field calibration frames also store the curves of
   the relative spectral illumination of each slit, as a function of wavelength
   (``pixelflat_spec_illum_wave`` and ``pixelflat_spec_illum_scale``).
@@ -324,8 +329,9 @@ Bug Fixes
   misidentified lines could produce an apparently perfect, but incorrect,
   wavelength solution.  The exception is
   the re-analysis of failed echelle orders after the first 2D fit, where the
-  lines are identified using the 2D solution; there, orders with only a few
-  lines (at least two) are still fit, so that they can rejoin the 2D fit.
+  lines are identified using the 2D solution; there, an order with too few
+  lines for two degrees of freedom (i.e., two or three lines) is fit exactly
+  through its lines, so that it can rejoin the 2D fit.
 - Fixed a crash (``AttributeError``) in the wavelength calibration when the
   slit given by ``reference_slit`` could not be calibrated; a clear error
   message is now raised instead.  Also fixed a crash in the echelle wavelength
@@ -425,4 +431,16 @@ Bug Fixes
 - ``run_pypeit --show``: the relative spectral illumination image
   (``spec_illum``) of a flat field is now shown with the other flat-field
   images, when it is computed (``slit_illum_relative = True``).
+- The spatial illumination profile of a flat field is now always evaluated at
+  the slit edges it was fit with.  When the pixel and illumination flats are
+  different frames and the slit edges are tweaked (``tweak_slits``), the slit
+  edges saved with the slits are those of the illumination flat, and the
+  profile of the pixel flat (e.g., shown by ``pypeit_chk_flats``) was evaluated
+  at these edges instead of its own.
+- The fine correction of the spatial illumination profile
+  (``slit_illum_finecorr``) is now checked for each slit.  Previously, the
+  fine correction of a flat was not used for any slit if its first slit had no
+  fine correction (e.g., because it is masked), and the illumination profile
+  of any other slit without a fine correction (e.g., because its fit failed)
+  was set to NaN.  A slit without a fine correction is now not corrected.
 

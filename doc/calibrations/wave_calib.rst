@@ -354,7 +354,10 @@ In general, the approach is:
 
     #. Attempt to recover the missing orders using the 2D fit and a higher RMS
        threshold; because the arc lines of these orders are identified using
-       the 2D fit, orders with as few as two lines can be recovered
+       the 2D fit, orders with as few as two lines can be recovered: an order
+       with too few lines for a fit with two degrees of freedom is fit
+       exactly through its lines, while an order with more lines keeps two
+       degrees of freedom
 
     #. Refit the 2D solution
 

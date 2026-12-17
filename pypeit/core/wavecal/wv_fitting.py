@@ -304,6 +304,45 @@ def fit_slit(
     )
 
 
+def fit_slit_dof_fallback(spec, patt_dict, tcent, line_lists, min_dof=2, **kwargs):
+    """
+    Fit a wavelength solution, relaxing the degrees-of-freedom requirement only
+    if there are too few lines to meet it.
+
+    The fit is first done with at least ``min_dof`` degrees of freedom (see
+    :func:`fit_slit`).  If that fit fails, it is repeated with none
+    (``min_dof=0``), so that the fit may pass exactly through the lines.  The
+    degrees of freedom only affect the final fit of :func:`iterative_fitting`,
+    so the second attempt can only succeed if the first one failed because
+    there were too few lines.
+
+    This is meant for lines that are identified reliably by other means, e.g.
+    in the re-analysis of failed echelle orders, whose lines are identified
+    using the 2D wavelength solution.  Whenever there are enough lines, the fit
+    keeps its degrees of freedom, so that it does not swing wildly away from
+    the lines, and its RMS remains a meaningful check of the fit.
+
+    Parameters
+    ----------
+    spec, patt_dict, tcent, line_lists
+        See :func:`fit_slit`.
+    min_dof : int, optional
+        Minimum number of degrees of freedom required for the first fit.
+    **kwargs
+        Other keyword arguments passed to :func:`fit_slit`.
+
+    Returns
+    -------
+    final_fit : :class:`~pypeit.core.wavecal.wv_fitting.WaveFit`
+        Fit result.  None is returned if both fits fail.
+    """
+    final_fit = fit_slit(spec, patt_dict, tcent, line_lists, min_dof=min_dof, **kwargs)
+    if final_fit is not None or min_dof == 0:
+        return final_fit
+    log.info('Repeating the wavelength fit without spare degrees of freedom.')
+    return fit_slit(spec, patt_dict, tcent, line_lists, min_dof=0, **kwargs)
+
+
 def order_for_dof(order, nlines, min_dof=2):
     """
     Return the largest polynomial order, up to ``order``, that leaves at least
