@@ -19,3 +19,19 @@ Bug Fixes
   standard deviation of 1.  The covariance between adjacent voxels is still
   not tracked.  Datacubes made with the ``ngp`` method are unaffected.
 
+- Fixed the atmospheric extinction correction of flux-calibrated datacubes when
+  the sensitivity function was made with the ``IR`` algorithm.  This algorithm
+  does not correct the standard star for extinction, so the sensitivity function
+  includes the extinction at the airmass of the standard star, and the extinction
+  was corrected twice.  The fluxes were too high by the extinction at the airmass
+  of the standard star (e.g., a factor of 1.06 at 6400 Angstrom and 1.56 at
+  3600 Angstrom, for a standard star observed at an airmass of 1.06 from La
+  Palma).  The science frames are now corrected only for the difference in
+  airmass from the standard star.  Existing sensitivity functions can be used,
+  but the flux-calibrated datacubes need to be remade.  Datacubes calibrated with
+  the ``UVIS`` algorithm (the default for Keck/KCWI and Keck/KCRM) are unaffected.
+
+- Fixed ``pypeit_coadd_datacube`` for slicer spectrographs other than Keck/KCWI
+  and Keck/KCRM (i.e., Gemini/GNIRS and GTC/MAAT).  The RA, Dec, and exposure
+  time of the spec2d files could not be read, so no datacubes could be made.
+

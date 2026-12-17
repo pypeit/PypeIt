@@ -474,6 +474,40 @@ class SensFunc(datamodel.DataContainer):
         # Return the constructed object
         return super().from_dict(d=d)
 
+    def extinction_airmass(self, airmass):
+        """
+        Airmass at which the atmospheric extinction must be corrected, for data
+        that are flux calibrated with this sensitivity function.
+
+        The UVIS algorithm corrects the standard star for extinction, so the
+        zeropoints refer to the top of the atmosphere and the data must be
+        corrected at their full airmass.  The IR algorithm does not correct the
+        standard star, so its zeropoints include the extinction at the airmass
+        of the standard star.  The data must then be corrected only for the
+        difference in airmass, which is negative if the data were observed at a
+        lower airmass than the standard star.
+
+        Parameters
+        ----------
+        airmass : :obj:`float`
+            Airmass of the data to be flux calibrated.
+
+        Returns
+        -------
+        :obj:`float`
+            The airmass to use for the extinction correction; see
+            :func:`~pypeit.core.atmextinction.AtmosphericExtinction.correction_factor`.
+        """
+        if self.algorithm == 'UVIS':
+            return airmass
+        if self.algorithm == 'IR':
+            return airmass - self.airmass
+        raise PypeItError(
+            'Cannot determine if the sensitivity function includes the atmospheric extinction, '
+            f'because its algorithm is {self.algorithm}.  It must be UVIS or IR; remake the '
+            'sensitivity function with pypeit_sensfunc.'
+        )
+
     def compute_zeropoint(self):
         """
         Dummy method overloaded by subclasses
