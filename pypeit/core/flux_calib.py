@@ -222,7 +222,10 @@ def get_sensfunc_factor(wave, wave_zp, zeropoint, exptime, tellmodel=None, delta
         airmass (float, optional):
             Airmass used if extinct_correct=True. This is required if extinct_correct=True
         extrap_sens (bool, optional):
-            Extrapolate the sensitivity function (instead of crashing out)
+            If False, raise an error if the spectrum extends beyond the bounds
+            of the sensitivity function.  If True, the factor is set to zero
+            outside these bounds.  The sensitivity function is not extrapolated
+            here, but when it is made (see :func:`~pypeit.sensfunc.SensFunc.extrapolate`).
 
     Returns
     -------
@@ -259,10 +262,9 @@ def get_sensfunc_factor(wave, wave_zp, zeropoint, exptime, tellmodel=None, delta
             zeropoint_obs[wave_mask] \
                     = interpolate.interp1d(wave_zp, zeropoint, bounds_error=False)(wave[wave_mask])
             log.warning("Your data extends beyond the bounds of your sensfunc. The flux is set to "
-                        "zero outside these bounds. To flux calibrate all of your data, adjust "
-                        "the par['sensfunc']['extrap_blu'] and/or "
-                        "par['sensfunc']['extrap_red'] to extrapolate further and recreate your "
-                        "sensfunc.")
+                        "zero outside these bounds. To flux calibrate all of your data, remake "
+                        "your sensfunc, and adjust the par['sensfunc']['extrap_blu'] and/or "
+                        "par['sensfunc']['extrap_red'] to extrapolate it further.")
         else:
             raise PypeItError(
                 "Your data extends beyond the bounds of your sensfunc.\nAdjust the "

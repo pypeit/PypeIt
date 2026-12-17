@@ -2894,6 +2894,132 @@ def spat_flexure_per_frame(spat_flexure, numframes):
     return [spat_flexure] * numframes
 
 
+def second_order_light(
+    image, var, gpm, wave, dwave, slitid_img, left, right, spat_id, wave2, ratio
+):
+    """
+    Predict the second-order light in an image of the slices.
+
+    Light with the wavelength ``wave2`` is also diffracted in second order,
+    where it falls on the first-order light of a larger wavelength, at the same
+    position along the same slice.  It is therefore predicted, pixel by pixel,
+    from the first-order light at ``wave2`` in the same image.  This does not
+    depend on the shape of the target or on the atmospheric refraction.
+
+    The image is evaluated at the position of ``wave2`` by a linear
+    interpolation of the (up to) four adjacent good pixels.
+
+    Parameters
+    ----------
+    image : :class:`numpy.ndarray`
+        Image of the slices (counts), with shape (nspec, nspat), without
+        correction for the relative transmission of the slices
+    var : :class:`numpy.ndarray`
+        Variance of ``image``
+    gpm : :class:`numpy.ndarray`
+        Good pixel mask of ``image``
+    wave : :class:`numpy.ndarray`
+        First-order wavelength of each pixel (Angstrom)
+    dwave : :class:`numpy.ndarray`
+        Width of each pixel (Angstrom)
+    slitid_img : :class:`numpy.ndarray`
+        The spatial ID of the slit of each pixel (0 if not on a slit)
+    left, right : :class:`numpy.ndarray`
+        Left and right edges of the slits (pixels), with shape (nspec, nslits)
+    spat_id : :class:`numpy.ndarray`
+        The spatial ID of each slit, with shape (nslits,)
+    wave2 : :class:`numpy.ndarray`
+        Wavelength (Angstrom) of the second-order light that falls on each
+        pixel, with the same shape as ``image``.  Set to zero for the pixels
+        without second-order light.
+    ratio : :class:`numpy.ndarray`
+        The second-order counts per Angstrom in each pixel, divided by the
+        first-order counts per Angstrom at ``wave2``
+
+    Returns
+    -------
+    model : :class:`numpy.ndarray`
+        The predicted second-order light (counts)
+    model_var : :class:`numpy.ndarray`
+        Variance of ``model``
+    predicted : :class:`numpy.ndarray`
+        Selects the pixels with a prediction
+    bad : :class:`numpy.ndarray`
+        Selects the pixels without a prediction, only because the pixels at
+        ``wave2`` are bad.  The pixels for which ``wave2`` is not in the image
+        are not included.
+    """
+    nspec, nspat = image.shape
+    irows = np.arange(nspec)
+    rows = irows.astype(float)
+    model, model_var = np.zeros(image.shape), np.zeros(image.shape)
+    predicted, bad = np.zeros(image.shape, dtype=bool), np.zeros(image.shape, dtype=bool)
+    for s, spat in enumerate(spat_id):
+        onslit = (slitid_img == spat) & (wave > 0.0)
+        spec1, spat1 = np.where(onslit & (wave2 > 0.0))
+        if spec1.size == 0:
+            continue
+        length = right[:,s] - left[:,s]
+        frac = (spat1 - left[spec1,s]) / length[spec1]
+        # Positions along the slit (as a fraction of its length) at which the
+        # wavelength solution is inverted.  They must be inside the slit, also
+        # if it is short.
+        margin = min(max(0.1, 1.5 / np.min(length)), 0.4)
+        nodes = np.linspace(margin, 1 - margin, 5)
+
+        # Find the row of wave2 at the nodes, and then at the position of each pixel
+        row2 = np.full((nodes.size, spec1.size), -1.0)
+        for n, node in enumerate(nodes):
+            # Wavelengths along a line with a constant position on the slit
+            col = left[:,s] + node * length
+            col0 = np.clip(np.floor(col).astype(int), 0, nspat - 2)
+            use = onslit[irows,col0] & onslit[irows,col0+1]
+            if np.sum(use) < 2:
+                continue
+            node_wave = (
+                wave[irows,col0] + (col - col0) * (wave[irows,col0+1] - wave[irows,col0])
+            )[use]
+            srt = np.argsort(node_wave, kind='stable')
+            row2[n] = np.interp(
+                wave2[spec1,spat1], node_wave[srt], rows[use][srt], left=-1.0, right=-1.0
+            )
+        inside = np.all(row2 >= 0.0, axis=0)
+        if not np.any(inside):
+            continue
+        spec1, spat1, frac, row2 = spec1[inside], spat1[inside], frac[inside], row2[:,inside]
+        # The wavelength varies smoothly along the slit: use a quadratic function
+        basis = np.polynomial.polynomial.polyvander(nodes, 2)
+        coeff = np.linalg.lstsq(basis, row2, rcond=None)[0]
+        row = np.clip(coeff[0] + coeff[1] * frac + coeff[2] * frac**2, 0, nspec - 1)
+        length2 = np.interp(row, rows, length)
+        col = np.interp(row, rows, left[:,s]) + frac * length2
+
+        # Interpolate linearly, with the good pixels of this slit
+        row0, col0 = np.floor(row).astype(int), np.floor(col).astype(int)
+        norm, flux, flux_var = np.zeros(row.size), np.zeros(row.size), np.zeros(row.size)
+        for i in range(2):
+            for j in range(2):
+                ii, jj = np.clip(row0 + i, 0, nspec - 1), np.clip(col0 + j, 0, nspat - 1)
+                weight = np.abs(1 - i - (row - row0)) * np.abs(1 - j - (col - col0)) \
+                    * (gpm[ii,jj] & onslit[ii,jj] & (dwave[ii,jj] > 0.0))
+                # Counts per Angstrom
+                width = np.where(dwave[ii,jj] > 0.0, dwave[ii,jj], 1.0)
+                norm += weight
+                flux += weight * image[ii,jj] / width
+                flux_var += weight**2 * var[ii,jj] / width**2
+        # All of these pixels are closer than one pixel, so one good pixel is enough
+        good = norm > 0.01
+        bad[spec1[~good],spat1[~good]] = True
+        spec1, spat1, norm = spec1[good], spat1[good], norm[good]
+        # The second factor is the relative number of pixels along the slit
+        scale = ratio[spec1,spat1] * dwave[spec1,spat1] * length2[good] / length[spec1] / norm
+        model[spec1,spat1] = scale * flux[good]
+        model_var[spec1,spat1] = scale**2 * flux_var[good]
+        predicted[spec1,spat1] = True
+
+    return model, model_var, predicted, bad
+
+
 def spat_flexure_header(hdr, spat_flexure, index):
     """
     Record the spatial flexure of an input frame in a datacube header.

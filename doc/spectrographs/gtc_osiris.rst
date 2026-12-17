@@ -151,3 +151,91 @@ in December 2026, but the errors reached 5 arcsec in October 2026.
 These values were measured with the dithers of a star, the images of the lensed
 supernova SN2025wny, standard stars, and a *Gaia* star near BD+28 4211, at
 several rotator angles, in May, October and December 2026.
+
+.. _gtc_maat_second_order:
+
+Second-order light
+++++++++++++++++++
+
+Blue light also arrives in second order, on top of the red light.  With the blue
+grisms, which have no order-sorting filter, this contaminates the spectra above
+6500 Angstrom (R300B, R500B) or 6300 Angstrom (R1000B).  The red grisms have a
+filter that blocks the light below ~4800 Angstrom, so only the wavelengths above
+9300 Angstrom (R300R, R500R) or 9100 Angstrom (R1000R) are contaminated.
+
+The second-order light depends on the color of the target.  With R300B, it is
+10--45% of the counts of a hot white dwarf (SP0644+375) above 7000 Angstrom, and
+2--20% of those of an F subdwarf (SP0946+139).
+
+PypeIt can correct for the second-order light of two grisms.  It is predicted
+from the blue light in the same data, with a ratio that was measured with the Hg
+lines of the arc lamp, which are seen in both orders:
+
+======  ============================  ============================  ====================
+Grism   Hg line (Angstrom)            Seen again at (Angstrom)      Counts, 2nd/1st
+======  ============================  ============================  ====================
+R300B   3651                          7107                          0.99
+R300B   4048                          7934                          0.29
+R300B   4360                          8577                          0.12
+R1000B  3651                          6897                          1.52
+R1000B  4048                          7775                          0.49
+======  ============================  ============================  ====================
+
+These ratios are a property of the grism, so they are the same for MAAT and for
+the long slit.  In the R1000B arc frames taken between February 2023 and December
+2026, they vary by less than 4%.  The correction measured for R300B in December
+2026 also predicts the second-order light in a spectrum of G191-B2B that was
+taken with a long slit in February 2023, to 7 +/- 4%.  We therefore expect that
+the correction is good to better than 10% of the second-order light, if the grism
+and the detector do not change.
+
+**Standard stars (OSIRIS+ and MAAT).**  ``pypeit_sensfunc`` subtracts the
+second-order light from the spectrum of the standard star, so the sensitivity
+function covers 3400--9400 Angstrom with R300B, and 3500--7750 Angstrom with
+R1000B:
+
+- The spectrum must include the blue light that arrives in second order.  With
+  R300B, it must start at 3350 Angstrom or less (see the ``wave_min`` parameter
+  of the datacube).  The R1000B spectra start at 3620 Angstrom, so the
+  second-order light at 6300--6830 Angstrom cannot be predicted.  This range is
+  not used for the fit.
+
+- The atmospheric refraction displaces the second-order image of the star, by
+  0.7 arcsec at an airmass of 1.06 and by 1.6 arcsec at an airmass of 1.3.  The
+  extraction aperture must include it, so use a standard star at a low airmass;
+  a warning is printed if the displacement is larger than 1.5 arcsec.
+
+- A red standard star is better than a blue one, because the correction is
+  smaller.
+
+- The sensitivity function of R300B is a Legendre polynomial of order 18 (see the
+  ``polyorder`` parameter in :ref:`sensfuncpar`).  It is stable to better than 1%
+  between 3800 and 9200 Angstrom, for standard stars with a S/N of ~100 per
+  pixel.  It is less reliable at the ends, where there is little light: the
+  uncertainty is 2--10% below 3450 Angstrom and above 9300 Angstrom, and it can
+  be larger for faint standard stars.
+
+**Science targets (MAAT).**  By default, the second-order light of your targets
+is **not** subtracted.  Their fluxes are then too high at the contaminated
+wavelengths: for R300B at 7000--9200 Angstrom, by 12--60% for a hot white dwarf
+and by 2--16% for an F star.  To subtract it, add this to your
+:ref:`coadd3d_file`:
+
+.. code-block:: ini
+
+    [reduce]
+        [[cube]]
+            subtract_second_order = True
+
+The second-order light falls on the same position along the same slice as the
+blue light, so it is predicted for each pixel of the detector.  This works for
+point sources and extended sources, at any airmass.  The noise increases only
+slightly (in a 1200 s exposure with R300B, by 4% at 6600--7000 Angstrom, and by
+less than 1% at larger wavelengths).  This option can also be used for the datacubes of standard stars (``pypeit_sensfunc`` does not subtract
+the second-order light again).  After the datacubes are made, a warning states
+whether the second-order light has been accounted for (see
+:ref:`coadd3d_warnings`).
+
+**Science targets (long slit and MOS).**  The second-order light is not
+subtracted from the spectra of your targets, so the flux calibrated spectra of
+blue targets are too bright at the contaminated wavelengths.

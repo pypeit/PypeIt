@@ -701,6 +701,9 @@ class CoAdd3D:
         self.sens_range, self.line_range = {}, []
         # - The range of the datacube, and the size of its voxels
         self.cube_range, self.voxel_size = {}, {}
+        # - The range of wavelengths at which the second-order light of each
+        #   frame has been subtracted
+        self.second_order_range = []
         # - Weights to use when combining cubes
         self.weights = np.ones(self.numfiles)
 
@@ -1715,6 +1718,13 @@ class SlicerIFUCoAdd3D(CoAdd3D):
                 # Also mask the bad pixels of a dedicated sky frame
                 onslit_gpm &= np.logical_not(skyBpm)
 
+            # Subtract the second-order light
+            if self.cubepar['subtract_second_order']:
+                sciImg, ivar, onslit_gpm = self.subtract_second_order(
+                    hdr0, sciImg, ivar, onslit_gpm, waveimg, dwaveimg, slitid_img, slits,
+                    relScale, spat_flexure=spat_flexure
+                )
+
             # Generate the alignment splines, and then retrieve images of the RA
             # and Dec of every pixel, and the number of spatial pixels in each
             # slit
@@ -1840,7 +1850,7 @@ class SlicerIFUCoAdd3D(CoAdd3D):
                     'Angstrom.'
                 )
                 valid = sens.wave[:, 0] > 0.0
-                self.sens_range[Path(self.sensfile[ff]).name] = (
+                self.sens_range[str(self.sensfile[ff])] = (
                     np.min(sens.wave[valid, 0]), np.max(sens.wave[valid, 0])
                 )
 
@@ -1900,6 +1910,96 @@ class SlicerIFUCoAdd3D(CoAdd3D):
             self.all_spat_flexure.append(spat_flexure)
             self.all_align.append(alignSplines)
             self.all_dar.append(darcorr)
+
+    def subtract_second_order(
+        self, hdr, sciimg, ivar, gpm, waveimg, dwaveimg, slitid_img, slits, scale,
+        spat_flexure=None
+    ):
+        """
+        Subtract the second-order light from a frame.
+
+        The second-order light is predicted from the first-order light in the
+        same frame; see :func:`~pypeit.core.datacube.second_order_light`.  The
+        wavelength range of the correction is appended to
+        ``self.second_order_range``, and recorded in the header (``SECORDER``).
+
+        Parameters
+        ----------
+        hdr : :class:`astropy.io.fits.Header`
+            Header of the spec2d frame.  Edited in place.
+        sciimg : :class:`numpy.ndarray`
+            Sky-subtracted science image (counts)
+        ivar : :class:`numpy.ndarray`
+            Inverse variance of ``sciimg``
+        gpm : :class:`numpy.ndarray`
+            Good pixel mask of ``sciimg``
+        waveimg : :class:`numpy.ndarray`
+            Wavelength of each pixel (Angstrom)
+        dwaveimg : :class:`numpy.ndarray`
+            Width of each pixel (Angstrom)
+        slitid_img : :class:`numpy.ndarray`
+            Spatial ID of the slit of each pixel (0 if not on a slit)
+        slits : :class:`~pypeit.slittrace.SlitTraceSet`
+            The slits
+        scale : :class:`numpy.ndarray`, :obj:`float`
+            The relative scale correction that has been applied to ``sciimg``
+        spat_flexure : :class:`numpy.ndarray`, optional
+            Spatial flexure of the slit edges (pixels)
+
+        Returns
+        -------
+        sciimg_out : :class:`numpy.ndarray`
+            Science image without second-order light
+        ivar_out : :class:`numpy.ndarray`
+            Inverse variance of ``sciimg_out``
+        gpm_out : :class:`numpy.ndarray`
+            Good pixel mask.  The pixels are also masked if the correction is
+            not possible because of bad pixels.
+        """
+        dispname = self.spectrograph.get_meta_value([hdr], 'dispname')
+        onset = self.spectrograph.second_order_onset(dispname)
+        wave2, ratio = self.spectrograph.second_order_ratio(dispname, waveimg)
+        if onset is None or wave2 is None:
+            log.warning(
+                f'The second-order light of {self.specname} with {dispname} has not been '
+                'measured, so it cannot be subtracted.  The "subtract_second_order" parameter is '
+                'ignored.'
+            )
+            return sciimg, ivar, gpm
+
+        # The second-order light passes through the same slice as the first-order
+        # light at wave2, so predict it without the relative scale correction
+        _scale = np.broadcast_to(scale, sciimg.shape)
+        _gpm = gpm & (_scale > 0.0)
+        inv_scale = utils.inverse(_scale)
+        left, right, _ = slits.select_edges(initial=self.initial_slits, spat_flexure=spat_flexure)
+        model, model_var, predicted, bad = datacube.second_order_light(
+            sciimg * inv_scale, utils.inverse(ivar) * inv_scale**2, _gpm, waveimg, dwaveimg,
+            slitid_img, left, right, slits.spat_id, np.where(waveimg > onset, wave2, 0.0), ratio
+        )
+        sciimg_out = sciimg - model * _scale
+        ivar_out = np.where(
+            predicted, utils.inverse(utils.inverse(ivar) + model_var * _scale**2) * (ivar > 0.0),
+            ivar
+        )
+        if not np.any(predicted):
+            log.warning(
+                'The second-order light cannot be subtracted, because the data do not include the '
+                'wavelengths of the light that arrives in second order.'
+            )
+            return sciimg, ivar, gpm
+        wave_range = np.min(waveimg[predicted]), np.max(waveimg[predicted])
+        self.second_order_range.append(wave_range)
+        hdr['SECORDER'] = (True, 'Second-order light subtracted')
+        use = predicted & gpm
+        frac = np.sum((model * _scale)[use]) / np.sum(sciimg[use])
+        log.info(
+            f'Subtracted the second-order light at {wave_range[0]:.0f}-{wave_range[1]:.0f} '
+            f'Angstrom: {100 * frac:.1f}% of the (sky-subtracted) counts at these wavelengths.  '
+            f'{100 * np.mean(bad[gpm]):.2f}% of all pixels are masked, because they cannot be '
+            'corrected (they depend on bad pixels).'
+        )
+        return sciimg_out, ivar_out, gpm & np.logical_not(bad)
 
     def run_align(self, fwhm=1.5, show_qa=False):
         """
@@ -2428,10 +2528,17 @@ class SlicerIFUCoAdd3D(CoAdd3D):
         line_range = None if len(line_range) == 0 else (
             max(rng[0] for rng in line_range), min(rng[1] for rng in line_range)
         )
+        # The range of the second-order light subtracted from all frames
+        second_order_range = None
+        if len(self.second_order_range) == self.numfiles:
+            second_order_range = (
+                max(rng[0] for rng in self.second_order_range),
+                min(rng[1] for rng in self.second_order_range)
+            )
         messages = self.spectrograph.warnings_coadd_datacube(
             self.spectrograph.get_meta_value([self.all_header[0]], 'dispname'), cube_range,
             data_range, voxel_size, sens_range=self.sens_range if self.fluxcal else None,
-            line_range=line_range
+            line_range=line_range, second_order_range=second_order_range
         )
         if len(messages) > 0:
             log.info(f'Datacubes complete.  Please check these {len(messages)} warning(s):')

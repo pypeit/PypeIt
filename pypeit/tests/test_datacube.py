@@ -1802,7 +1802,8 @@ SYNTH_PLATESCALE = 0.15
 
 
 def _make_synthetic_coadd(instrument, tmp_path, monkeypatch, nlam, airmass, sens=None,
-                          output_filename='test_load_data', **cubepar):
+                          output_filename='test_load_data', wave_range=None, dispname='R300B',
+                          **cubepar):
     """
     Prepare the construction of a datacube from a synthetic spec2d frame of a
     uniform source, between 3600 and 3678 Angstrom.
@@ -1822,6 +1823,10 @@ def _make_synthetic_coadd(instrument, tmp_path, monkeypatch, nlam, airmass, sens
         Sensitivity function. If None, the frame is not flux calibrated.
     output_filename : str, optional
         Name of the output datacube.
+    wave_range : tuple, optional
+        The wavelength range of the frame, if it is not 3600-3678 Angstrom.
+    dispname : str, optional
+        Name of the disperser.
     **cubepar
         Other parameters of the datacube.
 
@@ -1831,12 +1836,16 @@ def _make_synthetic_coadd(instrument, tmp_path, monkeypatch, nlam, airmass, sens
     """
     slits, tilts, _, _, _, _, waveimg, _, dwv, _, _ = _make_synthetic_three_slit_detector()
     waveimg = waveimg - 1400.0  # 3600 Angstrom, where the extinction is large
+    if wave_range is not None:
+        scale = (wave_range[1] - wave_range[0]) / np.ptp(waveimg)
+        waveimg = wave_range[0] + (waveimg - np.min(waveimg)) * scale
+        dwv *= scale
     shape = waveimg.shape
     hdr = fits.Header(dict(
         PIPELINE='PYPEIT', RA=150.0, DEC=10.0, EXPTIME=SYNTH_EXPTIME, ELAPTIME=SYNTH_EXPTIME,
         AIRMASS=airmass, PARANGLE=0.0, PRESSURE=611.0, HUMIDITY=20.0,
         SLITWID=0.35/3600.0, BINNING='1,1', BNASNAM='Open', RNASNAM='Open',
-        PONAME='IFU', IFUNUM=3, EQUINOX=2000.0, DISPNAME='R300B'
+        PONAME='IFU', IFUNUM=3, EQUINOX=2000.0, DISPNAME=dispname
     ))
     hdr['DATE-OBS'] = '2026-01-15T04:00:00'
     hdr['HIERARCH TEMPERATURE'] = 1.5
@@ -1909,6 +1918,64 @@ def test_load_data_all_slicers(tmp_path, monkeypatch, instrument):
         f'{instrument}: expected 7.0 counts/s/Angstrom, not {np.median(flux):.3f}'
     assert np.allclose([coadd.ifu_ra[0], coadd.ifu_dec[0]], [150.0, 10.0], atol=1e-6, rtol=0), \
         f'{instrument}: wrong coordinates, {coadd.ifu_ra[0]}, {coadd.ifu_dec[0]}'
+
+
+@pytest.mark.parametrize('dispname, onset', [('R300B', 6500.0), ('R1000B', 6300.0)])
+def test_load_data_second_order(tmp_path, monkeypatch, caplog, dispname, onset):
+    """The second-order light must be subtracted only if this is requested, and
+    this must be recorded in the header.
+    """
+    spectrograph = load_spectrograph('gtc_maat')
+
+    def first(wave):
+        # Fainter in the near-UV, as for real data because of the throughput
+        return 50.0 * (wave / 5000.0)**2
+
+    def total(wave):
+        wave2, ratio = spectrograph.second_order_ratio(dispname, wave)
+        return first(wave) + np.where(wave > onset, ratio * first(wave2), 0.0)
+
+    ivar = {}
+    for subtract, expected in [(False, total), (True, first)]:
+        caplog.clear()
+        with caplog.at_level('WARNING', logger='pypeit'):
+            coadd = _make_synthetic_coadd(
+                'gtc_maat', tmp_path, monkeypatch, total, 1.2, wave_range=(3300.0, 9300.0),
+                output_filename=f'{dispname}_{subtract}', subtract_second_order=subtract,
+                dispname=dispname
+            )
+            coadd.run()
+        good = coadd.all_slitid[0] > 0
+        area = np.abs(np.linalg.det(coadd.all_wcs[0].wcs.cd[:2,:2])) * 3600.0**2
+        ratio = (coadd.all_sci[0] * area)[good] / expected(coadd.all_wave[0])[good]
+        # NOTE: The pixels of this frame are 150 Angstrom wide
+        assert np.all(np.abs(ratio - 1) < 0.03), \
+            f'subtract_second_order={subtract}: the flux is wrong by {np.max(np.abs(ratio - 1))}'
+        hdr = fits.getheader(tmp_path / 'Science_cube' / f'{dispname}_{subtract}.fits')
+        assert hdr.get('SECORDER', False) == subtract, \
+            'the header should record if the second-order light has been subtracted'
+        text = 'has been subtracted from' if subtract else '"subtract_second_order = True"'
+        assert text in caplog.messages[-1], f'wrong warning: {caplog.messages[-1]}'
+        ivar[subtract] = coadd.all_ivar[0][good]
+    assert np.all(ivar[True] <= ivar[False]) and np.any(ivar[True] < ivar[False]), \
+        'the errors should include those of the second-order light'
+
+
+@pytest.mark.parametrize('instrument, expected', [
+    ('keck_kcwi', 'has not been measured'), ('gtc_maat', 'do not include the wavelengths')
+])
+def test_load_data_no_second_order(tmp_path, monkeypatch, caplog, instrument, expected):
+    """If the second-order light cannot be subtracted, there must be a warning,
+    and the data must not change.
+    """
+    with caplog.at_level('WARNING', logger='pypeit'):
+        coadd, flux = _load_synthetic_frame(
+            instrument, tmp_path, monkeypatch, lambda wave: np.full(wave.shape, 7.0), 1.2,
+            subtract_second_order=True
+        )
+    assert any(expected in m for m in caplog.messages), f'"{expected}" should be in a warning'
+    assert np.allclose(flux, 7.0, rtol=1e-3), 'the data should not change'
+    assert 'SECORDER' not in coadd.all_header[0], 'nothing has been subtracted'
 
 
 # ---------------------------------------------------------------------------

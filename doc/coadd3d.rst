@@ -242,6 +242,41 @@ There are several recommended steps of the coadd3d process that can be run separ
     Note that you will need to specify the sensitivity function file using the ``sensfile`` option in the
     :ref:`coadd3d_file` file. For further details, see :ref:`coadd3d_fluxing`.
 
+.. _coadd3d_warnings:
+
+Check the warnings
+==================
+
+After the datacubes are made, ``pypeit_coadd_datacube`` checks them and prints a list of
+warnings. The last message is the total number of warnings, including those that were printed
+while the datacubes were being made. **Please read all of them**, to make sure that the
+datacubes are prepared as you intend. All messages are also in the log file, whose name is given
+in the last message. For example:
+
+.. code-block:: console
+
+    [WARNING] - (1/2) Only 3400.6-9398.7 Angstrom can be flux calibrated with the sensitivity
+    function sens_STD.fits, but the datacube covers 3000.0-9781.5 Angstrom. The other voxels
+    (12% of the wavelength range) are MASKED.
+
+The list includes a warning if:
+
+- the RA, Dec, or wavelength range of the datacube (see the ``ra_min``, ``ra_max``, ``dec_min``,
+  ``dec_max``, ``wave_min`` and ``wave_max`` parameters in :ref:`cubepar`, or
+  the ``reference_image``) is larger than the range of the data, or if some of the field of view
+  is not in the datacube;
+
+- the sensitivity function does not cover the full wavelength range of the datacube (see
+  :ref:`coadd3d_fluxing`);
+
+- the datacube extends far beyond the arc lines used for the wavelength solution, i.e., by more
+  than 20% of the wavelength range of these lines. The wavelengths are extrapolated there. Voxels
+  that are masked because they cannot be flux calibrated are ignored.
+
+A spectrograph can have additional checks. For GTC/MAAT, you are told whether the second-order
+light is accounted for, and how to subtract it; see :ref:`gtc_maat_second_order`. Developers can add checks in the
+``warnings_coadd_datacube`` method of the spectrograph class.
+
 Combination options
 ===================
 
@@ -365,13 +400,13 @@ call ``pypeit_sensfunc`` with ``--extr OPT``.
 
 The sensitivity function can cover a smaller wavelength range than the data. For example, for
 some gratings, PypeIt does not use the part of the standard star spectrum that can be
-contaminated by second-order light (GTC/MAAT with the R300B grism: only 3400--6500 Angstrom
-are used). The range can be extended by extrapolation, with ``extrap_blu`` and
-``extrap_red`` (see :ref:`sensfuncpar`). Outside this range, the data cannot be flux
-calibrated. If ``extrap_sens = True`` in the ``[fluxcalib]`` block (the default for
-GTC/MAAT), a warning gives the wavelength range that can be calibrated, and all other voxels
-are masked in the datacube (the ``BPM`` extension is 1, and the flux is 0). If
-``extrap_sens = False``, an error is raised instead.
+contaminated by second-order light. The range can be extended by extrapolation, with
+``extrap_blu`` and ``extrap_red`` (see :ref:`sensfuncpar`). Outside this range, the data
+cannot be flux calibrated. If ``extrap_sens = True`` in the ``[fluxcalib]`` block (the default
+for GTC/MAAT), all voxels outside this range are masked in the datacube (the ``BPM`` extension
+is 1, and the flux is 0), and a warning gives the wavelength range that can be calibrated (see
+:ref:`coadd3d_warnings`). If ``extrap_sens = False``, an error is raised instead. For GTC/MAAT,
+see also :ref:`gtc_maat_second_order`.
 
 The flux calibration also corrects each science frame for atmospheric extinction
 (see :ref:`extinction_correction`). The correction depends on the algorithm of the

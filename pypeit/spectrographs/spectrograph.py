@@ -2675,8 +2675,58 @@ class Spectrograph:
 
         return wave_out, counts_out, counts_ivar_out, gpm_out, log10_blaze_function_out
 
+    def second_order_onset(self, dispname):
+        """
+        The wavelength above which the first-order spectrum can be contaminated
+        by second-order light.
+
+        Overload this method for the spectrographs that are known to have
+        second-order light.
+
+        Parameters
+        ----------
+        dispname : :obj:`str`
+            Name of the disperser
+
+        Returns
+        -------
+        onset : :obj:`float`
+            Wavelength in Angstrom, or None if no second-order light is known
+            for this disperser.
+        """
+        return None
+
+    def second_order_ratio(self, dispname, wave):
+        """
+        The second-order light of a disperser, relative to its first-order
+        light.
+
+        Overload this method for the dispersers whose second-order light has
+        been measured.  This is needed to subtract the second-order light from
+        datacubes; see :func:`~pypeit.core.datacube.second_order_light`.
+
+        Parameters
+        ----------
+        dispname : :obj:`str`
+            Name of the disperser
+        wave : :obj:`float`, :obj:`numpy.ndarray`
+            First-order wavelengths in Angstrom
+
+        Returns
+        -------
+        wave2 : :obj:`float`, :obj:`numpy.ndarray`
+            Wavelength of the second-order light that falls on each first-order
+            wavelength.  None if this has not been measured.
+        ratio : :obj:`float`, :obj:`numpy.ndarray`
+            The second-order counts per Angstrom at ``wave``, divided by the
+            first-order counts per Angstrom at ``wave2``.  None if this has not
+            been measured.
+        """
+        return None, None
+
     def warnings_coadd_datacube(
-        self, dispname, cube_range, data_range, voxel_size, sens_range=None, line_range=None
+        self, dispname, cube_range, data_range, voxel_size, sens_range=None, line_range=None,
+        second_order_range=None
     ):
         """
         Check the datacubes made by ``pypeit_coadd_datacube``, and list
@@ -2708,6 +2758,10 @@ class Spectrograph:
         line_range : :obj:`tuple`, optional
             The minimum and maximum wavelength (Angstrom) of the arc lines used
             for the wavelength solution.  If None, this is not known.
+        second_order_range : :obj:`tuple`, optional
+            The minimum and maximum wavelength (Angstrom) at which the
+            second-order light has been subtracted from the datacube.  If None,
+            it has not been subtracted.
 
         Returns
         -------

@@ -289,6 +289,18 @@ Instrument-specific Updates
   the datacubes were too high by the same factor.  The sensitivity functions
   need to be remade, with a boxcar aperture that contains all of the light of
   the standard star.  See :ref:`coadd3d_fluxing`.
+- GTC/OSIRIS+ and GTC/MAAT: for the R300B and R1000B grisms, the second-order
+  light is now subtracted from the spectrum of the standard star.  The
+  sensitivity function therefore covers 3400--9400 Angstrom with R300B (was
+  3400--6500 Angstrom), and 3500--7750 Angstrom with R1000B (was 3500--6300
+  Angstrom).  The sensitivity functions need to be remade to flux calibrate the
+  red wavelengths.  The default ``polyorder`` of the sensitivity function of
+  R300B is now 18 (was 13).  See :ref:`gtc_maat_second_order`.
+- GTC/MAAT: the second-order light of the science targets can be subtracted from
+  the datacubes, for the R300B and R1000B grisms, with the new
+  ``subtract_second_order`` parameter (in ``[reduce][[cube]]``).  This is off by
+  default, and there is a warning if the data are contaminated.  See
+  :ref:`gtc_maat_second_order`.
 - GTC/OSIRIS+: The parallactic angle is now also computed (at the exposure
   midpoint) for ``gtc_osiris_plus``.  For both ``gtc_osiris_plus`` and
   ``gtc_maat``, the ``PARANGLE`` card of a spec2d header is never read; this
@@ -351,8 +363,13 @@ Instrument-specific Updates
 Script Changes
 --------------
 
-- placeholder
-
+- ``pypeit_coadd_datacube``: After the datacubes are made, a list of warnings is
+  printed; e.g., if the datacube is larger than the data, or if some wavelengths
+  cannot be flux calibrated or are far beyond the arc lines.  The last message is
+  the total number of warnings.  The checks are in the new
+  ``warnings_coadd_datacube`` method of the spectrographs, which can be
+  overloaded to add checks that are specific to an instrument.  See
+  :ref:`coadd3d_warnings`.
 
 Testing
 -------
@@ -374,6 +391,16 @@ Under-the-hood Improvements
 Bug Fixes
 ---------
 
+- ``pypeit_coadd_datacube``: The ``ra_min``, ``ra_max``, ``dec_min``,
+  ``dec_max``, ``wave_min`` and ``wave_max`` parameters are now used
+  independently.  Previously, a limit was ignored if the other limit of the same
+  coordinate was not set (e.g., ``wave_min`` without ``wave_max``), except for
+  ``wave_min`` in datacubes at the native sampling.
+- ``pypeit_coadd_datacube``: The white-light images used to align the frames and
+  to compute their weights now include the full ``whitelight_range``.
+  Previously, they only included its red half; or a smaller part (or nothing) if
+  both ``wave_min`` and ``wave_max`` were set.  The alignment offsets can change
+  slightly.  The white-light images written to disk are not affected.
 - ``pypeit_coadd_datacube``: Voxels outside the wavelength range of the
   sensitivity function are now masked, and a warning gives the wavelength range
   that can be flux calibrated.  Previously, these voxels had a flux of zero but
