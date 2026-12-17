@@ -2,6 +2,8 @@
 Module to run tests on datacube generation
 """
 
+from types import SimpleNamespace
+
 from astropy.wcs import WCS
 from astropy.io import fits
 import astropy.units as u
@@ -13,9 +15,14 @@ import pytest
 from pypeit import utils
 from pypeit import slittrace
 from pypeit import alignframe
+from pypeit import PypeItError
+from pypeit import sensfunc
+from pypeit import spec2dobj
 from pypeit.core import datacube
+from pypeit.core import flux_calib
 from pypeit.core.flexure import calculate_image_phase
-from pypeit.coadd3d import DataCube
+from pypeit.coadd3d import DataCube, SlicerIFUCoAdd3D
+from pypeit.spectrographs.util import load_spectrograph
 
 
 def make_test_datacube(whitelight_range=None):
@@ -1267,6 +1274,263 @@ def test_generate_cube_subpixel_combines_genuine_dither_with_zero_offset():
         'source-level peak, but at two SEPARATE positions rather than co-registering ' \
         f'(flux at frame 1 position = {flux_at_pos1}, at frame 2 position = {flux_at_pos2}, ' \
         f'peak = {whitelight_wrong.max()})'
+
+
+# ---------------------------------------------------------------------------
+# Subpixel weights. Each detector pixel is divided into
+# spec_subpixel x spat_subpixel x slice_subpixel subpixels, and several
+# subpixels of the same detector pixel can fall in the same voxel. These
+# subpixels carry the same noise, so their number must enter the variance,
+# but every subpixel must have the same weight in the flux.
+# ---------------------------------------------------------------------------
+
+def _build_synthetic_white_noise_cubes():
+    """
+    Build subpixel (5x5x5) datacubes of pure white noise on the synthetic
+    3-slit detector, with and without the subpixel weights.
+
+    The detector pixels have different variances and different weights, and
+    the cube spaxel (0.35 arcsec) and wavelength step (1.3 Angstrom) do not
+    match the slice width (0.5 arcsec) or the detector dispersion
+    (2 Angstrom/pixel), so the number of subpixels of a detector pixel that
+    fall in a voxel changes from voxel to voxel.
+
+    Returns
+    -------
+    cubes : dict
+        The output of `generate_cube_subpixel`, (flxcube, sigcube, bpmcube,
+        normcube, wave), keyed by the value of `skip_subpix_weights`.
+    """
+    slits, tilts, astrom_trans, _, _, _, waveImg, wave0, dwv, _, _ = \
+        _make_synthetic_three_slit_detector()
+    slitid_img_gpm = slits.slit_img(pad=0)
+    slitid_img_gpm[slitid_img_gpm < 0] = 0
+    frame_wcs = _make_synthetic_frame_wcs(150.0, 10.0, wave0, dwv)
+    raimg, decimg, _ = slits.get_radec_image(frame_wcs, astrom_trans, tilts)
+    cube_wcs, voxedges, _ = datacube.create_wcs(
+        raimg, decimg, waveImg, slitid_img_gpm, 0.35 / 3600.0, 1.3)
+
+    rng = np.random.default_rng(12345)
+    sigma = rng.uniform(0.5, 2.0, waveImg.shape)
+    sciImg = rng.normal(0.0, sigma)
+    ivarImg = 1.0 / sigma**2
+    wghtImg = rng.uniform(0.5, 1.5, waveImg.shape)
+
+    cubes = {}
+    for skip in [False, True]:
+        cubes[skip] = datacube.generate_cube_subpixel(
+            cube_wcs, voxedges, sciImg, ivarImg, waveImg, slitid_img_gpm, wghtImg,
+            frame_wcs, tilts, slits, astrom_trans, all_dar=None, ra_offset=0.0,
+            dec_offset=0.0, spec_subpixel=5, spat_subpixel=5, slice_subpixel=5,
+            skip_subpix_weights=skip, correct_dar=False
+        )
+    return cubes
+
+
+def test_subpixellate_white_noise_errors():
+    """The error cube of the subpixel algorithm must describe the noise in
+    each voxel: for a cube of pure white noise, flux/error must have a mean
+    of 0 and a standard deviation of 1.
+
+    The weights used by PypeIt versions 1.18.0 to 3.0.1 give a standard
+    deviation of ~4.3 for this test.
+    """
+    flxcube, sigcube, bpmcube, _, _ = _build_synthetic_white_noise_cubes()[False]
+    gpm = np.logical_not(bpmcube)
+    assert gpm.sum() > 1000, 'too few good voxels for a reliable test'
+    resid = flxcube[gpm] / sigcube[gpm]
+    assert abs(np.mean(resid)) < 0.2, \
+        f'flux/error of a white-noise cube should have a mean of 0, not {np.mean(resid):.3f}'
+    assert abs(np.std(resid) - 1) < 0.1, \
+        f'flux/error of a white-noise cube should have a standard deviation of 1, ' \
+        f'not {np.std(resid):.3f}'
+
+
+def test_subpixellate_flux_independent_of_subpix_weights():
+    """The subpixel weights must only enter the variance: the flux cube must
+    be the same whether or not they are calculated, and the error cube must
+    be larger with them, because the subpixels of a detector pixel in the
+    same voxel carry the same noise.
+    """
+    cubes = _build_synthetic_white_noise_cubes()
+    flx, sig, bpm, _, _ = cubes[False]
+    flx_skip, sig_skip, bpm_skip, _, _ = cubes[True]
+    assert np.array_equal(bpm, bpm_skip), \
+        'the bad-pixel cube should not depend on skip_subpix_weights'
+    assert np.allclose(flx, flx_skip, rtol=1e-12, atol=0.0), \
+        'the flux cube should not depend on skip_subpix_weights'
+    gpm = np.logical_not(bpm)
+    assert np.all(sig[gpm] >= sig_skip[gpm] * (1 - 1e-12)), \
+        'the error cube should not be smaller with the subpixel weights than without them'
+    assert np.median(sig[gpm] / sig_skip[gpm]) > 2, \
+        'the subpixel weights should increase the error of most voxels'
+
+
+# ---------------------------------------------------------------------------
+# Loading spec2d frames for a datacube, with a synthetic frame.
+# ---------------------------------------------------------------------------
+
+SYNTH_EXPTIME = 100.0
+SYNTH_PLATESCALE = 0.15
+
+
+def _load_synthetic_frame(instrument, tmp_path, monkeypatch, nlam, airmass, sens=None):
+    """
+    Load a synthetic spec2d frame of a uniform source with
+    :func:`~pypeit.coadd3d.SlicerIFUCoAdd3D.load_data`.
+
+    Parameters
+    ----------
+    instrument : str
+        Name of the PypeIt spectrograph.
+    tmp_path, monkeypatch
+        The pytest fixtures.
+    nlam : callable
+        Function that returns the observed counts/s/Angstrom per pixel at each
+        wavelength.
+    airmass : float
+        Airmass of the observation.
+    sens : :class:`~pypeit.sensfunc.SensFunc`, optional
+        Sensitivity function. If None, the frame is not flux calibrated.
+
+    Returns
+    -------
+    coadd : :class:`~pypeit.coadd3d.SlicerIFUCoAdd3D`
+    flux : `numpy.ndarray`_
+        The calibrated values of the good pixels, per pixel instead of per
+        square arcsecond.
+    """
+    slits, tilts, _, _, _, _, waveimg, _, dwv, _, _ = _make_synthetic_three_slit_detector()
+    waveimg = waveimg - 1400.0  # 3600 Angstrom, where the extinction is large
+    shape = waveimg.shape
+    hdr = fits.Header(dict(
+        PIPELINE='PYPEIT', RA=150.0, DEC=10.0, EXPTIME=SYNTH_EXPTIME, ELAPTIME=SYNTH_EXPTIME,
+        AIRMASS=airmass, PARANGLE=0.0, PRESSURE=611.0, HUMIDITY=20.0,
+        SLITWID=0.35/3600.0, BINNING='1,1', BNASNAM='Open', RNASNAM='Open',
+        PONAME='IFU', IFUNUM=3, EQUINOX=2000.0
+    ))
+    hdr['DATE-OBS'] = '2026-01-15T04:00:00'
+    hdr['HIERARCH TEMPERATURE'] = 1.5
+    spec2d = SimpleNamespace(
+        detector=SimpleNamespace(platescale=SYNTH_PLATESCALE, binning='1,1'), head0=hdr,
+        slits=slits, tilts=tilts, waveimg=np.where(slits.slit_img(pad=0) > 0, waveimg, 0.0),
+        sciimg=nlam(waveimg) * SYNTH_EXPTIME * dwv, ivarraw=np.ones(shape),
+        skymodel=np.zeros(shape), scaleimg=np.ones(shape), calibs={}, sci_spat_flexure=None,
+        bpmmask=SimpleNamespace(mask=np.zeros(shape, dtype=int))
+    )
+    monkeypatch.setattr(spec2dobj.Spec2DObj, 'from_file', lambda *args, **kwargs: spec2d)
+    monkeypatch.setattr(sensfunc.SensFunc, 'from_file', lambda *args, **kwargs: sens)
+
+    spectrograph = load_spectrograph(instrument)
+    par = spectrograph.default_pypeit_par()
+    par['reduce']['cube']['output_filename'] = 'test_load_data'
+    par['reduce']['cube']['combine'] = True
+    par['reduce']['cube']['astrometric'] = False
+    coadd = SlicerIFUCoAdd3D(
+        ['spec2d_test.fits'], par, redux_path=tmp_path, skysub_frame=['none'],
+        sensfile=None if sens is None else ['sens_test.fits'], scale_corr=['none'],
+        spectrograph=spectrograph
+    )
+    coadd.load_data()
+    good = coadd.all_slitid[0] > 0
+    assert good.sum() > 500, 'too few good pixels for a reliable test'
+    # Area of a pixel (square arcsec)
+    area = np.abs(np.linalg.det(coadd.all_wcs[0].wcs.cd[:2,:2])) * 3600.0**2
+    return coadd, coadd.all_sci[0][good] * area
+
+
+@pytest.mark.parametrize('instrument', [
+    'keck_kcwi', 'keck_kcrm', 'gemini_gnirs_ifu', 'gtc_maat'
+])
+def test_load_data_all_slicers(tmp_path, monkeypatch, instrument):
+    """The RA, Dec and exposure time of a spec2d frame must be read for all
+    slicer spectrographs.
+
+    Before version 3.0.2, this only worked for KCWI and KCRM, so no datacubes
+    could be made for GNIRS and MAAT.
+    """
+    coadd, flux = _load_synthetic_frame(
+        instrument, tmp_path, monkeypatch, lambda wave: np.full(wave.shape, 7.0), 1.2
+    )
+    assert np.allclose(flux, 7.0, rtol=1e-3), \
+        f'{instrument}: expected 7.0 counts/s/Angstrom, not {np.median(flux):.3f}'
+    assert np.allclose([coadd.ifu_ra[0], coadd.ifu_dec[0]], [150.0, 10.0], atol=1e-6, rtol=0), \
+        f'{instrument}: wrong coordinates, {coadd.ifu_ra[0]}, {coadd.ifu_dec[0]}'
+
+
+# ---------------------------------------------------------------------------
+# Flux calibration. The UVIS algorithm corrects the standard star for
+# atmospheric extinction, but the IR algorithm does not, so its zeropoints
+# include the extinction at the airmass of the standard star. In both cases,
+# the extinction of the science data must be corrected exactly once.
+# ---------------------------------------------------------------------------
+
+STD_AIRMASS = 1.3
+
+
+def _make_synthetic_sensfunc(algorithm, flam, sens_factor, atmext):
+    """
+    Build the sensitivity function of a standard star that is observed at an
+    airmass of STD_AIRMASS, with the functions used by the UVIS and IR
+    algorithms.
+
+    Parameters
+    ----------
+    algorithm : str
+        Algorithm of the sensitivity function (UVIS or IR).
+    flam : float
+        True flux of the standard star, the same at all wavelengths.
+    sens_factor : float
+        Flux (F_lam) per count/s/Angstrom above the atmosphere.
+    atmext : :class:`~pypeit.core.atmextinction.AtmosphericExtinction`
+        Atmospheric extinction.
+
+    Returns
+    -------
+    :class:`~pypeit.sensfunc.SensFunc`
+    """
+    wave = np.arange(3500., 3800., 2.)
+    exptime = 10.
+    gpm = np.ones(wave.size, dtype=bool)
+    nlam = flam / sens_factor / atmext.correction_factor(wave, airmass=STD_AIRMASS)
+    if algorithm == 'UVIS':
+        nlam, _, _ = flux_calib.counts2Nlam(
+            wave, nlam * exptime * 2., np.ones(wave.size), gpm, exptime, STD_AIRMASS, atmext
+        )
+    zeropoint, _ = flux_calib.compute_zeropoint(wave, nlam, gpm, np.full(wave.size, flam))
+    return sensfunc.SensFunc.from_dict(dict(
+        algorithm=algorithm, airmass=STD_AIRMASS, wave=wave[:,None], zeropoint=zeropoint[:,None]
+    ))
+
+
+@pytest.mark.parametrize('algorithm', ['UVIS', 'IR'])
+@pytest.mark.parametrize('airmass', [STD_AIRMASS, 1.05, 1.9])
+def test_load_data_corrects_extinction_once(tmp_path, monkeypatch, algorithm, airmass):
+    """A source of known flux must be recovered by the flux calibration of a
+    datacube, whichever sensitivity function algorithm is used, and whether it
+    is observed at the same, a lower, or a higher airmass than the standard.
+
+    Before version 3.0.2, the IR algorithm gave a flux that was too high by the
+    extinction at the airmass of the standard star.
+    """
+    atmext = load_spectrograph('keck_kcwi').get_atmospheric_extinction('closest')
+    flam, sens_factor = 3.0, 0.02
+    sens = _make_synthetic_sensfunc(algorithm, flam, sens_factor, atmext)
+    _, flux = _load_synthetic_frame(
+        'keck_kcwi', tmp_path, monkeypatch,
+        lambda wave: flam / sens_factor / atmext.correction_factor(wave, airmass=airmass),
+        airmass, sens=sens
+    )
+    assert np.allclose(flux, flam, rtol=1e-3), \
+        f'{algorithm} algorithm: the flux of a source at airmass {airmass} should be {flam}, ' \
+        f'not {np.median(flux):.3f}'
+
+
+def test_extinction_airmass_unknown_algorithm():
+    """The extinction cannot be corrected if the algorithm is not known."""
+    sens = sensfunc.SensFunc.from_dict(dict(airmass=STD_AIRMASS))
+    with pytest.raises(PypeItError, match='algorithm is None'):
+        sens.extinction_airmass(1.1)
 
 
 # ---------------------------------------------------------------------------

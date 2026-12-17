@@ -1306,11 +1306,11 @@ class SlicerIFUCoAdd3D(CoAdd3D):
             # Load the header
             hdr0 = spec2DObj.head0
             self.all_header.append(hdr0)
-            self.ifu_ra = np.append(self.ifu_ra, self.spectrograph.compound_meta([hdr0], 'ra'))
-            self.ifu_dec = np.append(self.ifu_dec, self.spectrograph.compound_meta([hdr0], 'dec'))
+            self.ifu_ra = np.append(self.ifu_ra, self.spectrograph.get_meta_value([hdr0], 'ra'))
+            self.ifu_dec = np.append(self.ifu_dec, self.spectrograph.get_meta_value([hdr0], 'dec'))
 
             # Get the exposure time
-            exptime = self.spectrograph.compound_meta([hdr0], 'exptime')
+            exptime = self.spectrograph.get_meta_value([hdr0], 'exptime')
 
             # Initialise the slit edges
             log.info("Constructing slit image")
@@ -1490,11 +1490,13 @@ class SlicerIFUCoAdd3D(CoAdd3D):
             darcorr = DARcorrection(airmass, parangle, pressure, temperature, humidity, cosdec)
 
             # TODO: Need to make a note somewhere that the extinction correction
-            # cannot currently be done in the datacube because the sensitivity
-            # function algorithms correct the standard star for extinction when
-            # generating the sensitivity function. Including the extinction
-            # correction in the datacube would result in a double correction of
-            # the standard star for extinction.  This could be wrong when
+            # cannot currently be done in the datacube because the UVIS
+            # sensitivity function algorithm corrects the standard star for
+            # extinction when generating the sensitivity function (the IR
+            # algorithm does not; see SensFunc.extinction_airmass). Including
+            # the extinction correction in the datacube would result in a
+            # double correction of the standard star for extinction with the
+            # UVIS algorithm.  This could be wrong when
             # combining multiple standard star exposures if the airmass of the
             # standard star exposures is significantly different. For now, to
             # stay consistent with the current pipeline, the extinction
@@ -1538,10 +1540,17 @@ class SlicerIFUCoAdd3D(CoAdd3D):
                 # TODO: Change the ['UVIS']['extinct_file'] here when the
                 # sensitivity function calculation is unified.
                 atmext = self.spectrograph.get_atmospheric_extinction(self.senspar['UVIS']['extinct_file'])
+                # The sensitivity function may already include the extinction
+                # at the airmass of the standard star
+                ext_airmass = sens.extinction_airmass(airmass)
+                log.info(
+                    f'Correcting for the extinction of {ext_airmass:.3f} airmasses (airmass of '
+                    f'the data: {airmass:.3f}; sensitivity function algorithm: {sens.algorithm})'
+                )
                 sens_sort = flux_calib.get_sensfunc_factor(
                     wave_sort, sens.wave[:, 0], sens.zeropoint[:, 0], exptime,
                     delta_wave=dwav_sort, atmext=atmext,
-                    airmass=airmass, extrap_sens=self.par['fluxcalib']['extrap_sens']
+                    airmass=ext_airmass, extrap_sens=self.par['fluxcalib']['extrap_sens']
                 )
 
             # Convert the flux units to counts/s, and correct for the relative
