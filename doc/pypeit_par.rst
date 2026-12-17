@@ -1330,6 +1330,8 @@ Alterations to the default parameters are:
           fit_order = 4
           left_right_pca = True
           smash_range = 0.35, 0.65,
+          order_match = 0.003
+          add_missed_orders = True
           pad = 0.0, 0.0,
   [scienceframe]
       [[process]]
