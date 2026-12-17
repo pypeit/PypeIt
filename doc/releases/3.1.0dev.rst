@@ -11,7 +11,8 @@ Breaking Changes
 Documentation Updates
 ---------------------
 
-- placeholder
+- Added :ref:`environment-recording`, which documents the log line and the file
+  with which every script records the software environment.
 
 
 Dependency Changes
@@ -23,6 +24,13 @@ Dependency Changes
 Functionality/Performance Improvements and Additions
 ----------------------------------------------------
 
+- Every script now records the software environment when it starts
+  (:mod:`pypeit.pkg.environment`).  It logs one line, marked
+  ``PYPEIT_DEPENDENCIES v1``, with the versions of Python, PypeIt and each declared
+  dependency, and a script that writes a log file also writes every installed
+  package, with its version, to ``<log file stem>.env.json`` next to it.
+  ``pypeit_version`` gains ``--dependencies`` and ``--environment <file>``, for bug
+  reports.  The formats are documented in :ref:`environment-recording`.
 - For fixed-format echelle spectrographs that do not provide archived order
   widths, ``[calibrations][[slitedges]] add_missed_orders`` now predicts the
   width of each missed order from a fit to the widths of the matched orders.

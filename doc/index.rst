@@ -114,6 +114,7 @@ PypeIt BibTeX Entries
    bitmasks
    Quicklook Viewer <quicklook_viewer>
    Reduction State <state>
+   Software Environment <environment>
    bspline
 
 .. toctree::

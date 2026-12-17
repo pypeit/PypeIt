@@ -8,6 +8,7 @@ Submodules
    :maxdepth: 4
 
    pypeit.pkg.cache
+   pypeit.pkg.environment
    pypeit.pkg.exceptions
    pypeit.pkg.logger
    pypeit.pkg.pypeitdata
