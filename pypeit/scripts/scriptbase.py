@@ -16,6 +16,7 @@ from IPython import embed
 
 from pypeit import log
 from pypeit import PypeItError
+from pypeit.pkg import environment
 
 class SmartFormatter(argparse.HelpFormatter):
     r"""
@@ -230,7 +231,13 @@ class ScriptBase:
     @classmethod
     def init_log(cls, args):
         """
-        Initialize the logger provided the command-line arguments.
+        Initialize the logger provided the command-line arguments, and record
+        the software environment.
+
+        The explicit dependencies are logged once, at INFO, as a single line
+        (see :func:`~pypeit.pkg.environment.dependencies_line`).  If the script
+        writes a log file, the full environment is written next to it, as
+        ``<log file stem>.env.json`` (see :func:`record_environment`).
         """
         level = log.convert_verbosity_to_logging_level(args.verbosity)
         log_file_level = None if args.log_level is None else \
@@ -244,6 +251,35 @@ class ScriptBase:
         log.init(level=level,
                  log_file=_log_file,
                  log_file_level=log_file_level)
+        cls.record_environment(_log_file)
+
+    @staticmethod
+    def record_environment(log_file):
+        """
+        Log the explicit dependencies and, with a log file, write the full
+        environment next to it.
+
+        Recording the environment never stops a script: a failure is logged as
+        a warning.
+
+        Parameters
+        ----------
+        log_file : str or :class:`pathlib.Path` or None
+            The script's log file; None if it writes none.
+        """
+        try:
+            explicit = environment.explicit_dependencies()
+            log.info(environment.dependencies_line(explicit))
+        except Exception as e:
+            log.warning(f'Could not record the dependencies: {e}')
+            return
+        if log_file is None:
+            return
+        env_file = environment.environment_file(log_file)
+        try:
+            environment.write_environment_file(env_file)
+        except Exception as e:
+            log.warning(f'Could not write the environment file {env_file}: {e}')
 
     @classmethod
     def default_log_file(cls):

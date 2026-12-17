@@ -130,7 +130,11 @@ installed.  The script takes no arguments.
 pypeit_version
 --------------
 
-This simply prints the PypeIt version you have installed.
+This prints the PypeIt version you have installed.  With ``--dependencies`` it also
+prints the versions of Python and of PypeIt's dependencies, and with ``--environment``
+it writes the full software environment to a file; see :ref:`environment-recording`.
+
+.. include:: help/pypeit_version.rst
 
 ----
 
