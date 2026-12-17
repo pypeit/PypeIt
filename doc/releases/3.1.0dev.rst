@@ -296,6 +296,11 @@ Instrument-specific Updates
   Angstrom).  The sensitivity functions need to be remade to flux calibrate the
   red wavelengths.  The default ``polyorder`` of the sensitivity function of
   R300B is now 18 (was 13).  See :ref:`gtc_maat_second_order`.
+- GTC/OSIRIS+ and GTC/MAAT: for the R1000R grism, the sensitivity function now
+  stops at 9100 Angstrom.  Larger wavelengths are contaminated by second-order
+  light, which made the flux calibration wrong by a factor of ~2 or more above
+  9500 Angstrom.  They are now masked in flux calibrated datacubes, and have a
+  flux of 0 in flux calibrated spectra.  See :ref:`gtc_maat_second_order`.
 - GTC/MAAT: the second-order light of the science targets can be subtracted from
   the datacubes, for the R300B and R1000B grisms, with the new
   ``subtract_second_order`` parameter (in ``[reduce][[cube]]``).  This is off by

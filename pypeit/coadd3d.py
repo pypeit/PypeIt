@@ -1961,9 +1961,8 @@ class SlicerIFUCoAdd3D(CoAdd3D):
         wave2, ratio = self.spectrograph.second_order_ratio(dispname, waveimg)
         if onset is None or wave2 is None:
             log.warning(
-                f'The second-order light of {self.specname} with {dispname} has not been '
-                'measured, so it cannot be subtracted.  The "subtract_second_order" parameter is '
-                'ignored.'
+                f'There is no correction for the second-order light of {self.specname} with '
+                f'{dispname}, so the "subtract_second_order" parameter is ignored.'
             )
             return sciimg, ivar, gpm
 

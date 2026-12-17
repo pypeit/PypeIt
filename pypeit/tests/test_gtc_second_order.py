@@ -201,7 +201,7 @@ def test_tweak_standard_warnings(caplog):
 @pytest.mark.parametrize('name', GTC)
 @pytest.mark.parametrize('dispname, limits', [
     ('R500B', (3400.0, 6500.0)), ('R300R', (4800.0, 9300.0)), ('R500R', (4800.0, 9300.0)),
-    ('R1000R', (0.0, np.inf)), ('R2500V', (0.0, np.inf))
+    ('R1000R', (0.0, 9100.0)), ('R2500V', (0.0, np.inf))
 ])
 def test_grisms_without_correction(name, dispname, limits):
     """The wavelength range used for the standard stars, and their counts, must
@@ -229,6 +229,7 @@ def test_grisms_without_correction(name, dispname, limits):
     # Sensitivity functions that stop at the limit
     ('R300B', 6500.0, None, ['To calibrate them, remake the sensitivity function'], []),
     ('R500B', 6500.0, None, ['These wavelengths are masked'], ['remake']),
+    ('R1000R', 9100.0, None, ['These wavelengths are masked'], ['remake']),
     # Sensitivity functions that include the contaminated wavelengths
     ('R300B', 9400.0, None, ['"subtract_second_order = True"', 'off by default',
                              'accounted for in the sensitivity function'], ['If this is']),

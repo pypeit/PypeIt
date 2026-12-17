@@ -682,6 +682,13 @@ class GTCOSIRISPlusSpectrograph(spectrograph.Spectrograph):
             return 3400.0, 6500.0
         if 'R1000B' in dispname:
             return 3500.0, 7750.0
+        if 'R1000R' in dispname:
+            # There is second-order light above ~9180 Angstrom.  At 9500
+            # Angstrom, it is 72% of the counts of a hot white dwarf, and 47% of
+            # those of an F subdwarf.  It cannot be predicted from the same
+            # spectrum, because it comes from 4790-5080 Angstrom, which is not
+            # on the detector.
+            return 0.0, 9100.0
         # Use the full spectrum
         return 0.0, np.inf
 

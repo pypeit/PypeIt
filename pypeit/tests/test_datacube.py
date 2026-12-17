@@ -1962,7 +1962,7 @@ def test_load_data_second_order(tmp_path, monkeypatch, caplog, dispname, onset):
 
 
 @pytest.mark.parametrize('instrument, expected', [
-    ('keck_kcwi', 'has not been measured'), ('gtc_maat', 'do not include the wavelengths')
+    ('keck_kcwi', 'There is no correction'), ('gtc_maat', 'do not include the wavelengths')
 ])
 def test_load_data_no_second_order(tmp_path, monkeypatch, caplog, instrument, expected):
     """If the second-order light cannot be subtracted, there must be a warning,

@@ -215,6 +215,18 @@ R1000B:
   uncertainty is 2--10% below 3450 Angstrom and above 9300 Angstrom, and it can
   be larger for faint standard stars.
 
+**Other grisms.**  There is no correction for R500B, R300R, R500R and R1000R.  The
+contaminated wavelengths of the standard star are not used, so these wavelengths
+are masked in flux calibrated datacubes, and the flux is 0 in flux calibrated
+spectra.  With R1000R, the second-order light starts at 9180 Angstrom, and it is
+47% (SP0946+139) to 72% (SP0644+375) of the counts at 9500 Angstrom.  It cannot
+be predicted from the same data, because it comes from 4790--5080 Angstrom, which
+is not on the detector.  To use these wavelengths anyway, set the
+``trim_std_pixs`` parameter of ``pypeit_sensfunc`` (see :ref:`sensfuncpar`), which
+replaces the wavelength range of the grism.  The fluxes will then be wrong,
+because the second-order light of both the standard star and the target is
+included.
+
 **Science targets (MAAT).**  By default, the second-order light of your targets
 is **not** subtracted.  Their fluxes are then too high at the contaminated
 wavelengths: for R300B at 7000--9200 Angstrom, by 12--60% for a hot white dwarf
