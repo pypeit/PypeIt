@@ -2675,6 +2675,121 @@ class Spectrograph:
 
         return wave_out, counts_out, counts_ivar_out, gpm_out, log10_blaze_function_out
 
+    def warnings_coadd_datacube(
+        self, dispname, cube_range, data_range, voxel_size, sens_range=None, line_range=None
+    ):
+        """
+        Check the datacubes made by ``pypeit_coadd_datacube``, and list
+        anything that the user should be aware of.
+
+        The checks performed here are common to all spectrographs: the range of
+        the datacube is compared to the range of the data, of the sensitivity
+        function, and of the arc lines used for the wavelength solution.
+        Overload this method to add checks that are specific to a spectrograph.
+
+        Parameters
+        ----------
+        dispname : :obj:`str`
+            Name of the disperser
+        cube_range : :obj:`dict`
+            The minimum and maximum of the ``wave`` (Angstrom), ``ra`` and
+            ``dec`` (degrees) of the datacube.  Any of these can be missing;
+            e.g., datacubes at the native sampling always include the full
+            field of view.
+        data_range : :obj:`dict`
+            The same as ``cube_range``, for all of the data.
+        voxel_size : :obj:`dict`
+            The size of the voxels in each dimension, with the same keys and
+            units as ``cube_range``.
+        sens_range : :obj:`dict`, optional
+            The minimum and maximum wavelength (Angstrom) of each sensitivity
+            function; the keys are the names of the files.  If None, the
+            datacubes are not flux calibrated.
+        line_range : :obj:`tuple`, optional
+            The minimum and maximum wavelength (Angstrom) of the arc lines used
+            for the wavelength solution.  If None, this is not known.
+
+        Returns
+        -------
+        messages : :obj:`list`
+            The warnings (:obj:`str`).  An empty list if there are none.
+        """
+        messages = []
+
+        # Field of view
+        for key, name in [('ra', 'RA'), ('dec', 'Dec')]:
+            if key not in cube_range:
+                continue
+            (cube_min, cube_max), (data_min, data_max) = cube_range[key], data_range[key]
+            tol = 2 * voxel_size[key]
+            # Convert to arcsec on the sky
+            scale = 3600.0
+            if key == 'ra':
+                scale *= np.cos(np.radians(np.mean(data_range['dec'])))
+            beyond = max(data_min - cube_min, cube_max - data_max)
+            if beyond > tol:
+                messages += [
+                    f'The {name} range of the datacube ({cube_min:.6f} to {cube_max:.6f} deg) is '
+                    f'larger than that of the data ({data_min:.6f} to {data_max:.6f} deg), by up '
+                    f'to {beyond * scale:.1f} arcsec.  The voxels without data are masked.'
+                ]
+            missing = max(cube_min - data_min, data_max - cube_max)
+            if missing > tol:
+                messages += [
+                    f'The {name} range of the datacube ({cube_min:.6f} to {cube_max:.6f} deg) is '
+                    f'smaller than that of the data ({data_min:.6f} to {data_max:.6f} deg).  Up '
+                    f'to {missing * scale:.1f} arcsec of the data are not in the datacube.'
+                ]
+
+        if 'wave' not in cube_range:
+            return messages
+
+        # Wavelengths without data
+        (cube_min, cube_max), (data_min, data_max) = cube_range['wave'], data_range['wave']
+        if max(data_min - cube_min, cube_max - data_max) > 0.05 * (data_max - data_min):
+            messages += [
+                f'The wavelength range of the datacube ({cube_min:.1f}-{cube_max:.1f} Angstrom) '
+                f'is larger than that of the data ({data_min:.1f}-{data_max:.1f} Angstrom).  The '
+                'voxels without data are masked.'
+            ]
+
+        wave_min, wave_max = max(cube_min, data_min), min(cube_max, data_max)
+        if wave_min >= wave_max:
+            # There are no data in the datacube
+            return messages
+
+        # Wavelengths that cannot be flux calibrated
+        if sens_range is not None:
+            tol = 2 * voxel_size['wave']
+            for name, (sens_min, sens_max) in sens_range.items():
+                if sens_min <= wave_min + tol and sens_max >= wave_max - tol:
+                    continue
+                used = max(min(sens_max, wave_max) - max(sens_min, wave_min), 0.0)
+                messages += [
+                    f'Only {sens_min:.1f}-{sens_max:.1f} Angstrom can be flux calibrated with the '
+                    f'sensitivity function {name}, but the datacube covers {wave_min:.1f}-'
+                    f'{wave_max:.1f} Angstrom.  The other voxels '
+                    f'({100 * (1 - used / (wave_max - wave_min)):.0f}% of the wavelength range) '
+                    'are MASKED.'
+                ]
+            wave_min = max(wave_min, min(rng[0] for rng in sens_range.values()))
+            wave_max = min(wave_max, max(rng[1] for rng in sens_range.values()))
+
+        # Wavelengths far beyond the arc lines (ignoring the masked voxels): more
+        # than 20% of the range of these lines.  Most datacubes extend a little
+        # beyond the arc lines, which is not a concern.
+        if line_range is not None:
+            line_min, line_max = line_range
+            if max(line_min - wave_min, wave_max - line_max) > 0.2 * (line_max - line_min):
+                messages += [
+                    'The wavelength solution is based on arc lines between '
+                    f'{line_min:.1f} and {line_max:.1f} Angstrom, but the datacube covers '
+                    f'{wave_min:.1f}-{wave_max:.1f} Angstrom.  The wavelengths far beyond the arc '
+                    'lines are extrapolated, and may not be reliable.'
+                ]
+
+        return messages
+
     def calc_pattern_freq(self, frame, rawdatasec_img, oscansec_img, hdu):
         """
         Calculate the pattern frequency using the overscan region that covers

@@ -700,6 +700,9 @@ class GNIRSIFUSpectrograph(GeminiGNIRSSpectrograph):
 
         # Flux calibration parameters
         par['sensfunc']['UVIS']['extinct_correct'] = False  # This must be False - the extinction correction is performed when making the datacube
+        # Use the boxcar extraction for the sensitivity function: the optimal
+        # extraction of a datacube misses the light in the wings of the standard
+        par['sensfunc']['extr'] = 'BOX'
 
         return par
 

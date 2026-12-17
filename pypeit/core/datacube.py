@@ -2182,7 +2182,9 @@ def wcs_bounds(raImg, decImg, waveImg, slitid_img_gpm, ra_offsets=None, dec_offs
                ra_min=None, ra_max=None, dec_min=None, dec_max=None, wave_min=None, wave_max=None):
     """
     Calculate the bounds of the WCS and the expected edges of the voxels, based
-    on user-specified parameters or the extremities of the data. 
+    on user-specified parameters or the extremities of the data.  Each limit is
+    treated separately: those that are not specified by the user (None) are set
+    by the data.
 
     Parameters
     ----------
@@ -2239,41 +2241,32 @@ def wcs_bounds(raImg, decImg, waveImg, slitid_img_gpm, ra_offsets=None, dec_offs
     # Check the inputs
     _raImg, _decImg, _waveImg, _slitid_img_gpm, _ra_offsets, _dec_offsets = \
         check_inputs([raImg, decImg, waveImg, slitid_img_gpm, ra_offsets, dec_offsets])
-    numframes = len(_raImg)
-
-    # Loop over the frames and get the bounds - start by setting the default values
-    _ra_min, _ra_max = ra_min, ra_max
-    _dec_min, _dec_max = dec_min, dec_max
-    _wave_min, _wave_max = wave_min, wave_max
-    for fr in range(numframes):
-        # Only do calculations if the min/max inputs are not specified
-        # Get the RA, Dec, and wavelength of the pixels on the slit
-        if ra_min is None or ra_max is None:
-            this_ra = _raImg[fr][_slitid_img_gpm[fr] > 0]
-            tmp_min = np.min(this_ra) - _ra_offsets[fr]
-            tmp_max = np.max(this_ra) - _ra_offsets[fr]
-            if fr == 0 or tmp_min < _ra_min:
-                _ra_min = tmp_min
-            if fr == 0 or tmp_max > _ra_max:
-                _ra_max = tmp_max
-        if dec_min is None or dec_max is None:
-            this_dec = _decImg[fr][_slitid_img_gpm[fr] > 0]
-            tmp_min = np.min(this_dec) - _dec_offsets[fr]
-            tmp_max = np.max(this_dec) - _dec_offsets[fr]
-            if fr == 0 or tmp_min < _dec_min:
-                _dec_min = tmp_min
-            if fr == 0 or tmp_max > _dec_max:
-                _dec_max = tmp_max
-        if wave_min is None or wave_max is None:
-            this_wave = _waveImg[fr][_slitid_img_gpm[fr] > 0]
-            tmp_min = np.min(this_wave)
-            tmp_max = np.max(this_wave)
-            if fr == 0 or tmp_min < _wave_min:
-                _wave_min = tmp_min
-            if fr == 0 or tmp_max > _wave_max:
-                _wave_max = tmp_max
-    # Return the bounds
-    return _ra_min, _ra_max, _dec_min, _dec_max, _wave_min, _wave_max
+    # Each limit that is not set by the user is set by the pixels on the slits
+    bounds = []
+    for name, imgs, offsets, user_min, user_max in [
+        ('RA', _raImg, _ra_offsets, ra_min, ra_max),
+        ('Dec', _decImg, _dec_offsets, dec_min, dec_max),
+        ('wavelength', _waveImg, [0.0]*len(_waveImg), wave_min, wave_max)
+    ]:
+        this_min, this_max = user_min, user_max
+        if user_min is None:
+            this_min = min(
+                np.min(img[gpm > 0]) - offset
+                for img, gpm, offset in zip(imgs, _slitid_img_gpm, offsets)
+            )
+        if user_max is None:
+            this_max = max(
+                np.max(img[gpm > 0]) - offset
+                for img, gpm, offset in zip(imgs, _slitid_img_gpm, offsets)
+            )
+        if this_min >= this_max:
+            raise PypeItError(
+                f'The minimum {name} of the datacube ({this_min}) must be less than the maximum '
+                f'({this_max}).  Check the limits set by the user, and that they include some of '
+                'the data (and of the white light range, if the frames are aligned or weighted).'
+            )
+        bounds += [this_min, this_max]
+    return tuple(bounds)
 
 
 def create_wcs(raImg, decImg, waveImg, slitid_img_gpm, dspat, dwave,
@@ -2355,12 +2348,17 @@ def create_wcs(raImg, decImg, waveImg, slitid_img_gpm, dspat, dwave,
     numwav = int(np.ceil((_wave_max - _wave_min) / dwave))
 
     # If a white light WCS is being generated, make sure there's only 1 wavelength bin
+    wave0 = _wave_min
     if collapse:
         dwave = _wave_max - _wave_min
         numwav = 1
+        # The WCS puts the center of the first bin at wave0 + dwave (see
+        # generate_WCS).  Center the bin on the wavelength range; otherwise,
+        # half of the range is not included in the white light image.
+        wave0 = _wave_min - 0.5*dwave
 
     # Generate a master WCS to register all frames
-    coord_min = [_ra_min, _dec_min, _wave_min]
+    coord_min = [_ra_min, _dec_min, wave0]
     coord_dlt = [-dspat, dspat, dwave]
 
     # If a reference image is being used and a white light image is requested (collapse=True) update the celestial parts
@@ -2396,6 +2394,42 @@ def create_wcs(raImg, decImg, waveImg, slitid_img_gpm, dspat, dwave,
     spec_bins = np.arange(1 + numwav) - 0.5
     voxedges = (spec_bins, ybins, xbins)
     return cubewcs, voxedges, reference_image
+
+
+def cube_extent(cubewcs, voxedges):
+    """
+    Get the range of coordinates covered by a datacube.
+
+    Parameters
+    ----------
+    cubewcs : :class:`astropy.wcs.WCS`
+        WCS of the datacube; see :func:`create_wcs`
+    voxedges : :obj:`tuple`
+        Edges of the voxels in each dimension (wavelength, Dec, RA); see
+        :func:`create_wcs`
+
+    Returns
+    -------
+    cube_range : :obj:`dict`
+        The minimum and maximum ``ra`` and ``dec`` (degrees) and ``wave``
+        (Angstrom) of the datacube.
+    voxel_size : :obj:`dict`
+        The size of the voxels, with the same keys and units.
+    """
+    # Coordinates of the corners
+    spec_bins, ybins, xbins = voxedges
+    corners = np.array([
+        [x, y, z] for x in xbins[[0, -1]] for y in ybins[[0, -1]] for z in spec_bins[[0, -1]]
+    ])
+    world = cubewcs.wcs_pix2world(corners, 0)
+    world[:, 2] *= (1.0 * cubewcs.spectral.wcs.cunit[0]).to(units.Angstrom).value
+    # The field of view can include RA=0
+    world[:, 0] = world[0, 0] + (world[:, 0] - world[0, 0] + 180.0) % 360.0 - 180.0
+    cube_range, voxel_size = {}, {}
+    for i, (key, bins) in enumerate([('ra', xbins), ('dec', ybins), ('wave', spec_bins)]):
+        cube_range[key] = (np.min(world[:, i]), np.max(world[:, i]))
+        voxel_size[key] = (cube_range[key][1] - cube_range[key][0]) / (bins.size - 1)
+    return cube_range, voxel_size
 
 
 def generate_WCS(crval, cdelt, numra, equinox=2000.0, name="PYP_SPEC"):

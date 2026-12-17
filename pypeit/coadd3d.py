@@ -686,6 +686,9 @@ class CoAdd3D:
         self.ifu_ra, self.ifu_dec = np.array([]), np.array([])
         # - Others
         self.all_sci, self.all_ivar, self.all_wave, self.all_slitid, self.all_wghts = [], [], [], [], []
+        # - The same as all_slitid, but including the pixels outside the range
+        #   of the sensitivity function
+        self.all_slitid_range = []
         self.all_tilts, self.all_slits, self.all_align, self.all_header = [], [], [], []
         self.all_wcs, self.all_ra, self.all_dec, self.all_deltapix, self.all_dar = [], [], [], [], []
         # - The spatial flexure of each frame (None if no spatial flexure)
@@ -693,6 +696,11 @@ class CoAdd3D:
         # - Use the initial (instead of tweaked) slit edges?  This must be the
         #   same for all steps of the datacube construction.
         self.initial_slits = False
+        # - The wavelength range of each sensitivity function, and of the arc
+        #   lines used for the wavelength solution of each frame
+        self.sens_range, self.line_range = {}, []
+        # - The range of the datacube, and the size of its voxels
+        self.cube_range, self.voxel_size = {}, {}
         # - Weights to use when combining cubes
         self.weights = np.ones(self.numfiles)
 
@@ -1533,6 +1541,7 @@ class SlicerIFUCoAdd3D(CoAdd3D):
         * self.all_ivar
         * self.all_wave
         * self.all_slitid
+        * self.all_slitid_range
         * self.all_wghts
         * self.all_tilts
         * self.all_slits
@@ -1597,6 +1606,7 @@ class SlicerIFUCoAdd3D(CoAdd3D):
             ivar = ivar / relScale ** 2
             waveimg = spec2DObj.waveimg
             bpmmask = spec2DObj.bpmmask
+            self.line_range.append(arc_line_range(spec2DObj.wavesol))
 
             # Mask the edges of the spectrum where the sky model is bad
             sky_is_good = datacube.make_good_skymask(slitid_img, spec2DObj.tilts)
@@ -1789,6 +1799,7 @@ class SlicerIFUCoAdd3D(CoAdd3D):
             # calibration will not be applied, the sens_factor needs to be
             # scaled by the exposure time and the wavelength sampling
             sens_sort = 1.0/(exptime * dwav_sort)  # If no sensitivity function is provided
+            no_sens_sort = np.zeros(wave_sort.size, dtype=bool)
             if self.fluxcal:
                 log.info("Calculating the sensitivity function")
                 # Load the sensitivity function
@@ -1810,6 +1821,27 @@ class SlicerIFUCoAdd3D(CoAdd3D):
                     wave_sort, sens.wave[:, 0], sens.zeropoint[:, 0], exptime,
                     delta_wave=dwav_sort, atmext=atmext,
                     airmass=ext_airmass, extrap_sens=self.par['fluxcalib']['extrap_sens']
+                )
+                # Pixels outside the wavelength range of the sensitivity
+                # function cannot be flux calibrated (the factor is zero)
+                no_sens_sort = np.logical_not(sens_sort > 0.0)
+                sens_sort[no_sens_sort] = 1.0  # Avoids a division by zero; masked below
+                if np.all(no_sens_sort):
+                    raise PypeItError(
+                        f'The wavelength range of {fil} does not overlap with that of the '
+                        f'sensitivity function, {self.sensfile[ff]}.'
+                    )
+                # The user is warned about these pixels at the end; see
+                # report_warnings
+                sens_wave = wave_sort[np.logical_not(no_sens_sort)]
+                log.info(
+                    f'The data cover {wave_sort[0]:.1f}-{wave_sort[-1]:.1f} Angstrom.  The range '
+                    f'that can be flux calibrated is {sens_wave[0]:.1f}-{sens_wave[-1]:.1f} '
+                    'Angstrom.'
+                )
+                valid = sens.wave[:, 0] > 0.0
+                self.sens_range[Path(self.sensfile[ff]).name] = (
+                    np.min(sens.wave[valid, 0]), np.max(sens.wave[valid, 0])
                 )
 
             # Convert the flux units to counts/s, and correct for the relative
@@ -1835,6 +1867,12 @@ class SlicerIFUCoAdd3D(CoAdd3D):
             sciImg[onslit_gpm] /= scl_units
             ivar[onslit_gpm] *= scl_units ** 2
 
+            # Image of the pixels that cannot be flux calibrated
+            no_sens = np.zeros(onslit_gpm.shape, dtype=bool)
+            no_sens[onslit_gpm] = no_sens_sort[resrt]
+            sciImg[no_sens] = 0.0
+            ivar[no_sens] = 0.0
+
             # Calculate the weights relative to the zeroth cube
             # TODO: Weights are always uniform now, right?  Doesn't this mess up
             # the selection of the reference image when using a
@@ -1843,7 +1881,10 @@ class SlicerIFUCoAdd3D(CoAdd3D):
             wghts = self.weights[ff] * np.ones(sciImg.shape)
 
             # Get the slit image and then unset pixels in the slit image that are bad
-            slitid_img_gpm = slitid_img * onslit_gpm.astype(int)
+            # NOTE: The pixels that cannot be flux calibrated are kept to set the
+            # range of the datacube, so that their voxels are included (but masked).
+            self.all_slitid_range.append(slitid_img * onslit_gpm.astype(int))
+            slitid_img_gpm = slitid_img * (onslit_gpm & np.logical_not(no_sens)).astype(int)
 
             # Store the information if we are combining multiple frames
             self.all_sci.append(sciImg.copy())
@@ -2149,13 +2190,16 @@ class SlicerIFUCoAdd3D(CoAdd3D):
 
         # Generate the WCS, and the voxel edges
         cube_wcs, vox_edges, _ = \
-            datacube.create_wcs(self.all_ra, self.all_dec, self.all_wave, self.all_slitid, self._dspat, self._dwv,
+            datacube.create_wcs(self.all_ra, self.all_dec, self.all_wave, self.all_slitid_range,
+                                self._dspat, self._dwv,
                                 ra_offsets=self.ra_offsets, dec_offsets=self.dec_offsets,
                                 ra_min=self.cubepar['ra_min'], ra_max=self.cubepar['ra_max'],
                                 dec_min=self.cubepar['dec_min'], dec_max=self.cubepar['dec_max'],
                                 wave_min=self.cubepar['wave_min'], wave_max=self.cubepar['wave_max'],
                                 reference=self.cubepar['reference_image'], collapse=False, equinox=2000.0,
                                 specname=self.specname)
+
+        self.cube_range, self.voxel_size = datacube.cube_extent(cube_wcs, vox_edges)
 
         wl_wvrng = datacube.get_whitelight_range(np.max(self.mnmx_wv[:, :, 0]),
                                                  np.min(self.mnmx_wv[:, :, 1]),
@@ -2344,12 +2388,93 @@ class SlicerIFUCoAdd3D(CoAdd3D):
         if self._save_separate or self.combine:
             self.make_datacubes()
 
+        # Finally, let the user know about anything they should be aware of
+        self.report_warnings()
+
+    def report_warnings(self):
+        """
+        Check the datacubes, and print a list of warnings.
+
+        The checks are performed by the spectrograph; see
+        :func:`~pypeit.spectrographs.spectrograph.Spectrograph.warnings_coadd_datacube`.
+
+        Returns
+        -------
+        messages : :obj:`list`
+            The warnings (:obj:`str`).  An empty list if there are none.
+        """
+        data_range = dict(zip(['ra', 'dec', 'wave'], np.reshape(
+            datacube.wcs_bounds(
+                self.all_ra, self.all_dec, self.all_wave, self.all_slitid_range,
+                ra_offsets=self.ra_offsets, dec_offsets=self.dec_offsets
+            ), (3, 2)
+        )))
+        cube_range, voxel_size = dict(self.cube_range), self.voxel_size
+        if 'ra' in cube_range:
+            # Make sure the RA of the datacube and the data are in the same turn
+            turn = 360.0 * np.round((np.mean(data_range['ra']) - np.mean(cube_range['ra'])) / 360.0)
+            cube_range['ra'] = tuple(ra + turn for ra in cube_range['ra'])
+        if len(cube_range) == 0:
+            # There are only datacubes at the native sampling, which include
+            # the full field of view
+            wave_min = self.cubepar['wave_min']
+            cube_range = {
+                'wave': (data_range['wave'][0] if wave_min is None else wave_min,
+                         data_range['wave'][1])
+            }
+            voxel_size = {'wave': np.max(self._specscale)}
+        # The range of arc lines that is common to all frames
+        line_range = [rng for rng in self.line_range if rng is not None]
+        line_range = None if len(line_range) == 0 else (
+            max(rng[0] for rng in line_range), min(rng[1] for rng in line_range)
+        )
+        messages = self.spectrograph.warnings_coadd_datacube(
+            self.spectrograph.get_meta_value([self.all_header[0]], 'dispname'), cube_range,
+            data_range, voxel_size, sens_range=self.sens_range if self.fluxcal else None,
+            line_range=line_range
+        )
+        if len(messages) > 0:
+            log.info(f'Datacubes complete.  Please check these {len(messages)} warning(s):')
+        for i, message in enumerate(messages):
+            log.warning(f'({i+1}/{len(messages)}) {message}')
+        return messages
+
 
 SKY_FRAME_IGNORED_BITS = ['MINCOUNTS', 'EXTRACT']
 """
 The bits of the bad-pixel mask of a dedicated sky frame that are not
 propagated to the science frame (see :func:`sky_frame_bpm`).
 """
+
+
+def arc_line_range(wavesol):
+    """
+    Find the wavelength range of the arc lines used for the wavelength
+    solutions of a frame.
+
+    Parameters
+    ----------
+    wavesol : :class:`astropy.table.Table`
+        Diagnostics of the wavelength solutions of all slits (see
+        :func:`~pypeit.wavecalib.WaveCalib.wave_diagnostics`).  Can be None.
+
+    Returns
+    -------
+    line_range : :obj:`tuple`
+        The minimum and maximum wavelength, in Angstrom, covered by the arc
+        lines of all slits with a wavelength solution.  None if this is not
+        known.
+    """
+    if wavesol is None or 'IDs_Wave_range' not in wavesol.colnames:
+        return None
+    ranges = np.array([
+        [float(wave) for wave in str(rng).split(' - ')] for rng in wavesol['IDs_Wave_range']
+    ])
+    # The range is zero if there is no wavelength solution
+    ranges = ranges[ranges[:, 1] > ranges[:, 0]]
+    if len(ranges) == 0:
+        return None
+    return np.max(ranges[:, 0]), np.min(ranges[:, 1])
 
 
 def sky_frame_bpm(spec2DObj_sky):

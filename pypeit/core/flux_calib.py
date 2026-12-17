@@ -258,10 +258,11 @@ def get_sensfunc_factor(wave, wave_zp, zeropoint, exptime, tellmodel=None, delta
         if extrap_sens:
             zeropoint_obs[wave_mask] \
                     = interpolate.interp1d(wave_zp, zeropoint, bounds_error=False)(wave[wave_mask])
-            log.warning("Your data extends beyond the bounds of your sensfunc. You should be "
-                      "adjusting the par['sensfunc']['extrap_blu'] and/or "
-                      "par['sensfunc']['extrap_red'] to extrapolate further and recreate your "
-                      "sensfunc. But we are extrapolating per your direction. Good luck!")
+            log.warning("Your data extends beyond the bounds of your sensfunc. The flux is set to "
+                        "zero outside these bounds. To flux calibrate all of your data, adjust "
+                        "the par['sensfunc']['extrap_blu'] and/or "
+                        "par['sensfunc']['extrap_red'] to extrapolate further and recreate your "
+                        "sensfunc.")
         else:
             raise PypeItError(
                 "Your data extends beyond the bounds of your sensfunc.\nAdjust the "

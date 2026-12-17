@@ -229,6 +229,8 @@ There are several recommended steps of the coadd3d process that can be run separ
 
         pypeit_sensfunc spec1d_StandardStarName.fits -o sens_StandardStarName.fits
 
+    By default, the sensitivity function is made from the boxcar spectrum of the standard star, so the
+    aperture used in the previous step should contain all of its light; see :ref:`coadd3d_fluxing`.
     For further details, see :ref:`sensitivity_function`.
 
 #. Step 4 - Generate a datacube of the science exposures. This is done by running the following command:
@@ -352,6 +354,24 @@ the name of the sensitivity function in your ``coadd3d`` file as follows:
         [[cube]]
             sensfile = my_sensfunc.fits
 
+For all ``SlicerIFU`` spectrographs, the sensitivity function is made from the boxcar
+spectrum of the standard star by default. The optimal extraction uses a Gaussian profile,
+which misses the light in the wings of the star, and the fluxes of the science datacube
+would be too high by the same factor. Make sure that the boxcar aperture contains all of the
+light of the standard star. Its radius (in arcseconds) can be set in the ``.extract`` file, or
+with the ``--boxcar_radius`` option of ``pypeit_extract_datacube``; by default, it is 4 times
+the standard deviation of a Gaussian fit to the star. To use the optimal extraction instead,
+call ``pypeit_sensfunc`` with ``--extr OPT``.
+
+The sensitivity function can cover a smaller wavelength range than the data. For example, for
+some gratings, PypeIt does not use the part of the standard star spectrum that can be
+contaminated by second-order light (GTC/MAAT with the R300B grism: only 3400--6500 Angstrom
+are used). The range can be extended by extrapolation, with ``extrap_blu`` and
+``extrap_red`` (see :ref:`sensfuncpar`). Outside this range, the data cannot be flux
+calibrated. If ``extrap_sens = True`` in the ``[fluxcalib]`` block (the default for
+GTC/MAAT), a warning gives the wavelength range that can be calibrated, and all other voxels
+are masked in the datacube (the ``BPM`` extension is 1, and the flux is 0). If
+``extrap_sens = False``, an error is raised instead.
 
 The flux calibration also corrects each science frame for atmospheric extinction
 (see :ref:`extinction_correction`). The correction depends on the algorithm of the

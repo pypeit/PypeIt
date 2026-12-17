@@ -16,6 +16,7 @@ from astropy import units, wcs
 from pypeit import log
 from pypeit import PypeItError
 from pypeit import telescopes
+from pypeit import utils
 from pypeit.core import parse
 from pypeit.core import framematch
 from pypeit.core import meta
@@ -528,6 +529,33 @@ class GTCOSIRISPlusSpectrograph(spectrograph.Spectrograph):
 
         return bpm_img
 
+    def standard_wave_limits(self, dispname):
+        """
+        The wavelength range of the standard star spectrum that is used to make
+        the sensitivity function.  Outside this range, the spectrum is (or can
+        be) contaminated by light of another order.
+
+        Parameters
+        ----------
+        dispname : :obj:`str`
+            Name of the grism
+
+        Returns
+        -------
+        wave_blue : :obj:`float`
+            Wavelength below which the spectrum is not used (Angstrom)
+        wave_red : :obj:`float`
+            Wavelength above which the spectrum is not used (Angstrom)
+        """
+        if 'R300R' in dispname or 'R500R' in dispname:
+            return 4800.0, 9300.0
+        if 'R300B' in dispname or 'R500B' in dispname:
+            return 3400.0, 6500.0
+        if 'R1000B' in dispname:
+            return 3500.0, 6300.0
+        # Use the full spectrum
+        return 0.0, np.inf
+
     def tweak_standard(self, wave_in, counts_in, counts_ivar_in, gpm_in, meta_table, trim_std_pixs=None,
                        log10_blaze_function=None, debug=False):
         """
@@ -578,25 +606,7 @@ class GTCOSIRISPlusSpectrograph(spectrograph.Spectrograph):
                                           trim_std_pixs=trim_std_pixs, log10_blaze_function=log10_blaze_function)
 
         # Could check the wavelenghts here to do something more robust to header/meta data issues
-        if 'R300R' in meta_table['DISPNAME']:
-            wave_blue = 4800.0  # blue wavelength below which there is contamination
-            wave_red = 9300.0  # red wavelength above which the spectrum is contaminated
-        elif 'R500R' in meta_table['DISPNAME']:
-            wave_blue = 4800.0  # blue wavelength below which there is contamination
-            wave_red = 9300.0  # red wavelength above which the spectrum is contaminated
-        elif 'R300B' in meta_table['DISPNAME']:
-            wave_blue = 3400.0  # blue wavelength below which there is contamination
-            wave_red = 6500.0  # red wavelength above which the spectrum is contaminated
-        elif 'R500B' in meta_table['DISPNAME']:
-            wave_blue = 3400.0  # blue wavelength below which there is contamination
-            wave_red = 6500.0  # red wavelength above which the spectrum is contaminated
-        elif 'R1000B' in meta_table['DISPNAME']:
-            wave_blue = 3500.0  # blue wavelength below which there is contamination
-            wave_red = 6300.0  # red wavelength above which the spectrum is contaminated
-        else:
-            # keep everything the same
-            wave_blue = 0.0
-            wave_red = np.inf
+        wave_blue, wave_red = self.standard_wave_limits(meta_table['DISPNAME'])
 
         second_order_region = (wave_in < wave_blue) | (wave_in > wave_red)
         wave = wave_in.copy()
@@ -778,8 +788,365 @@ class GTCMAATSpectrograph(GTCOSIRISPlusSpectrograph):
 
         # Flux calibration parameters
         par['sensfunc']['UVIS']['extinct_correct'] = False  # This must be False - the extinction correction is performed when making the datacube
+        # Use the boxcar extraction for the sensitivity function: the optimal
+        # extraction of a datacube misses the light in the wings of the standard
+        par['sensfunc']['extr'] = 'BOX'
 
         return par
+
+    def config_specific_par(
+        self, inp:str|list|Path|fits.Header|Table, inp_par:parset.ParSet|None=None
+    ) -> parset.ParSet:
+        """
+        Modify the PypeIt parameters to hard-wired values used for
+        specific instrument configurations.
+
+        Parameters
+        ----------
+        inp : :obj:`str`, :obj:`list`, :class:`pathlib.Path`, :class:`astropy.io.fits.Header`, :class:`astropy.table.Table`
+            Input filename, a header, or a list of headers.  Or a row from the
+            metadata table.
+        inp_par : :class:`~pypeit.par.parset.ParSet`, optional
+            Parameter set used for the full run of PypeIt.  If None, use
+            :func:`default_pypeit_par`.
+
+        Returns
+        -------
+        par : :class:`~pypeit.par.parset.ParSet`
+            The PypeIt parameter set adjusted for configuration specific
+            parameter values.
+        """
+        par = super().config_specific_par(inp, inp_par=inp_par)
+        if self.get_meta_value(inp, 'dispname') == 'R300B':
+            # The sensitivity function covers 3400-9400 Angstrom, instead of
+            # 3400-6500 Angstrom for OSIRIS+ (see standard_wave_limits), so it
+            # needs a higher order for the same quality at the blue end.
+            par['sensfunc']['polyorder'] = 18
+        return par
+
+    def second_order_onset(self, dispname):
+        """
+        The wavelength above which the first-order spectrum can be contaminated
+        by second-order light.
+
+        Parameters
+        ----------
+        dispname : :obj:`str`
+            Name of the grism
+
+        Returns
+        -------
+        onset : :obj:`float`
+            Wavelength in Angstrom, or None if no second-order light is known
+            for this grism.
+        """
+        if 'R1000R' in dispname:
+            # The sensitivity function uses the full range of this grism, but
+            # it has no order-sorting filter: 5--10 percent of the light of a
+            # hot star is second-order light at 6500--8000 Angstrom.
+            return 6400.0
+        onset = super().standard_wave_limits(dispname)[1]
+        return onset if np.isfinite(onset) else None
+
+    def second_order_ratio(self, dispname, wave):
+        r"""
+        The second-order light of a grism, relative to its first-order light.
+
+        Light with a wavelength :math:`\lambda_2` is also diffracted in second
+        order, where it falls on the first-order light with a wavelength
+        :math:`\lambda_1`.  If :math:`C(\lambda)` are the first-order counts
+        per Angstrom, the second-order counts per Angstrom at
+        :math:`\lambda_1` are :math:`f(\lambda_1) C(\lambda_2)`, where
+        :math:`f` is the ratio returned by this function.  Both orders come
+        from the same photons, so that this ratio does not depend on the
+        target or the atmosphere.
+
+        For the R300B grism, this was measured with data taken on 2026-12-03:
+
+            - The wavelengths are those of the second-order images of the Hg
+              lines at 3651, 4048 and 4360 Angstrom in the arc frame, which are
+              at 7107, 7934 and 8577 Angstrom (the same in all slices to better
+              than 1 Angstrom).  Because of the dispersion of the glass of the
+              grism, these are 140--195 Angstrom smaller than
+              :math:`2\lambda_2`.
+            - The ratio of the counts in second and first order is 0.98, 0.29
+              and 0.12 for these lines.  The wavelength dependence between and
+              beyond these lines is from the second-order images of the Balmer
+              lines of a hot white dwarf (SP0644+375).
+
+        With this ratio, the response measured with SP0644+375 and with a
+        redder star (SP0946+139) agree to 1--6 percent at 6600--9400 Angstrom;
+        without the correction, they differ by up to 58 percent.
+
+        Parameters
+        ----------
+        dispname : :obj:`str`
+            Name of the grism
+        wave : :obj:`numpy.ndarray`
+            First-order wavelengths, :math:`\lambda_1`, in Angstrom
+
+        Returns
+        -------
+        wave2 : :obj:`numpy.ndarray`
+            Wavelength, :math:`\lambda_2`, of the second-order light that falls
+            on each first-order wavelength.  None if the second-order light of
+            this grism has not been measured.
+        ratio : :obj:`numpy.ndarray`
+            The ratio, :math:`f`, defined above.  None if the second-order
+            light of this grism has not been measured.
+        """
+        if 'R300B' not in dispname:
+            return None, None
+        x = (wave - 8000.0) / 1000.0
+        wave2 = 4079.25 + 482.90 * x + 3.667 * x**2
+        dwave2 = (482.90 + 2 * 3.667 * x) / 1000.0
+        # Ratio of the counts in second and first order, at wave2
+        y = (wave2 - 4000.0) / 500.0
+        return wave2, np.exp(-1.092 - 1.457 * y + 0.125 * y**2) * dwave2
+
+    def standard_wave_limits(self, dispname):
+        """
+        The wavelength range of the standard star spectrum that is used to make
+        the sensitivity function.
+
+        This is the same as for OSIRIS+, except for the grisms with a
+        correction for second-order light (see :func:`second_order_ratio`).
+
+        Parameters
+        ----------
+        dispname : :obj:`str`
+            Name of the grism
+
+        Returns
+        -------
+        wave_blue : :obj:`float`
+            Wavelength below which the spectrum is not used (Angstrom)
+        wave_red : :obj:`float`
+            Wavelength above which the spectrum is not used (Angstrom)
+        """
+        wave_blue, wave_red = super().standard_wave_limits(dispname)
+        return (wave_blue, 9400.0) if 'R300B' in dispname else (wave_blue, wave_red)
+
+    def subtract_second_order(self, dispname, wave, counts, counts_ivar, gpm):
+        """
+        Subtract the second-order light from the spectrum of a point source.
+
+        The second-order light is predicted from the first-order light in the
+        blue part of the same spectrum; see :func:`second_order_ratio`.
+
+        Parameters
+        ----------
+        dispname : :obj:`str`
+            Name of the grism
+        wave : :obj:`numpy.ndarray`
+            Wavelengths in Angstrom, with shape (nspec,)
+        counts : :obj:`numpy.ndarray`
+            Counts in each spectral pixel, with shape (nspec,)
+        counts_ivar : :obj:`numpy.ndarray`
+            Inverse variance of the counts, with shape (nspec,)
+        gpm : :obj:`numpy.ndarray`
+            Good pixel mask, with shape (nspec,)
+
+        Returns
+        -------
+        counts_out : :obj:`numpy.ndarray`
+            Counts without the second-order light.  None if the second-order
+            light cannot be predicted, because it has not been measured for
+            this grism, or because the spectrum does not include the
+            wavelengths of the second-order light.
+        counts_ivar_out : :obj:`numpy.ndarray`
+            Inverse variance of ``counts_out``, or None.
+        """
+        contaminated = wave > self.second_order_onset(dispname)
+        wave2, ratio = self.second_order_ratio(dispname, wave[contaminated])
+        good = gpm & (wave > 0.0) & (counts_ivar > 0.0)
+        if wave2 is None or np.sum(good) < 2:
+            return None, None
+        counts_out, counts_ivar_out = counts.copy(), counts_ivar.copy()
+        if wave2.size == 0:
+            return counts_out, counts_ivar_out
+        if np.min(wave[good]) > np.min(wave2):
+            return None, None
+
+        # Counts per Angstrom of the light that arrives in second order
+        srt = np.argsort(wave[good], kind='stable')
+        _wave = wave[good][srt]
+        dwave = np.gradient(_wave)
+        # Width of the contaminated pixels relative to the pixels at wave2, so
+        # that the subtracted counts are the counts in each contaminated pixel
+        width = np.interp(wave[contaminated], _wave, dwave) / np.interp(wave2, _wave, dwave)
+        scale = ratio * width
+        counts_out[contaminated] -= scale * np.interp(wave2, _wave, counts[good][srt])
+        var2 = np.interp(wave2, _wave, utils.inverse(counts_ivar[good][srt]))
+        counts_ivar_out[contaminated] = utils.inverse(
+            utils.inverse(counts_ivar[contaminated]) + scale**2 * var2
+        )
+        return counts_out, counts_ivar_out
+
+    def tweak_standard(
+        self, wave_in, counts_in, counts_ivar_in, gpm_in, meta_table, trim_std_pixs=None,
+        log10_blaze_function=None, debug=False
+    ):
+        """
+        Tweak the spectrum of the standard star before the sensitivity function
+        is made.
+
+        If the second-order light of the grism has been measured, it is
+        subtracted from the spectrum (see :func:`subtract_second_order`), and
+        the sensitivity function also covers the contaminated wavelengths.
+        Otherwise, this is the same as for OSIRIS+: the contaminated
+        wavelengths are not used.
+
+        Parameters
+        ----------
+        wave_in : :obj:`numpy.ndarray`
+            Wavelengths of the standard star spectrum, with shape (nspec,) or
+            (nspec, nspectra)
+        counts_in : :obj:`numpy.ndarray`
+            Counts of the standard star; same shape as ``wave_in``
+        counts_ivar_in : :obj:`numpy.ndarray`
+            Inverse variance of the counts; same shape as ``wave_in``
+        gpm_in : :obj:`numpy.ndarray`
+            Good pixel mask; same shape as ``wave_in``
+        meta_table : :obj:`dict`
+            Metadata of the spectrum; see
+            :func:`~pypeit.specobjs.SpecObjs.unpack_object`.
+        trim_std_pixs : :obj:`list`, :obj:`tuple`, optional
+            The number of pixels to trim from the start and end of the
+            spectrum.  If provided, this replaces the wavelength range of the
+            grism.
+        log10_blaze_function : :obj:`numpy.ndarray`, optional
+            The blaze function; same shape as ``wave_in``
+        debug : :obj:`bool`, optional
+            Show a plot of the result
+
+        Returns
+        -------
+        wave_out, counts_out, counts_ivar_out, gpm_out : :obj:`numpy.ndarray`
+            The tweaked wavelengths, counts, inverse variance, and good pixel
+            mask; same shape as ``wave_in``
+        log10_blaze_function_out : :obj:`numpy.ndarray`
+            The tweaked blaze function, or None
+        """
+        dispname = meta_table['DISPNAME']
+        wave, counts = wave_in.copy(), counts_in.copy()
+        counts_ivar, gpm = counts_ivar_in.copy(), gpm_in.copy()
+
+        onset = self.second_order_onset(dispname)
+        if onset is not None and self.second_order_ratio(dispname, onset)[0] is not None:
+            for indx in np.ndindex(wave.shape[1:]):
+                # Select one spectrum
+                i = (slice(None),) + indx
+                red = wave[i] > onset
+                if not np.any(red):
+                    continue
+                new_counts, new_ivar = self.subtract_second_order(
+                    dispname, wave[i], counts[i], counts_ivar[i], gpm[i]
+                )
+                if new_counts is None:
+                    wave2 = self.second_order_ratio(dispname, onset)[0]
+                    log.warning(
+                        'The second-order light of the standard star cannot be corrected, because '
+                        'its spectrum does not cover the wavelengths of the light that arrives in '
+                        f'second order (from {wave2:.0f} Angstrom).  The spectrum above '
+                        f'{onset:.0f} Angstrom is '
+                        + ('not used for the sensitivity function.' if trim_std_pixs is None
+                           else 'contaminated.')
+                    )
+                    if trim_std_pixs is None:
+                        wave[i][red] = 0.0
+                        counts[i][red] = 0.0
+                        counts_ivar[i][red] = 0.0
+                        gpm[i][red] = False
+                    continue
+                use = red & gpm[i] & (wave[i] < self.standard_wave_limits(dispname)[1])
+                if np.any(use):
+                    frac = 1 - np.sum(new_counts[use]) / np.sum(counts[i][use])
+                    log.info(
+                        'Subtracted the second-order light from the standard star spectrum: '
+                        f'{100 * frac:.1f}% of the counts above {onset:.0f} Angstrom.'
+                    )
+                counts[i], counts_ivar[i] = new_counts, new_ivar
+
+            # The differential atmospheric refraction displaces the second-order
+            # image of the star: 1.9 arcsec * tan(z), between 3650 and 7107
+            # Angstrom, for the atmospheric pressure of the GTC
+            displacement = 1.9 * np.sqrt(max(meta_table['AIRMASS']**2 - 1.0, 0.0))
+            if displacement > 1.5:
+                log.warning(
+                    f'The airmass of the standard star is {meta_table["AIRMASS"]:.2f}.  Because of '
+                    'the atmospheric refraction, its second-order image is up to '
+                    f'{displacement:.1f} arcsec away from the star.  The correction for the '
+                    'second-order light assumes that the extraction aperture includes this image; '
+                    'otherwise, too much light is subtracted.'
+                )
+
+        return super().tweak_standard(
+            wave, counts, counts_ivar, gpm, meta_table, trim_std_pixs=trim_std_pixs,
+            log10_blaze_function=log10_blaze_function, debug=debug
+        )
+
+    def warnings_coadd_datacube(
+        self, dispname, cube_range, data_range, voxel_size, sens_range=None, line_range=None
+    ):
+        """
+        Check the datacubes made by ``pypeit_coadd_datacube``, and list
+        anything that the user should be aware of.
+
+        In addition to the checks of the parent class, this states whether the
+        second-order light has been accounted for.  See
+        :func:`~pypeit.spectrographs.spectrograph.Spectrograph.warnings_coadd_datacube`
+        for the description of the arguments.
+
+        Returns
+        -------
+        messages : :obj:`list`
+            The warnings (:obj:`str`).  An empty list if there are none.
+        """
+        messages = super().warnings_coadd_datacube(
+            dispname, cube_range, data_range, voxel_size, sens_range=sens_range,
+            line_range=line_range
+        )
+        onset = self.second_order_onset(dispname)
+        if onset is None or 'wave' not in cube_range:
+            return messages
+        wave_max = min(cube_range['wave'][1], data_range['wave'][1])
+        if wave_max <= onset:
+            return messages
+
+        measured = self.second_order_ratio(dispname, onset)[0] is not None
+        intro = (
+            f'Second-order light contaminates the {dispname} data above {onset:.0f} Angstrom.  '
+        )
+        if sens_range is None:
+            return messages + [
+                intro + 'It has NOT been accounted for in the datacube.'
+                + ('  If this is a standard star, pypeit_sensfunc will correct its spectrum.'
+                   if measured else '')
+            ]
+
+        # NOTE: The sensitivity function only covers the contaminated
+        # wavelengths if the standard star has been corrected (see
+        # tweak_standard), or if the grism does not have a wavelength limit.
+        if max(rng[1] for rng in sens_range.values()) <= onset + 2 * voxel_size['wave']:
+            return messages + [
+                intro + 'These wavelengths are masked, because the sensitivity function does not '
+                'cover them.'
+                + (f'  To calibrate them, remake the sensitivity function: pypeit_sensfunc now '
+                   'corrects the standard star for second-order light, up to '
+                   f'{self.standard_wave_limits(dispname)[1]:.0f} Angstrom.' if measured else '')
+            ]
+        if measured:
+            return messages + [
+                intro + 'It has been accounted for in the sensitivity function (if this was made '
+                'with PypeIt 3.1 or later), but NOT in the spectra of your targets.  Their fluxes '
+                'are too high at these wavelengths: by up to 15% for an F star and 50% for a hot '
+                'white dwarf, and by less for redder targets.'
+            ]
+        return messages + [
+            intro + 'It has NOT been accounted for, neither in the sensitivity function nor in '
+            'the spectra of your targets.'
+        ]
 
     def check_frame_type(self, ftype, fitstbl, exprng=None):
         """

@@ -2283,7 +2283,9 @@ class FluxCalibratePar(ParSet):
         descr['extrap_sens'] = "If False (default), the code will crash if one tries to use " \
                                "sensfunc at wavelengths outside its defined domain. By changing the " \
                                "par['sensfunc']['extrap_blu'] and par['sensfunc']['extrap_red'] this domain " \
-                               "can be extended. If True the code will blindly extrapolate."
+                               "can be extended. If True, the data outside this domain are not " \
+                               "flux calibrated: their flux is set to zero, and the " \
+                               "corresponding voxels of a datacube are masked."
 
 
         defaults['extinct_correct'] = None

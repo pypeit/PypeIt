@@ -282,6 +282,13 @@ Instrument-specific Updates
     midpoint of the exposure, even for existing spec2d files, which contain the
     airmass at the start of the exposure.
 
+- Keck/KCWI, Keck/KCRM, Gemini/GNIRS IFU and GTC/MAAT: the sensitivity function
+  is now made from the boxcar spectrum of the standard star by default
+  (``[sensfunc] extr = BOX``).  The optimal extraction of a datacube misses the
+  light in the wings of the star (9--25 percent for GTC/MAAT), so the fluxes of
+  the datacubes were too high by the same factor.  The sensitivity functions
+  need to be remade, with a boxcar aperture that contains all of the light of
+  the standard star.  See :ref:`coadd3d_fluxing`.
 - GTC/OSIRIS+: The parallactic angle is now also computed (at the exposure
   midpoint) for ``gtc_osiris_plus``.  For both ``gtc_osiris_plus`` and
   ``gtc_maat``, the ``PARANGLE`` card of a spec2d header is never read; this
@@ -367,6 +374,11 @@ Under-the-hood Improvements
 Bug Fixes
 ---------
 
+- ``pypeit_coadd_datacube``: Voxels outside the wavelength range of the
+  sensitivity function are now masked, and a warning gives the wavelength range
+  that can be flux calibrated.  Previously, these voxels had a flux of zero but
+  were not masked.  This also affected the white-light images, and the images
+  used to align the datacubes.  See :ref:`coadd3d_fluxing`.
 - ``pypeit_coadd_datacube``: The ``none``, ``image`` and ``default`` keywords
   can now be used in the ``skysub_frame`` and ``scale_corr`` columns of the
   ``spec2d`` block of a :ref:`coadd3d_file`, to select the sky subtraction and
