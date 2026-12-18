@@ -98,35 +98,43 @@ def arc_fit_qa(waveFit,
     yscl = (1.2, 1.5, 1.7)
 
     # Label all found lines
-    for kk, x in enumerate(waveFit.tcent):
-        ind_left = np.fmax(int(x)-2, 0)
-        ind_righ = np.fmin(int(x)+2,arc_spec.size-1)
-        yline = np.max(arc_spec[ind_left:ind_righ])
-        # Tick mark
+    nspec_m1 = arc_spec.size - 1
+    if len(waveFit.tcent) > 0:
+        yline_all = np.array([
+            np.max(arc_spec[max(int(x) - 2, 0):min(int(x) + 2, nspec_m1)])
+            for x in waveFit.tcent
+        ])
         if log:
-            ax_spec.plot([x,x], [yline*yscl[0], yline*yscl[1]], '-', color='gray')
+            ax_spec.vlines(
+                waveFit.tcent, yline_all * yscl[0], yline_all * yscl[1], colors='gray'
+            )
         else:
-            ax_spec.plot([x,x], [yline+ysep*0.25, yline+ysep], '-', color='gray')
+            ax_spec.vlines(
+                waveFit.tcent, yline_all + ysep * 0.25, yline_all + ysep, colors='gray'
+            )
 
     # Label the ID'd lines
-    for kk, x in enumerate(waveFit.pixel_fit):
-        ind_left = np.fmax(int(x)-2, 0)
-        ind_righ = np.fmin(int(x)+2,arc_spec.size-1)
-        yline = np.max(arc_spec[ind_left:ind_righ])
-        # Tick mark
+    if len(waveFit.pixel_fit) > 0:
+        yline_id = np.array([
+            np.max(arc_spec[max(int(x) - 2, 0):min(int(x) + 2, nspec_m1)])
+            for x in waveFit.pixel_fit
+        ])
         if log:
-            ax_spec.plot([x,x], [yline*yscl[0], yline*yscl[1]], 'g-')
+            ax_spec.vlines(
+                waveFit.pixel_fit, yline_id * yscl[0], yline_id * yscl[1], colors='g'
+            )
+            ypos_id = yline_id * yscl[2]
         else:
-            ax_spec.plot([x,x], [yline+ysep*0.25, yline+ysep], 'g-')
-        # label
-        if log:
-            ypos = yline*yscl[2]
-        else:
-            ypos = yline+ysep*1.3
-        ax_spec.text(x, ypos, '{:s} {:g}'.format(waveFit.ions[kk],
-                                                          waveFit.wave_fit[kk]),
-                     ha='center', va='bottom',size=idfont,
-                     rotation=90., color='green')
+            ax_spec.vlines(
+                waveFit.pixel_fit, yline_id + ysep * 0.25, yline_id + ysep, colors='g'
+            )
+            ypos_id = yline_id + ysep * 1.3
+        for kk, x in enumerate(waveFit.pixel_fit):
+            ax_spec.text(
+                x, ypos_id[kk],
+                '{:s} {:g}'.format(waveFit.ions[kk], waveFit.wave_fit[kk]),
+                ha='center', va='bottom', size=idfont, rotation=90., color='green'
+            )
 
     # Axes
     ax_spec.set_xlim(0., len(arc_spec))
@@ -367,7 +375,8 @@ def reidentify(spec, spec_arxiv_in, wave_soln_arxiv_in, line_list,
                cc_shift_range=None, cc_thresh=0.8, cc_local_thresh=0.8,
                match_toler=2.0, nlocal_cc=11, nonlinear_counts=1e10,
                sigdetect=5.0, fwhm=4.0, percent_ceil=50, max_lag_frac=1.0,
-               debug_xcorr=False, debug_reid=False, debug_peaks = False, stretch_func = 'linear'):
+               debug_xcorr=False, debug_reid=False, debug_peaks = False, stretch_func = 'linear',
+               arxiv_cache=None):
     """ Determine  a wavelength solution for a set of spectra based on archival wavelength solutions
 
     Parameters
@@ -456,6 +465,10 @@ def reidentify(spec, spec_arxiv_in, wave_soln_arxiv_in, line_list,
         Fraction of the total spectral pixels used to determine the range of lags
         to search over.  The range of lags will be [-nspec*max_lag_frac +1, nspec*max_lag_frac].
 
+    arxiv_cache : :obj:`dict`, optional
+        Mutable dictionary used by callers (such as :class:`ArchiveReid`) to
+        cache invariant archive preprocessing across slits.
+
         
     Returns
     -------
@@ -533,30 +546,62 @@ def reidentify(spec, spec_arxiv_in, wave_soln_arxiv_in, line_list,
         # use the continuum subtracted arc spectrum for the rest of the code
         use_spec = spec_cont_sub
 
-    use_spec_arxiv = spec_arxiv
-    # Continuum subtract the arxiv spectrum
-    spec_arxiv_cont_sub = np.zeros_like(spec_arxiv)
-    det_arxiv1 = {}
-    for iarxiv in range(narxiv):
-        tcent_arxiv, ecent_arxiv, cut_tcent_arxiv, icut_arxiv, spec_cont_sub_now = wvutils.arc_lines_from_spec(
-            spec_arxiv[:, iarxiv], sigdetect=sigdetect, nonlinear_counts=nonlinear_counts, fwhm=fwhm,
-            debug=debug_peaks)
-        spec_arxiv_cont_sub[:, iarxiv] = spec_cont_sub_now
-        det_arxiv1[str(iarxiv)] = tcent_arxiv[icut_arxiv]
-    if det_arxiv is None:
-        det_arxiv = det_arxiv1
-    if cont_sub:
-        # use the continuum subtracted arxiv spectrum for the rest of the code
-        use_spec_arxiv = spec_arxiv_cont_sub
+    use_cache = (arxiv_cache is not None) and (det_arxiv is None)
+    cache_key = (nspec, sigdetect, fwhm, nonlinear_counts, percent_ceil, cont_sub, debug_peaks)
+    if use_cache and cache_key in arxiv_cache:
+        (
+            use_spec_arxiv, det_arxiv, wvc_arxiv, disp_arxiv, y2_xcorr_list, wvval_arxiv_list
+        ) = arxiv_cache[cache_key]
+    else:
+        use_spec_arxiv = spec_arxiv
+        # Continuum subtract the arxiv spectrum
+        spec_arxiv_cont_sub = np.zeros_like(spec_arxiv)
+        det_arxiv1 = {}
+        for iarxiv in range(narxiv):
+            tcent_arxiv, ecent_arxiv, cut_tcent_arxiv, icut_arxiv, spec_cont_sub_now = (
+                wvutils.arc_lines_from_spec(
+                    spec_arxiv[:, iarxiv], sigdetect=sigdetect,
+                    nonlinear_counts=nonlinear_counts, fwhm=fwhm, debug=debug_peaks
+                )
+            )
+            spec_arxiv_cont_sub[:, iarxiv] = spec_cont_sub_now
+            det_arxiv1[str(iarxiv)] = tcent_arxiv[icut_arxiv]
+        if det_arxiv is None:
+            det_arxiv = det_arxiv1
+        if cont_sub:
+            # use the continuum subtracted arxiv spectrum for the rest of the code
+            use_spec_arxiv = spec_arxiv_cont_sub
 
-    wvc_arxiv = np.zeros(narxiv, dtype=float)
-    disp_arxiv = np.zeros(narxiv, dtype=float)
+        wvc_arxiv = np.zeros(narxiv, dtype=float)
+        disp_arxiv = np.zeros(narxiv, dtype=float)
 
-    # Determine the central wavelength and dispersion of wavelength arxiv
-    for iarxiv in range(narxiv):
-        wvc_arxiv[iarxiv] = wave_soln_arxiv[nspec//2, iarxiv]
-        igood = wave_soln_arxiv[:,iarxiv] > 1.0
-        disp_arxiv[iarxiv] = np.median(wave_soln_arxiv[igood,iarxiv] - np.roll(wave_soln_arxiv[igood,iarxiv], 1))
+        # Determine the central wavelength and dispersion of wavelength arxiv
+        for iarxiv in range(narxiv):
+            wvc_arxiv[iarxiv] = wave_soln_arxiv[nspec // 2, iarxiv]
+            igood = wave_soln_arxiv[:, iarxiv] > 1.0
+            disp_arxiv[iarxiv] = np.median(
+                wave_soln_arxiv[igood, iarxiv] - np.roll(wave_soln_arxiv[igood, iarxiv], 1)
+            )
+
+        y2_xcorr_list = None
+        wvval_arxiv_list = None
+        if use_cache:
+            y2_xcorr_list = [
+                wvutils.get_xcorr_arc(
+                    use_spec_arxiv[:, iarxiv], percent_ceil=percent_ceil, sigdetect=sigdetect,
+                    fwhm=fwhm
+                )
+                for iarxiv in range(narxiv)
+            ]
+            wvval_arxiv_list = [
+                scipy.interpolate.interp1d(
+                    xrng, wave_soln_arxiv[:, iarxiv], kind='cubic'
+                )(det_arxiv[str(iarxiv)])
+                for iarxiv in range(narxiv)
+            ]
+            arxiv_cache[cache_key] = (
+                use_spec_arxiv, det_arxiv, wvc_arxiv, disp_arxiv, y2_xcorr_list, wvval_arxiv_list
+            )
 
     marker_tuple = ('o','v','<','>','8','s','p','P','*','X','D','d','x')
     color_tuple = ('black','green','red','cyan','magenta','blue','darkorange','yellow','dodgerblue','purple','lightgreen','cornflowerblue')
@@ -575,15 +620,45 @@ def reidentify(spec, spec_arxiv_in, wave_soln_arxiv_in, line_list,
     stretch2_vec = np.zeros(narxiv)
     ccorr_vec = np.zeros(narxiv)
     
+    precompute_xcorr = (narxiv > 1) or (y2_xcorr_list is not None)
+    y1_xcorr = (
+        None if not precompute_xcorr else wvutils.get_xcorr_arc(
+            use_spec, percent_ceil=percent_ceil, sigdetect=sigdetect, fwhm=fwhm
+        )
+    )
+    spec2_smooth = None
+
     for iarxiv in range(narxiv):
         log.info('Cross-correlating with arxiv slit # {:d}'.format(iarxiv))
         this_det_arxiv = det_arxiv[str(iarxiv)]
         # Match the peaks between the two spectra. This code attempts to compute the stretch if cc > cc_thresh
-        success, shift_vec[iarxiv], stretch_vec[iarxiv], stretch2_vec[iarxiv], ccorr_vec[iarxiv], _, _ = \
-            wvutils.xcorr_shift_stretch(use_spec, use_spec_arxiv[:, iarxiv], sigdetect=sigdetect,
-                                        lag_range=cc_shift_range, cc_thresh=cc_thresh, fwhm=fwhm, seed=random_state,
-                                        debug=debug_xcorr, percent_ceil=percent_ceil, max_lag_frac=max_lag_frac,
-                                        stretch_func=stretch_func)
+        if precompute_xcorr:
+            y2_xcorr = (
+                wvutils.get_xcorr_arc(
+                    use_spec_arxiv[:, iarxiv], percent_ceil=percent_ceil, sigdetect=sigdetect,
+                    fwhm=fwhm
+                )
+                if y2_xcorr_list is None else y2_xcorr_list[iarxiv]
+            )
+            (
+                success, shift_vec[iarxiv], stretch_vec[iarxiv], stretch2_vec[iarxiv],
+                ccorr_vec[iarxiv], _, _
+            ) = wvutils.xcorr_shift_stretch(
+                y1_xcorr, y2_xcorr, sigdetect=sigdetect, lag_range=cc_shift_range,
+                cc_thresh=cc_thresh, fwhm=fwhm, seed=random_state, debug=debug_xcorr,
+                percent_ceil=percent_ceil, max_lag_frac=max_lag_frac,
+                stretch_func=stretch_func, do_xcorr_arc=False
+            )
+        else:
+            (
+                success, shift_vec[iarxiv], stretch_vec[iarxiv], stretch2_vec[iarxiv],
+                ccorr_vec[iarxiv], _, _
+            ) = wvutils.xcorr_shift_stretch(
+                use_spec, use_spec_arxiv[:, iarxiv], sigdetect=sigdetect,
+                lag_range=cc_shift_range, cc_thresh=cc_thresh, fwhm=fwhm, seed=random_state,
+                debug=debug_xcorr, percent_ceil=percent_ceil, max_lag_frac=max_lag_frac,
+                stretch_func=stretch_func
+            )
         log.info(f'shift = {shift_vec[iarxiv]:5.3f}, stretch = {stretch_vec[iarxiv]:5.3f}, cc = {ccorr_vec[iarxiv]:5.3f}')
         # If cc < cc_thresh or if this optimization failed, don't reidentify from this arxiv spectrum
         if success != 1:
@@ -629,13 +704,19 @@ def reidentify(spec, spec_arxiv_in, wave_soln_arxiv_in, line_list,
         # Calculate wavelengths for all of the this_det_arxiv detections. This step could in principle be done more accurately
         # with the polynomial solution itself, but the differences are 1e-12 of a pixel, and this interpolate of the tabulated
         # solution makes the code more general.
-        wvval_arxiv = (scipy.interpolate.interp1d(xrng, wave_soln_arxiv[:, iarxiv], kind='cubic'))(this_det_arxiv)
+        if wvval_arxiv_list is not None:
+            wvval_arxiv = wvval_arxiv_list[iarxiv]
+        else:
+            wvval_arxiv = (
+                scipy.interpolate.interp1d(xrng, wave_soln_arxiv[:, iarxiv], kind='cubic')
+            )(this_det_arxiv)
 
         # Compute a "local" zero lag correlation of the slit spectrum and the shifted and stretch arxiv spectrum over a
         # a nlocal_cc_odd long segment of spectrum. We will then uses spectral similarity as a further criteria to
         # decide which lines are good matches
-        prod_smooth = scipy.ndimage.convolve1d(use_spec*spec_arxiv_ss, window)
-        spec2_smooth = scipy.ndimage.convolve1d(use_spec**2, window)
+        prod_smooth = scipy.ndimage.convolve1d(use_spec * spec_arxiv_ss, window)
+        if spec2_smooth is None:
+            spec2_smooth = scipy.ndimage.convolve1d(use_spec**2, window)
         arxiv2_smooth = scipy.ndimage.convolve1d(spec_arxiv_ss**2, window)
         denom = np.sqrt(spec2_smooth*arxiv2_smooth)
         corr_local = np.zeros_like(denom)
@@ -1137,6 +1218,10 @@ def full_template(spec, lamps, par, ok_mask, det, binspectral, nsnippet=2, slit_
 
     # Loop on slits
     wvcalib = {}
+    ncomb = temp_spec.size
+    templ_spec_cont_sub = None
+    tspec = None
+    tspec_xcorr_cache = {}
     for slit in range(nslits):
         # Sigdetect
         sigdetect = wvutils.parse_param(par, 'sigdetect', slit)
@@ -1151,26 +1236,29 @@ def full_template(spec, lamps, par, ok_mask, det, binspectral, nsnippet=2, slit_
         obs_spec_i = spec[:,slit]
         # get FWHM for this slit
         fwhm = set_fwhm(par, measured_fwhm=measured_fwhms[slit], verbose=True)
-        # Find the shift
-        ncomb = temp_spec.size
-        # Remove the continuum before adding the padding to obs_spec_i
+        # Remove the continuum before adding the padding to obs_spec_i; compute
+        # the invariant template continuum subtraction once for all slits.
         _, _, _, _, obs_spec_cont_sub = wvutils.arc_lines_from_spec(obs_spec_i)
-        _, _, _, _, templ_spec_cont_sub = wvutils.arc_lines_from_spec(temp_spec.reshape(-1))
-        # Pad
-        pad_spec = np.zeros_like(temp_spec)
         nspec = len(obs_spec_i)
         npad = ncomb - nspec
+        if templ_spec_cont_sub is None:
+            _, _, _, _, templ_spec_cont_sub = wvutils.arc_lines_from_spec(
+                temp_spec.reshape(-1)
+            )
+            if npad < 0:
+                tspec = np.zeros(nspec)
+                tspec[(-npad) // 2:(-npad) // 2 + ncomb] = templ_spec_cont_sub
+            else:
+                tspec = templ_spec_cont_sub
+        # Pad
         if npad > 0:    # Pad the input spectrum
+            pad_spec = np.zeros_like(temp_spec)
             pad_spec[npad // 2:npad // 2 + len(obs_spec_i)] = obs_spec_cont_sub
-            tspec = templ_spec_cont_sub
         elif npad < 0:  # Pad the template!
             pad_spec = obs_spec_cont_sub
             npad *= -1
-            tspec = np.zeros(nspec)
-            tspec[npad // 2:npad // 2 + ncomb] = templ_spec_cont_sub
         else:  # No padding necessary
             pad_spec = obs_spec_cont_sub
-            tspec = templ_spec_cont_sub
 
         # check if there is an arxived solution for this slit:
         if lines_pix is not None:
@@ -1243,9 +1331,20 @@ def full_template(spec, lamps, par, ok_mask, det, binspectral, nsnippet=2, slit_
             else:
                 log.info('No solution yet for this slit, so making one now...')
 
-        # Cross-correlate
-        shift_cc, corr_cc = wvutils.xcorr_shift(tspec, pad_spec, debug=debug, fwhm=fwhm,
-                                                percent_ceil=x_percentile, lag_range=par['cc_shift_range'])
+        # Cross-correlate (cache template synthetic xcorr arc per FWHM)
+        if fwhm not in tspec_xcorr_cache:
+            tspec_xcorr_cache[fwhm] = wvutils.get_xcorr_arc(
+                tspec, percent_ceil=x_percentile, use_raw_arc=False, sigdetect=5.0,
+                sig_ceil=10.0, fwhm=fwhm
+            )
+        pad_xcorr = wvutils.get_xcorr_arc(
+            pad_spec, percent_ceil=x_percentile, use_raw_arc=False, sigdetect=5.0,
+            sig_ceil=10.0, fwhm=fwhm
+        )
+        shift_cc, corr_cc = wvutils.xcorr_shift(
+            tspec_xcorr_cache[fwhm], pad_xcorr, do_xcorr_arc=False, debug=debug, fwhm=fwhm,
+            percent_ceil=x_percentile, lag_range=par['cc_shift_range']
+        )
         log.info(f"Shift = {shift_cc:.2f}; cc = {corr_cc:.4f}")
         if debug:
             xvals = np.arange(tspec.size)
@@ -1762,6 +1861,8 @@ class ArchiveReid:
 #            orders, _ = self.spectrograph.slit2order(slit_spat_pos)
 
         ind_arxiv = np.arange(narxiv, dtype=int)
+        # Cache invariant archive preprocessing across slits when not echelle fixed-format
+        arxiv_cache = None if ech_fixed_format else {}
         # These are the final outputs
         self.all_patt_dict = {}
         self.detections = {}
@@ -1794,7 +1895,8 @@ class ArchiveReid:
                            cc_shift_range=self.par['cc_shift_range'], cc_local_thresh=self.cc_local_thresh,
                            nlocal_cc=self.nlocal_cc, nonlinear_counts=self.nonlinear_counts,
                            sigdetect=sigdetect, fwhm=fwhm, debug_peaks=self.debug_peaks, debug_xcorr=self.debug_xcorr,
-                           debug_reid=self.debug_reid, stretch_func=self.par['stretch_func'])
+                           debug_reid=self.debug_reid, stretch_func=self.par['stretch_func'],
+                           arxiv_cache=arxiv_cache)
             # str for the reports below
             order_str = '' if orders is None else ', order={}'.format(orders[slit])
             # Check if an acceptable reidentification solution was found

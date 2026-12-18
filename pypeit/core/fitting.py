@@ -6,11 +6,13 @@
 """
 # TODO -- Consider moving the Object out of core
 
+import warnings
+
 import numpy as np
 from matplotlib import pyplot as plt
 
 
-from scipy.optimize import curve_fit
+from scipy.optimize import OptimizeWarning, curve_fit, leastsq
 
 from pypeit import log
 from pypeit import utils
@@ -959,6 +961,41 @@ def moffat(x,p0,p1,p2):
     return p0 / (1+(x/p1)**2)**p2
 
 
+def _gauss3_residual(p, x, y):
+    """
+    Residual vector ``gauss_3deg(x, *p) - y`` for
+    :func:`scipy.optimize.leastsq`.
+    """
+    return p[0] * np.exp(-1. * (p[1] - x)**2 / 2 / p[2]**2) - y
+
+
+def _guess_gauss_core(x, y, need_floor=True):
+    """
+    Estimate initial Gaussian parameters, optionally skipping the floor
+    estimate.
+    """
+    ypos = y - y.min()
+    sy = np.sum(ypos)
+    cent = np.sum(ypos * x) / sy
+    sigma = np.sqrt(np.abs(np.sum((x - cent)**2 * ypos) / sy))  # From scipy doc
+    # Calculate ampl from pixels within +/- sigma/2
+    cen_pix = np.abs(x - cent) < sigma / 2
+    ncen = int(np.count_nonzero(cen_pix))
+    if ncen == 1:
+        ampl = y[cen_pix][0]
+    elif ncen == 2:
+        yc = y[cen_pix]
+        ampl = 0.5 * (yc[0] + yc[1])
+    elif ncen > 2:
+        ampl = np.median(y[cen_pix])
+    else:
+        ampl = y.max()
+    if need_floor:
+        floor = np.median(np.percentile(y, 50))
+        return ampl, cent, sigma, floor
+    return ampl, cent, sigma, 0.0
+
+
 def fit_gauss(x_out, y_out, guesses=None, w_out=None, nparam=3, maxfev=0):
     """
     Fit a 3 or 4 parameter gaussian
@@ -986,17 +1023,40 @@ def fit_gauss(x_out, y_out, guesses=None, w_out=None, nparam=3, maxfev=0):
 
     """
     if guesses is None:
-        ampl, cent, sigma, floor = guess_gauss(x_out, y_out)
+        ampl, cent, sigma, floor = _guess_gauss_core(
+            x_out, y_out, need_floor=(nparam == 4)
+        )
     else:
         ampl, cent, sigma, floor = guesses
+
+    # Fast path for the common unweighted 3-parameter case: invoke MINPACK
+    # leastsq directly with the exact same residual and covariance scaling as
+    # scipy.optimize.curve_fit(..., method='lm').
+    if nparam == 3 and w_out is None:
+        ydata = np.asarray_chkfinite(y_out, float)
+        xdata = np.asarray_chkfinite(x_out, float)
+        p0 = np.atleast_1d(np.asarray([ampl, cent, sigma], dtype=float))
+        popt, pcov, infodict, errmsg, ier = leastsq(
+            _gauss3_residual, p0, args=(xdata, ydata), full_output=True, maxfev=maxfev
+        )
+        if ier not in (1, 2, 3, 4):
+            raise RuntimeError(f'Optimal parameters not found: {errmsg}')
+        if pcov is None or ydata.size <= p0.size:
+            pcov = np.full((p0.size, p0.size), np.inf, dtype=float)
+            warnings.warn(
+                'Covariance of the parameters could not be estimated',
+                category=OptimizeWarning
+            )
+        else:
+            s_sq = (infodict['fvec']**2).sum() / (ydata.size - p0.size)
+            pcov = pcov * s_sq
+        return popt, pcov
+
     # Error
-    if w_out is not None:
-        sig_y = 1. / w_out
-    else:
-        sig_y = None
-    
+    sig_y = None if w_out is None else 1. / w_out
+
     # 3 param values
-    p0=[ampl, cent, sigma] 
+    p0 = [ampl, cent, sigma]
     func = gauss_3deg
 
     if nparam == 4:
@@ -1049,19 +1109,7 @@ def guess_gauss(x,y):
         tuple:  Amplitude, centroid, sigma, floor all as :obj:`float`
 
     """
-    ypos = y - y.min()
-    cent = np.sum(ypos*x)/np.sum(ypos)
-    sigma = np.sqrt(np.abs(np.sum((x-cent)**2*ypos)/np.sum(ypos))) # From scipy doc
-    # Calculate ampl from pixels within +/- sigma/2
-    cen_pix= np.abs(x-cent)<sigma/2
-    if np.any(cen_pix):
-        ampl = np.median(y[cen_pix])
-    else:
-        ampl = y.max()
-    # Floor
-    floor = np.median(np.percentile(y,50))
-    # Return
-    return ampl, cent, sigma, floor
+    return _guess_gauss_core(x, y, need_floor=True)
 
 
 def polyfit2d_general(x, y, z, deg, w=None, function='polynomial',
