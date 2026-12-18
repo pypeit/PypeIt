@@ -973,43 +973,29 @@ class EdgeTraceSet(calibframe.CalibFrame):
         minimum_spec_length = 50
         trace_id_img = trace.identify_traces(edge_img, follow_span=self.par['follow_span'],
                                              minimum_spec_length=minimum_spec_length)
-        # TODO: Remove this
-        inserted_edge = np.zeros(trace_id_img.shape, dtype=bool)
-
-        # Check that edges were found
-        if np.all(trace_id_img == 0):
+        # Check that edges were found and extract all traces in a single pass
+        nz_row, nz_col = np.nonzero(trace_id_img != 0)
+        if nz_row.size == 0:
             log.warning('No edges found!  Trace data will be empty.')
             self._reinit_trace_data()
             self.log = [inspect.stack()[0][3]]
             return
 
-        # Set the ID image to a MaskedArray to ease some subsequent
-        # calculations; pixels without a detected edge are masked.
-        trace_id_img = np.ma.MaskedArray(trace_id_img, mask=trace_id_img == 0)
-
         # Find the set of trace IDs; left traces are negative, right
         # traces are positive
-        self.traceid = np.unique(trace_id_img.compressed())
+        self.traceid, inv = np.unique(trace_id_img[nz_row,nz_col], return_inverse=True)
 
         # Initialize the mask bits array for the trace coordinates and
         # just begin by setting them all as having no edge.
-        self.edge_msk = self.bitmask.turn_on(np.zeros((self.nspec, self.ntrace),
-                                                dtype=self.bitmask.minimum_dtype()), 'NOEDGE')
+        self.edge_msk = self.bitmask.turn_on(
+            np.zeros((self.nspec, self.ntrace), dtype=self.bitmask.minimum_dtype()), 'NOEDGE'
+        )
 
         # Save the input trace edges and remove the mask for valid edge
         # coordinates
         self.edge_img = np.zeros((self.nspec, self.ntrace), dtype=int)
-        for i in range(self.ntrace):
-            row, col = np.where(np.logical_not(trace_id_img.mask)
-                                    & (trace_id_img.data == self.traceid[i]))
-            self.edge_img[row,i] = col
-            self.edge_msk[row,i] = 0            # Turn-off the mask
-
-            # Flag any insert traces
-            row, col = np.where(np.logical_not(trace_id_img.mask) & inserted_edge
-                                    & (trace_id_img.data == self.traceid[i]))
-            if len(row) > 0:
-                self.edge_msk[row,i] = self.bitmask.turn_on(self.edge_msk[row,i], 'ORPHANINSERT')
+        self.edge_img[nz_row,inv] = nz_col
+        self.edge_msk[nz_row,inv] = 0            # Turn-off the mask
 
         # Instantiate objects to store the floating-point trace
         # centroids and errors.
@@ -5758,13 +5744,10 @@ class EdgeTraceSet(calibframe.CalibFrame):
                 off_det_right = _slits[:, s, 1] > self.nspat
                 # now measure the actual slit lengths, i.e., using the detector edges
                 # as the slit edges if they are off the detector
-                slits_actual = _slits.copy()
-                if np.any(off_det_left):
-                    slits_actual[off_det_left, s, 0] = 0
-                if np.any(off_det_right):
-                    slits_actual[off_det_right, s, 1] = self.nspat
+                left_actual = np.where(off_det_left, 0, _slits[:,s,0])
+                right_actual = np.where(off_det_right, self.nspat, _slits[:,s,1])
                 # actual slit lengths
-                slit_lens_actual = slits_actual[:, s, 1] - slits_actual[:, s, 0]
+                slit_lens_actual = right_actual - left_actual
                 # find where the actual slit length is less than 50% of the median slit length
                 off_det_indx = np.where(np.logical_not((slit_lens_actual < 0.5 * med_slit_len)))[0]
                 # set the specmin and specmax for the off-detector regions

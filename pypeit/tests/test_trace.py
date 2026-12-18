@@ -1,5 +1,6 @@
 from IPython import embed
 import numpy as np
+from scipy import ndimage
 
 from pypeit.core.fitting import robust_fit
 from pypeit.core import trace
@@ -74,6 +75,102 @@ def test_extrapolate_orders():
     assert upper_order_cen.size == 1, 'Incorrect number of upper extrapolations'
     assert np.all(lower_order_cen > min_spat), 'Extrapolations outside specified range'
     assert np.all(upper_order_cen < max_spat), 'Extrapolations outside specified range'
+
+
+def _ref_identify_traces(edge_img, max_spatial_separation=4, follow_span=10,
+                         minimum_spec_length=50):
+    lx, ly = np.where(edge_img == -1)
+    rx, ry = np.where(edge_img == 1)
+    x = np.concatenate((lx, rx))
+    y = np.concatenate((-ly, ry))
+    traceid = np.full_like(x, -1)
+    last = 0
+    for row in range(np.amin(x), np.amax(x) + 1):
+        indx = x == row
+        in_row = np.sum(indx)
+        if in_row == 0:
+            continue
+        prev_indx = np.logical_and(x < row, x > row - follow_span)
+        if not np.any(prev_indx):
+            traceid[indx] = np.arange(in_row) + last
+            last += in_row
+            continue
+        uniq_y, uniq_i = np.unique(y[prev_indx], return_index=True)
+        uniq_t = traceid[prev_indx][uniq_i]
+        row_trace = np.full(in_row, -1)
+        for i, _y in enumerate(y[indx]):
+            dist = np.absolute(uniq_y - _y)
+            mindist = np.argmin(dist)
+            if dist[mindist] < max_spatial_separation:
+                row_trace[i] = uniq_t[mindist]
+        unassigned = row_trace == -1
+        n_unassigned = np.sum(unassigned)
+        row_trace[unassigned] = np.arange(n_unassigned) + last
+        last += n_unassigned
+        traceid[indx] = row_trace
+    indx = y < 0
+    left, reconstruct, counts = np.unique(traceid[indx], return_inverse=True, return_counts=True)
+    good_trace = counts > minimum_spec_length
+    left[:] = 0
+    left[good_trace] = -1 - np.arange(np.sum(good_trace))
+    traceid[indx] = left[reconstruct]
+    indx = np.logical_not(indx)
+    right, reconstruct, counts = np.unique(traceid[indx], return_inverse=True, return_counts=True)
+    good_trace = counts > minimum_spec_length
+    right[:] = 0
+    right[good_trace] = 1 + np.arange(np.sum(good_trace))
+    traceid[indx] = right[reconstruct]
+    traceid_img = np.zeros_like(edge_img, dtype=int)
+    traceid_img[x,np.absolute(y)] = traceid
+    return traceid_img
+
+
+def test_identify_traces_matches_reference():
+    nspec, nspat = 160, 100
+    edge_img = np.zeros((nspec, nspat), dtype=int)
+    rows = np.arange(nspec)
+    # Multiple curving traces with gaps, a short spurious fragment, and a col-0 left edge
+    for l0, r0 in [(0, 12), (25, 42), (55, 78)]:
+        lcols = np.clip(np.rint(l0 + 0.03 * rows).astype(int), 0, nspat - 1)
+        rcols = np.clip(np.rint(r0 + 0.03 * rows).astype(int), 0, nspat - 1)
+        keep = (rows < 70) | (rows > 74)  # 5-row gap within follow_span=10
+        edge_img[rows[keep],lcols[keep]] = -1
+        edge_img[rows[keep],rcols[keep]] = 1
+    # Short trace that should be rejected by minimum_spec_length
+    edge_img[20:40,90] = -1
+    edge_img[20:40,95] = 1
+
+    ref = _ref_identify_traces(
+        edge_img, max_spatial_separation=4, follow_span=10, minimum_spec_length=50
+    )
+    got = trace.identify_traces(
+        edge_img, max_spatial_separation=4, follow_span=10, minimum_spec_length=50
+    )
+    assert np.array_equal(got, ref), (
+        'Optimized identify_traces should match the reference implementation bit-for-bit'
+    )
+
+
+def test_detect_slit_edges_grow_bpm_odd_and_even():
+    rng = np.random.default_rng(17)
+    nspec, nspat = 40, 80
+    flux = np.full((nspec, nspat), 100.0)
+    flux[:,20:60] = 5000.0
+    bpm = rng.random((nspec, nspat)) < 0.05
+    bpm[:,0] = True
+    bpm[10,-1] = True
+
+    for grow_bpm in [1, 2, 3, 4, 5, 6]:
+        sobel_got, edge_got = trace.detect_slit_edges(flux, bpm=bpm, grow_bpm=grow_bpm)
+        sobel_unmasked, edge_unmasked = trace.detect_slit_edges(flux, bpm=bpm, grow_bpm=0)
+        kernel = np.ones((1, grow_bpm)) / float(grow_bpm)
+        ref_grow = ndimage.convolve(bpm.astype(float), kernel, mode='nearest') > 0.0
+        assert np.array_equal(sobel_got, sobel_unmasked * (1 - ref_grow)), (
+            f'sobel_sig bpm growth mismatch for grow_bpm={grow_bpm}'
+        )
+        assert np.array_equal(edge_got, edge_unmasked * (1 - ref_grow)), (
+            f'edge_img bpm growth mismatch for grow_bpm={grow_bpm}'
+        )
 
 
 

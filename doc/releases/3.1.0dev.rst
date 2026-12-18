@@ -44,6 +44,19 @@ Functionality/Performance Improvements and Additions
   extrapolates) every row of a 2D array at once, giving the same result (to
   within rounding errors) as applying ``scipy.interpolate.interp1d`` to each
   row.
+- Sped up sky subtraction, object-finding sky-mask construction, and slit-edge
+  tracing while preserving identical results: vectorized
+  :func:`~pypeit.core.pixels.ximg_and_edgemask`, restricted
+  :func:`~pypeit.core.findobj_skymask.create_skymask`,
+  :func:`~pypeit.core.skysub.global_skysub`,
+  :func:`~pypeit.core.skysub.optimal_bkpts`, and
+  :func:`~pypeit.core.skysub.local_skysub_extract` to per-slit bounding boxes,
+  deferred unused ``ximg`` computation in
+  :func:`~pypeit.core.findobj_skymask.objs_in_slit`, hoisted mask queries and
+  slit slices in :mod:`~pypeit.find_objects` and :mod:`~pypeit.extraction`, and
+  accelerated :func:`~pypeit.core.trace.detect_slit_edges`,
+  :func:`~pypeit.core.trace.identify_traces`, and
+  :class:`~pypeit.edgetrace.EdgeTraceSet`.
 
 
 Instrument-specific Updates

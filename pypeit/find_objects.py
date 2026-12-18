@@ -247,6 +247,32 @@ class FindObjects:
             self.show('image', image=sciImg.image, chname='processed', slits=True, clear=clear_ginga)
 
 
+    def _slit_col_slice(self, slit_idx):
+        """
+        Return spatial column bounds ``(c0, c1)`` enclosing a slit's edges.
+
+        Parameters
+        ----------
+        slit_idx : :obj:`int`
+            Index of the slit in :attr:`slits`.
+
+        Returns
+        -------
+        c0 : :obj:`int`
+            Inclusive lower spatial column index.
+        c1 : :obj:`int`
+            Exclusive upper spatial column index.
+        """
+        nspat = self.slitmask.shape[1]
+        left = self.slits_left[:,slit_idx]
+        right = self.slits_right[:,slit_idx]
+        pad = 2 if self.slits.pad is None else int(np.ceil(np.max(np.abs(self.slits.pad)))) + 2
+        min_edge = min(float(np.min(left)), float(np.min(right)))
+        max_edge = max(float(np.max(left)), float(np.max(right)))
+        c0 = int(np.clip(np.floor(min_edge) - pad, 0, nspat - 1))
+        c1 = int(np.clip(np.ceil(max_edge) + pad, 0, nspat - 1)) + 1
+        return c0, c1
+
     def create_skymask(self, sobjs_obj):
         r"""
         Creates a skymask from a SpecObjs object
@@ -273,17 +299,23 @@ class FindObjects:
         for slit_idx in gdslits:
             slit_spat = self.slits.spat_id[slit_idx]
             log.info(f'Generating skymask for slit # {slit_spat}')
-            thismask = self.slitmask == slit_spat
+            c0, c1 = self._slit_col_slice(slit_idx)
+            thismask_sub = self.slitmask[:,c0:c1] == slit_spat
             this_sobjs = sobjs_obj.SLITID == slit_spat
             # Boxcar mask?
             if self.par['reduce']['skysub']['mask_by_boxcar']:
-                boxcar_rad_pix = self.par['reduce']['extraction']['boxcar_radius'] / \
-                                    self.get_platescale(slitord_id=self.slits.slitord_id[slit_idx])
+                boxcar_rad_pix = (
+                    self.par['reduce']['extraction']['boxcar_radius']
+                    / self.get_platescale(slitord_id=self.slits.slitord_id[slit_idx])
+                )
             # Do it
-            skymask[thismask] = findobj_skymask.create_skymask(
-                                    sobjs_obj[this_sobjs], thismask, self.slits_left[:,slit_idx],
-                                    self.slits_right[:,slit_idx], box_rad_pix=boxcar_rad_pix,
-                                    trim_edg=self.par['reduce']['findobj']['find_trim_edge'])
+            skymask[:,c0:c1][thismask_sub] = findobj_skymask.create_skymask(
+                sobjs_obj[this_sobjs], thismask_sub,
+                self.slits_left[:,slit_idx] - c0, self.slits_right[:,slit_idx] - c0,
+                box_rad_pix=boxcar_rad_pix,
+                trim_edg=self.par['reduce']['findobj']['find_trim_edge'],
+                col_offset=c0
+            )
         # Return
         return skymask
 
@@ -575,9 +607,6 @@ class FindObjects:
                                              and_not=self.slits.bitmask.exclude_for_reducing)
         gdslits = np.where(np.logical_not(tmp_bpm))[0]
 
-        # Mask objects using the skymask? If skymask has been set by objfinding, and masking is requested, then do so
-        skymask_now = skymask if (skymask is not None) else np.ones_like(self.sciImg.image, dtype=bool)
-
         # Allow for previous sky to better estimate ivar
         #  Unless we used a background image (i.e. bkg_redux=True)
         if (previous_sky is not None) and (not self.bkg_redux):
@@ -590,33 +619,41 @@ class FindObjects:
         else:
             skysub_ivar = self.sciImg.ivar if bkg_redux_sciimg is None else bkg_redux_sciimg.ivar
 
+        base_gpm = self.sciImg.select_flag(invert=True)
+        _image = self.sciImg.image if bkg_redux_sciimg is None else bkg_redux_sciimg.image
+
         # Loop on slits
         for slit_idx in gdslits:
             slit_spat = self.slits.spat_id[slit_idx]
             log.info("Global sky subtraction for slit: {:d}".format(slit_spat))
-            thismask = self.slitmask == slit_spat
-            inmask = self.sciImg.select_flag(invert=True) & thismask & skymask_now
+            c0, c1 = self._slit_col_slice(slit_idx)
+            thismask_sub = self.slitmask[:,c0:c1] == slit_spat
+            if skymask is None:
+                inmask_sub = base_gpm[:,c0:c1] & thismask_sub
+            else:
+                inmask_sub = base_gpm[:,c0:c1] & thismask_sub & skymask[:,c0:c1]
             # All masked?
-            if not np.any(inmask):
+            if not np.any(inmask_sub):
                 log.warning("No pixels for fitting sky.  If you are using mask_by_boxcar=True, your radius may be too large.")
                 self.reduce_bpm[slit_idx] = True
                 continue
 
             # Find sky
-            _image = self.sciImg.image if bkg_redux_sciimg is None else bkg_redux_sciimg.image
-            global_sky[thismask] = skysub.global_skysub(
-                _image, skysub_ivar, self.tilts, thismask,
-                self.slits_left[:,slit_idx], self.slits_right[:,slit_idx],
-                inmask=inmask, sigrej=sigrej,
+            sky_slit = skysub.global_skysub(
+                _image[:,c0:c1], skysub_ivar[:,c0:c1], self.tilts[:,c0:c1], thismask_sub,
+                self.slits_left[:,slit_idx] - c0, self.slits_right[:,slit_idx] - c0,
+                inmask=inmask_sub, sigrej=sigrej,
                 bsp=self.par['reduce']['skysub']['bspline_spacing'],
                 trim_edg=tuple(self.par['reduce']['trim_edge']),
                 no_poly=self.par['reduce']['skysub']['no_poly'],
                 pos_mask=not self.bkg_redux and not objs_not_masked,
                 max_mask_frac=self.par['reduce']['skysub']['max_mask_frac'],
-                show_fit=show_fit)
+                show_fit=show_fit
+            )
+            global_sky[:,c0:c1][thismask_sub] = sky_slit
 
             # Mask if something went wrong
-            if np.sum(global_sky[thismask]) == 0.:
+            if np.sum(sky_slit) == 0.:
                 log.warning("Bad fit to sky.  Rejecting slit: {:d}".format(slit_spat))
                 self.reduce_bpm[slit_idx] = True
 
@@ -789,14 +826,19 @@ class MultiSlitFindObjects(FindObjects):
 
         # Instantiate the specobjs container
         sobjs = specobjs.SpecObjs()
+        base_gpm = self.sciImg.select_flag(invert=True)
 
         # Loop on slits
         for slit_idx in gdslits:
             slit_spat = self.slits.spat_id[slit_idx]
             qa_title ="Finding objects on slit # {:d}".format(slit_spat)
             log.info(qa_title)
-            thismask = self.slitmask == slit_spat
-            inmask = self.sciImg.select_flag(invert=True) & thismask
+            c0, c1 = self._slit_col_slice(slit_idx)
+            thismask_sub = self.slitmask[:,c0:c1] == slit_spat
+            thismask = np.zeros(self.slitmask.shape, dtype=bool)
+            thismask[:,c0:c1] = thismask_sub
+            inmask = np.zeros(self.slitmask.shape, dtype=bool)
+            inmask[:,c0:c1] = base_gpm[:,c0:c1] & thismask_sub
             specobj_dict = {'SLITID': slit_spat,
                             'DET': self.sciImg.detector.name,
                             'OBJTYPE': self.objtype,
