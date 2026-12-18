@@ -163,7 +163,7 @@ def test_gtc_maat_spec2d_header():
     spec = load_spectrograph('gtc_maat')
     assert spec.get_meta_value([hdr], 'airmass') == pytest.approx(1.8655, abs=1e-3), \
         'The airmass should be computed at the midpoint of the exposure'
-    assert spec.get_meta_value(hdr, 'slitwid')*3600. == pytest.approx(0.316, abs=1e-6), \
+    assert spec.get_meta_value(hdr, 'slitwid')*3600. == pytest.approx(0.313, abs=1e-6), \
         'The width of the slices should not be read from the spec2d file'
 
 

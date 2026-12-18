@@ -135,6 +135,6 @@ def test_wcs_orientation():
             f'{frame}: the slices should be along the position angle of the field'
         # Across the slices; e.g., West if North is along the slices
         step, angle = _pixel_vector(wcs, 1., 0.)
-        assert step == pytest.approx(0.316, abs=1e-4), 'Wrong pixel scale across the slices'
+        assert step == pytest.approx(0.313, abs=1e-4), 'Wrong pixel scale across the slices'
         assert _angle_diff(angle, posang - 90.) == pytest.approx(0., abs=0.1), \
             f'{frame}: the slice number should increase 90 deg clockwise from the slices'

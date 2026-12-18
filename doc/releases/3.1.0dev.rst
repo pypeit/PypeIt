@@ -274,7 +274,7 @@ Instrument-specific Updates
     correction was applied along the wrong direction, and frames taken at
     different angles could not be combined.
   - The WCS also includes the measured rotation of the slices (1.87 degrees),
-    and the measured distance between the slices is used (0.316 arcsec;
+    and the measured distance between the slices is used (0.313 arcsec;
     previously 0.305 arcsec).  This is also the default spaxel size.
   - The coordinates are now those of MAAT, instead of the pointing of the
     telescope, which is about 2 arcmin away.

@@ -140,7 +140,10 @@ a copy of the rotator angle (``ROTANG``), not an angle on the sky.  In this
 case, ``gtc_maat`` prints a warning and uses ``ROTANG`` + the parallactic angle
 + 180 degrees instead of ``IPA``.
 
-**Scale.**  The slices are 0.316 +/- 0.003 arcsec apart on the sky.
+**Scale.**  The slices are 0.313 +/- 0.002 arcsec apart on the sky (the design
+value is 0.305 arcsec).  This was measured with the atmospheric dispersion of
+targets at an airmass of up to 2.1, the dithers of a star, and the images of the
+lensed supernova SN2025wny.
 
 **Position.**  The RA and Dec in the headers are the pointing of the telescope,
 which is about 2 arcmin from MAAT.  The coordinates of the datacubes include
@@ -148,8 +151,8 @@ the offset between them, which is fixed in the frame of the instrument.  The
 coordinates are then as good as the pointing of the telescope: about 1 arcsec
 in December 2026, but the errors reached 5 arcsec in October 2026.
 
-These values were measured with the dithers of a star, the images of the lensed
-supernova SN2025wny, standard stars, and a *Gaia* star near BD+28 4211, at
+The position angle and the position were measured with the dithers of a star,
+the images of SN2025wny, standard stars, and a *Gaia* star near BD+28 4211, at
 several rotator angles, in May, October and December 2026.
 
 .. _gtc_maat_second_order:

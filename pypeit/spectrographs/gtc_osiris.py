@@ -229,10 +229,10 @@ class GTCOSIRISPlusSpectrograph(spectrograph.Spectrograph):
             return headarr[0]['GAIN']
         elif meta_key == 'slitwid':
             if self.name == "gtc_maat":
-                # Step between the slices on the sky, measured with the dithers
-                # of a star, the images of SN2025wny, and a Gaia star near
-                # BD+28 4211 (0.316 +/- 0.003 arcsec).
-                return 0.316 / 3600.0
+                # Step between the slices on the sky, measured with the
+                # atmospheric dispersion at high airmass, the dithers of a star,
+                # and the images of SN2025wny (0.313 +/- 0.002 arcsec).
+                return 0.313 / 3600.0
             elif self.name == "gtc_osiris_plus":
                 return headarr[0]['SLITW']/3600.0   # Convert slit width from arcseconds to degrees
             else:
