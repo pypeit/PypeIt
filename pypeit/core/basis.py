@@ -92,7 +92,10 @@ def flegendre(x, m):
     `numpy.ndarray`_
         Polynomial basis functions evaluated at ``x``.
     """
-    return _build_basis(x, m, special.legendre)
+    if m < 1:
+        raise ValueError('Order must be at least 1.')
+    _x = np.atleast_1d(x)
+    return np.polynomial.legendre.legvander(_x.ravel(), m - 1).astype(_x.dtype, copy=False)
 
 
 def fchebyshev(x, m):
@@ -112,7 +115,10 @@ def fchebyshev(x, m):
     `numpy.ndarray`_
         Polynomial basis functions evaluated at ``x``.
     """
-    return _build_basis(x, m, special.chebyt)
+    if m < 1:
+        raise ValueError('Order must be at least 1.')
+    _x = np.atleast_1d(x)
+    return np.polynomial.chebyshev.chebvander(_x.ravel(), m - 1).astype(_x.dtype, copy=False)
 
 
 def fchebyshev_split(x, m):

@@ -181,3 +181,43 @@ def test_evaluate_fit_2d_chunked_dtype():
     chunked = fitting._chunked_val2d(np.polynomial.legendre.legval2d, x, y, c, chunk=1000)
     assert chunked.dtype == full.dtype, 'Chunked evaluation changed the output type'
     assert np.array_equal(chunked, full), 'Chunked evaluation changed the result'
+
+
+@pytest.mark.parametrize('function', ['legendre', 'chebyshev'])
+@pytest.mark.parametrize('weighted', [True, False])
+def test_polyfit2d_chunked_narrow_subinterval(function, weighted):
+    # Test the affine-rescaled normal-equations path when coordinates only span
+    # a narrow sub-interval of [minx, maxx] (as in narrow multislit slits).
+    rng = np.random.default_rng(123)
+    npts = 10500
+    x = rng.uniform(0.0, 1.0, npts)
+    y = rng.uniform(0.4, 0.55, npts)
+    z = 0.5 + 0.1 * x - 0.05 * y + 0.02 * x * y + 1.0e-4 * rng.standard_normal(npts)
+    w = rng.uniform(0.5, 2.0, npts) if weighted else None
+    c_full, c_chunk = _polyfit2d_both_paths(
+        x, y, z, (4, 3), w=w, function=function, minx=0.0, maxx=1.0, miny=0.0, maxy=1.0
+    )
+    assert c_chunk.shape == c_full.shape, 'Narrow-subinterval chunked fit has wrong shape'
+    assert np.allclose(c_chunk, c_full, rtol=0, atol=1.0e-10), (
+        'Narrow-subinterval rescaled chunked fit differs from full lstsq'
+    )
+
+
+def test_chunked_lstsq2d_normal_fallback_cases():
+    # Degenerate or non-finite inputs must return None so _chunked_lstsq2d
+    # falls back cleanly to Householder QR.
+    x = np.linspace(-1.0, 1.0, 100)
+    y_const = np.full(100, 0.25)
+    z = np.sin(x)
+    deg = np.array([2, 2])
+    assert fitting._chunked_lstsq2d_normal('legendre', x, y_const, z, deg) is None, (
+        'Constant coordinate must trigger QR fallback'
+    )
+    assert fitting._chunked_lstsq2d_normal(
+        'legendre', np.zeros(0), np.zeros(0), np.zeros(0), deg
+    ) is None, 'Empty input must trigger QR fallback'
+    y_ok = np.linspace(-1.0, 1.0, 100)
+    w_zero = np.zeros(100)
+    assert fitting._chunked_lstsq2d_normal('legendre', x, y_ok, z, deg, w=w_zero) is None, (
+        'All-zero weights must trigger QR fallback'
+    )

@@ -87,6 +87,43 @@ def _cholesky_banded(ab, overwrite_ab=False, lower=False, check_finite=True):
     return c, info
 
 
+def _contiguous_span_indices(lower, upper, npts):
+    """
+    Build per-point span indices if ``lower`` and ``upper`` partition
+    ``[0, npts)`` contiguously in span order.
+
+    Parameters
+    ----------
+    lower : :class:`numpy.ndarray` of int
+        First data index (inclusive) in each span.
+    upper : :class:`numpy.ndarray` of int
+        Last data index (inclusive) in each span.
+    npts : :obj:`int`
+        Total number of data points.
+
+    Returns
+    -------
+    :class:`numpy.ndarray` of int or None
+        1D array of length ``npts`` giving the span index of each point, or
+        ``None`` if the spans are empty, overlap, have gaps, or are not in
+        ascending order.
+    """
+    nspan = len(lower)
+    if nspan == 0 or npts == 0:
+        return None
+    counts = upper - lower + 1
+    nonempty = counts > 0
+    if not np.any(nonempty):
+        return None
+    lo_ne = lower[nonempty]
+    hi_ne = upper[nonempty]
+    if lo_ne[0] != 0 or hi_ne[-1] != npts - 1:
+        return None
+    if lo_ne.size > 1 and not np.all(lo_ne[1:] == hi_ne[:-1] + 1):
+        return None
+    return np.repeat(np.arange(nspan, dtype=np.intp), np.maximum(counts, 0))
+
+
 # ---------------------------------------------------------------------------
 # Knots — knot-vector construction strategy
 # ---------------------------------------------------------------------------
@@ -652,30 +689,132 @@ class BSpline:
             Right-hand side vector (padded by ``bw`` zeros).
         """
         goodbk = self.bkpt_gpm[self.nord:]
-        nn = goodbk.sum()
+        nn = int(goodbk.sum())
         bw = A.shape[1]
         nfull = self._poly_scale(nn)
+        nspan = nn - self.nord + 1
+        npts = A.shape[0]
+        stride = self._poly_scale(1)
+
+        alpha = np.zeros((bw, nfull + bw), dtype=float)
+        beta = np.zeros(nfull + bw, dtype=float)
+        if nspan <= 0:
+            return alpha, beta
+
+        lazy = isinstance(A, _OuterProductDesign)
+
+        # Vectorized bincount assembly when there are many small spans (where
+        # Python loop overhead dominates over BLAS-3 Gram blocks).
+        if npts <= 1_000_000:
+            if lazy:
+                nord = self.nord
+                npoly = A.P.shape[1]
+                n_bc = (
+                    (nord * (nord + 1) // 2) * (npoly * (npoly + 1) // 2) + nord * npoly
+                )
+            else:
+                n_bc = bw * (bw + 1) // 2 + bw
+            if npts * n_bc < 2000 * nspan:
+                span = _contiguous_span_indices(lower[:nspan], upper[:nspan], npts)
+                if span is not None:
+                    if lazy:
+                        B = A.B
+                        P = A.P
+                        Bw = B if w is None else B * w[:,np.newaxis]
+                        yw = y if w is None else y * w
+                        pp = {}
+                        for p in range(npoly):
+                            pp_p = P[:,p]
+                            for q in range(p, npoly):
+                                pp[(p, q)] = pp_p * P[:,q]
+                        for i in range(nord):
+                            bi = B[:,i]
+                            biw = Bw[:,i]
+                            yw_bi = yw * bi
+                            for p in range(npoly):
+                                row = i * npoly + p
+                                beta[row:row + nspan * npoly:npoly] += np.bincount(
+                                    span, weights=yw_bi * P[:,p], minlength=nspan
+                                )
+                            bi_biw = biw * bi
+                            for p in range(npoly):
+                                row = i * npoly + p
+                                for q in range(p, npoly):
+                                    col = i * npoly + q
+                                    alpha[col - row, row:row + nspan * npoly:npoly] += (
+                                        np.bincount(
+                                            span, weights=bi_biw * pp[(p, q)],
+                                            minlength=nspan
+                                        )
+                                    )
+                            for j in range(i + 1, nord):
+                                biw_bj = biw * B[:,j]
+                                for p in range(npoly):
+                                    row_p = i * npoly + p
+                                    col_p = j * npoly + p
+                                    alpha[
+                                        col_p - row_p, row_p:row_p + nspan * npoly:npoly
+                                    ] += np.bincount(
+                                        span, weights=biw_bj * pp[(p, p)], minlength=nspan
+                                    )
+                                    for q in range(p + 1, npoly):
+                                        bc = np.bincount(
+                                            span, weights=biw_bj * pp[(p, q)],
+                                            minlength=nspan
+                                        )
+                                        r1 = i * npoly + p
+                                        c1 = j * npoly + q
+                                        alpha[c1 - r1, r1:r1 + nspan * npoly:npoly] += bc
+                                        r2 = i * npoly + q
+                                        c2 = j * npoly + p
+                                        alpha[c2 - r2, r2:r2 + nspan * npoly:npoly] += bc
+                        return alpha, beta
+
+                    aw = A if w is None else A * w[:,np.newaxis]
+                    yw = y if w is None else y * w
+                    for r in range(bw):
+                        beta[r:r + nspan * stride:stride] += np.bincount(
+                            span, weights=yw * A[:,r], minlength=nspan
+                        )
+                        ar_w = aw[:,r]
+                        for c in range(r, bw):
+                            alpha[c - r, r:r + nspan * stride:stride] += np.bincount(
+                                span, weights=ar_w * A[:,c], minlength=nspan
+                            )
+                    return alpha, beta
 
         sqrt_w = None if w is None else np.sqrt(w)
         yw = y if w is None else y * sqrt_w
 
-        alpha = np.zeros((bw, nfull + bw), dtype=float)
-        beta = np.zeros(nfull + bw, dtype=float)
-
         # Upper-triangle indices of a (bw, bw) Gram block.
         # Scatter rule: superdiagonal = bi_col - bi_row; alpha column = bi_row + itop.
         bi_row, bi_col = np.triu_indices(bw)
+        d_idx = bi_col - bi_row
 
-        for k in range(nn - self.nord + 1):
+        if lazy:
+            B_w = A.B if sqrt_w is None else A.B * sqrt_w[:,np.newaxis]
+            P = A.P
+            for k in range(nspan):
+                if upper[k] < lower[k]:
+                    continue
+                sl = slice(lower[k], upper[k] + 1)
+                itop = k * stride
+                a2 = (B_w[sl,:,np.newaxis] * P[sl,np.newaxis,:]).reshape(-1, bw)
+                work = a2.T @ a2
+                alpha[d_idx, bi_row + itop] += work[bi_row, bi_col]
+                beta[itop:min(itop, nfull) + bw] += yw[sl] @ a2
+            return alpha, beta
+
+        for k in range(nspan):
             if upper[k] < lower[k]:
                 continue
             sl = slice(lower[k], upper[k] + 1)
-            itop = self._poly_scale(k)
+            itop = k * stride
             # Whiten the design matrix one span at a time, rather than making
             # a whitened copy of the whole (N, bw) matrix up front.
             a2 = A[sl, :] if sqrt_w is None else A[sl, :] * sqrt_w[sl, np.newaxis]
             work = a2.T @ a2                        # (bw, bw) Gram block
-            alpha[bi_col - bi_row, bi_row + itop] += work[bi_row, bi_col]
+            alpha[d_idx, bi_row + itop] += work[bi_row, bi_col]
             beta[itop:min(itop, nfull) + bw] += yw[sl] @ a2
 
         return alpha, beta
@@ -778,12 +917,29 @@ class BSpline:
         :class:`numpy.ndarray`, shape (N,)
             Fitted model values.
         """
-        n = self.bkpt_gpm.sum() - self.nord
+        n = int(self.bkpt_gpm.sum()) - self.nord
         coeffbk = self.bkpt_gpm[self.nord:].nonzero()[0]
         goodcoeff = self.coeff[coeffbk]  # (nn,)
 
-        yfit = np.zeros(A.shape[0], dtype=float)
-        for k in range(n - self.nord + 1):
+        nspan = n - self.nord + 1
+        npts = A.shape[0]
+        yfit = np.zeros(npts, dtype=float)
+        if nspan <= 0:
+            return yfit
+
+        if npts < 128 * nspan:
+            span = _contiguous_span_indices(lower[:nspan], upper[:nspan], npts)
+            if span is not None:
+                chunk = 65536
+                offs = np.arange(self.nord)
+                for start in range(0, npts, chunk):
+                    sl = slice(start, start + chunk)
+                    yfit[sl] = np.einsum(
+                        'ni,ni->n', A[sl], goodcoeff[span[sl,np.newaxis] + offs]
+                    )
+                return yfit
+
+        for k in range(nspan):
             if lower[k] <= upper[k]:
                 sl = slice(lower[k], upper[k] + 1)
                 yfit[sl] = A[sl, :] @ goodcoeff[k:k + self.nord]
@@ -1474,13 +1630,30 @@ class BSpline2D(BSpline):
         _coeff = self.coeff if coeff is None else coeff
         _npoly = self.npoly if npoly is None else npoly
 
-        n = self.bkpt_gpm.sum() - self.nord
+        n = int(self.bkpt_gpm.sum()) - self.nord
         coeffbk = self.bkpt_gpm[self.nord:].nonzero()[0]
         goodcoeff = _coeff[coeffbk, :]  # (nn, npoly)
 
         lazy = isinstance(A, _OuterProductDesign)
-        yfit = np.zeros(A.shape[0], dtype=float)
-        for k in range(n - self.nord + 1):
+        nspan = n - self.nord + 1
+        npts = A.shape[0]
+        yfit = np.zeros(npts, dtype=float)
+        if nspan <= 0:
+            return yfit
+
+        if lazy and npts < 64 * nspan:
+            span = _contiguous_span_indices(lower[:nspan], upper[:nspan], npts)
+            if span is not None:
+                chunk = 65536
+                offs = np.arange(self.nord)
+                for start in range(0, npts, chunk):
+                    sl = slice(start, start + chunk)
+                    c_n = goodcoeff[span[sl,np.newaxis] + offs,:]
+                    tmp = np.einsum('ni,nij->nj', A.B[sl], c_n)
+                    yfit[sl] = np.einsum('nj,nj->n', tmp, A.P[sl])
+                return yfit
+
+        for k in range(nspan):
             if lower[k] <= upper[k]:
                 sl = slice(lower[k], upper[k] + 1)
                 if lazy:
