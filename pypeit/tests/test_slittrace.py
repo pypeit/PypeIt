@@ -140,3 +140,67 @@ def test_io_single():
     ofile.unlink()
 
 
+def test_slit_img_and_spatial_coordinate_image():
+    nspec, nspat = 80, 60
+    spec = np.arange(nspec)
+    spat = np.arange(nspat)
+    bend = 2.5 * (spec / nspec)**2
+    left = np.column_stack([2.0 + bend, 20.0 - bend, 42.0 + 0.5 * bend])
+    right = np.column_stack([12.0 + bend, 33.0 - bend, 55.0 + 0.5 * bend])
+    slits = SlitTraceSet(
+        left, right, 'MultiSlit', nspat=nspat, PYP_SPEC='dummy',
+        specmin=np.array([5.0, -1.0, 10.5]),
+        specmax=np.array([75.0, 80.0, 65.2])
+    )
+    slits.spat_id = np.array([-5, 25, 48])
+
+    # Reference slit_img computed over the full grid
+    expected_slitid = np.full((nspec, nspat), -1, dtype=int)
+    for i in range(slits.nslits):
+        indx = (
+            (spat[None,:] > left[:,i,None]) & (spat[None,:] < right[:,i,None])
+            & (spec > slits.specmin[i])[:,None] & (spec < slits.specmax[i])[:,None]
+        )
+        expected_slitid[indx] = slits.spat_id[i]
+
+    got_slitid = slits.slit_img()
+    assert np.array_equal(got_slitid, expected_slitid), \
+        'slit_img must match the full-grid mask bit-for-bit'
+
+    # Reference spatial_coordinate_image(full=False) with internal slitid_img
+    expected_coo = np.zeros((nspec, nspat), dtype=float)
+    slitwidth = right - left
+    for i in range(slits.nslits):
+        coo = (spat[None,:] - left[:,i,None]) / slitwidth[:,i,None]
+        indx = expected_slitid == slits.spat_id[i]
+        expected_coo[indx] = coo[indx]
+
+    assert np.array_equal(slits.spatial_coordinate_image(), expected_coo), \
+        'spatial_coordinate_image(slitid_img=None) must match full-grid reference'
+
+    # External padded slitid_img with unpadded coordinates (multi-slit and single-slit)
+    padded_slitid = slits.slit_img(pad=3)
+    expected_padded_coo = np.zeros((nspec, nspat), dtype=float)
+    for i in range(slits.nslits):
+        coo = (spat[None,:] - left[:,i,None]) / slitwidth[:,i,None]
+        indx = padded_slitid == slits.spat_id[i]
+        expected_padded_coo[indx] = coo[indx]
+
+    assert np.array_equal(
+        slits.spatial_coordinate_image(slitid_img=padded_slitid), expected_padded_coo
+    ), 'spatial_coordinate_image with external padded slitid_img must match full-grid reference'
+
+    # Single-slit subset with external slitid_img
+    expected_single = np.zeros((nspec, nspat), dtype=float)
+    coo1 = (spat[None,:] - left[:,1,None]) / slitwidth[:,1,None]
+    indx1 = padded_slitid == slits.spat_id[1]
+    expected_single[indx1] = coo1[indx1]
+    assert np.array_equal(
+        slits.spatial_coordinate_image(slitidx=1, slitid_img=padded_slitid), expected_single
+    ), 'Single-slit spatial_coordinate_image with external slitid_img must match reference'
+
+    # full=True for single slit
+    assert np.array_equal(slits.spatial_coordinate_image(slitidx=1, full=True), coo1), \
+        'spatial_coordinate_image(full=True) must match full-grid coordinates'
+
+

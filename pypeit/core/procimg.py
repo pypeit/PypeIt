@@ -11,6 +11,7 @@ from astropy.convolution import convolve, Box2DKernel
 from astropy.timeseries import LombScargle
 import astropy.stats
 import numpy as np
+from numpy.lib.stride_tricks import sliding_window_view
 import scipy.ndimage
 import scipy.optimize
 import scipy.signal
@@ -99,6 +100,75 @@ def boxcar_replicate(arr, boxcar):
     for axis, box in zip(range(arr.ndim), _boxcar):
         _arr = np.repeat(_arr, box, axis=axis)
     return _arr
+
+
+def _compact_obj_filter(sciframe, inv_err, sp, cosmics, objlim, batch_size=2048):
+    """
+    Exclude compact objects from candidate cosmic-ray pixels.
+
+    Computes the same fine-structure criterion as::
+
+        m3 = scipy.ndimage.median_filter(sciframe, size=3, mode='mirror')
+        m37 = scipy.ndimage.median_filter(m3, size=7, mode='mirror')
+        f = np.clip((m3 - m37) * inv_err, 0.01, None)
+        cosmics &= sp / f > objlim
+
+    When the candidates are sparse (fewer than 2% of pixels) and the image is
+    at least 5x5, only the 9x9 ``'mirror'``-reflected patches around the
+    candidate pixels are evaluated instead of filtering the entire image.
+
+    Parameters
+    ----------
+    sciframe : :class:`numpy.ndarray`
+        2D image array.
+    inv_err : :class:`numpy.ndarray`
+        Inverse noise array, same shape as ``sciframe``.
+    sp : :class:`numpy.ndarray`
+        Median-subtracted Laplacian S/N image, same shape as ``sciframe``.
+    cosmics : :class:`numpy.ndarray`
+        Boolean mask of candidate cosmic-ray pixels, updated in place.
+    objlim : :obj:`float`
+        Minimum contrast between the Laplacian and fine-structure images.
+    batch_size : :obj:`int`, optional
+        Maximum number of candidate pixels evaluated per batch.
+
+    Returns
+    -------
+    :class:`numpy.ndarray`
+        Updated boolean mask of candidate cosmic-ray pixels.
+    """
+    cy, cx = np.nonzero(cosmics)
+    ncr = cy.size
+    if ncr == 0:
+        return cosmics
+
+    nspec, nspat = sciframe.shape
+    if nspec < 5 or nspat < 5 or ncr >= 0.02 * sciframe.size:
+        m3 = scipy.ndimage.median_filter(sciframe, size=3, mode='mirror')
+        m37 = scipy.ndimage.median_filter(m3, size=7, mode='mirror')
+        f = np.clip((m3 - m37) * inv_err, 0.01, None)
+        cosmics &= sp / f > objlim
+        return cosmics
+
+    offsets = np.arange(-4, 5)
+    for start in range(0, ncr, batch_size):
+        stop = min(start + batch_size, ncr)
+        by = cy[start:stop]
+        bx = cx[start:stop]
+        ry = by[:,None] + offsets[None,:]
+        ry = np.where(ry < 0, -ry, np.where(ry >= nspec, 2 * (nspec - 1) - ry, ry))
+        rx = bx[:,None] + offsets[None,:]
+        rx = np.where(rx < 0, -rx, np.where(rx >= nspat, 2 * (nspat - 1) - rx, rx))
+        patches = sciframe[ry[:,:,None], rx[:,None,:]]
+        win3 = sliding_window_view(patches, (3, 3), axis=(1, 2)).reshape(stop - start, 49, 9)
+        m3_win = np.partition(win3, 4, axis=-1)[..., 4]
+        m3_cen = m3_win[:,24]
+        m37_cen = np.partition(m3_win, 24, axis=-1)[:,24]
+        f = np.clip((m3_cen - m37_cen) * inv_err[by, bx], 0.01, None)
+        reject = np.logical_not((sp[by, bx] / f) > objlim)
+        if np.any(reject):
+            cosmics[by[reject], bx[reject]] = False
+    return cosmics
 
 
 def lacosmic(sciframe, saturation=None, nonlinear=1., bpm=None, varframe=None, maxiter=1, grow=1.5,
@@ -201,8 +271,6 @@ def lacosmic(sciframe, saturation=None, nonlinear=1., bpm=None, varframe=None, m
     laplkernel = np.array([[0.0, -1.0, 0.0],
                            [-1.0, 4.0, -1.0],
                            [0.0, -1.0, 0.0]])
-    # - Growth kernel
-    growkernel = np.ones((3,3), dtype=bool)
     for i in range(maxiter):
 
         if varframe is None:
@@ -225,7 +293,8 @@ def lacosmic(sciframe, saturation=None, nonlinear=1., bpm=None, varframe=None, m
         sp = s - scipy.ndimage.median_filter(s, size=5, mode='mirror')
 
         # Candidate cosmic rays
-        cosmics = sp > sigclip
+        high_sig = sp > sigclip
+        cosmics = high_sig.copy()
         ncr = np.sum(cosmics)
         log.info(f'Found {ncr} candidate cosmic-ray pixels')
 
@@ -236,28 +305,26 @@ def lacosmic(sciframe, saturation=None, nonlinear=1., bpm=None, varframe=None, m
             log.info(f'Reduced to {ncr} candidates after excluding known bad pixels.')
 
         if remove_compact_obj:
-            # Build the fine structure image
-            m3 = scipy.ndimage.median_filter(_sciframe, size=3, mode='mirror')
-            m37 = scipy.ndimage.median_filter(m3, size=7, mode='mirror')
-            # TODO: How does clip treat NaNs?
-            f = np.clip((m3 - m37) * _inv_err, 0.01, None)
-            # Require cosmics to have significant contrast
-            cosmics &= sp/f > objlim
+            # Build the fine structure image (evaluated on sparse candidates when possible)
+            cosmics = _compact_obj_filter(_sciframe, _inv_err, sp, cosmics, objlim)
             ncr = np.sum(cosmics)
             log.info(f'Reduced to {ncr} candidates after excluding compact objects.')
 
         # What follows is a special treatment for neighbors, with more relaxed
         # constraints.
         log.info("Finding neighboring pixels affected by cosmic rays")
-        # We grow these cosmics a first time to determine the immediate
-        # neighborhod, keeping those that also meet the S/N requirement
-        cosmics = scipy.ndimage.binary_dilation(cosmics, structure=growkernel)
-        cosmics &= sp > sigclip
+        if ncr > 0:
+            # We grow these cosmics a first time to determine the immediate
+            # neighborhood, keeping those that also meet the S/N requirement.
+            # A 3x3 maximum filter is separable and identical to binary_dilation
+            # with an all-True 3x3 structure.
+            cosmics = scipy.ndimage.maximum_filter(cosmics, size=3, mode='constant', cval=False)
+            cosmics &= high_sig
 
-        # Now we repeat this procedure, but lower the detection limit to sigmalimlow :
-        cosmics = scipy.ndimage.binary_dilation(cosmics, structure=growkernel)
-        cosmics &= sp > sigcliplow
-        ncr = np.sum(cosmics)
+            # Now we repeat this procedure, but lower the detection limit to sigcliplow
+            cosmics = scipy.ndimage.maximum_filter(cosmics, size=3, mode='constant', cval=False)
+            cosmics &= sp > sigcliplow
+            ncr = np.sum(cosmics)
         log.info(f'Changed to {ncr} candidates after evaluating neighboring pixels.')
 
         if _bpm is not None:
@@ -279,6 +346,9 @@ def lacosmic(sciframe, saturation=None, nonlinear=1., bpm=None, varframe=None, m
         # Prepare for the next iteration
         log.info('Preparing for next iteration')
         _sciframe = boxcar_fill(_sciframe, 5, bpm=crmask if _bpm is None else crmask | _bpm)
+
+    if not np.any(crmask):
+        return crmask
 
     if not rm_false_pos:
         return grow_mask(crmask, grow) if grow > 0 else crmask
@@ -515,13 +585,24 @@ def grow_mask(mask, radius):
         `numpy.ndarray`_: The boolean mask grown with the masked region grown by
         the provided radius.
     """
+    if not np.any(mask):
+        return mask.astype(bool, copy=True)
     # Prep for the dilation structure
-    size = int(radius*2+1)
-    if size % 2 == 0:
-        size += 1
-    x, y = np.meshgrid(np.arange(size) - size//2, np.arange(size) - size//2)
+    half = int(np.floor(radius))
+    if half <= 0:
+        return mask.astype(bool, copy=True)
+    size = 2 * half + 1
+    coords = np.arange(size) - half
+    x, y = np.meshgrid(coords, coords)
+    struct = x**2 + y**2 <= radius**2
+    # When the disk fills the square (e.g., radius=1.5 -> 3x3), a separable
+    # maximum filter gives the exact same result much faster.
+    if np.all(struct):
+        return scipy.ndimage.maximum_filter(
+            mask.astype(bool, copy=False), size=size, mode='constant', cval=False
+        )
     # Dilate the mask
-    return scipy.ndimage.binary_dilation(mask, structure=x**2 + y**2 <= radius**2)
+    return scipy.ndimage.binary_dilation(mask, structure=struct)
 
 
 def gain_frame(amp_img, gain):

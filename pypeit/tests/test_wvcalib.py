@@ -42,8 +42,9 @@ def test_map_fwhm_without_arc_lines_uses_configured_values(monkeypatch, sigdetec
     edges_right = edges_left + 4.
     thresholds = []
 
-    def fake_get_censpec(*args, **kwargs):
-        return np.zeros((nspec, 1)), np.zeros((nspec, 1), dtype=bool), np.array([False])
+    def fake_get_censpec(spat_vecs, *args, **kwargs):
+        n = spat_vecs.shape[1]
+        return np.zeros((nspec, n)), np.zeros((nspec, n), dtype=bool), np.zeros(n, dtype=bool)
 
     def fake_detect_lines(spec, sigdetect, fwhm, bpm):
         thresholds.append(sigdetect)

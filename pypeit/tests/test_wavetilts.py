@@ -107,3 +107,36 @@ def test_grow_mask_matches_convolution(pad_spec, pad_spat):
     assert np.sum(grown) > np.sum(mask), 'the mask must grow'
     assert np.array_equal(grown, expected), \
         'the grown mask must be identical to the thresholded convolution'
+
+
+def test_fit2tiltimg_matches_fit2tilts():
+    nspec, nspat = 64, 50
+    coeffs = np.zeros((2, 2, 2))
+    coeffs[1, 0, 0] = 1.0
+    coeffs[0, 1, 0] = 0.015
+    coeffs[1, 0, 1] = 0.98
+    coeffs[0, 1, 1] = -0.02
+    wvtilts = wavetilts.WaveTilts(
+        nslit=2,
+        coeffs=coeffs,
+        spat_id=np.array([-12, 35]),
+        func2d='legendre2d',
+        spat_order=np.array([1, 1]),
+        spec_order=np.array([1, 1])
+    )
+    slitmask = np.full((nspec, nspat), -1, dtype=int)
+    slitmask[3:60, 4:16] = -12
+    slitmask[1:63, 28:44] = 35
+
+    got = wvtilts.fit2tiltimg(slitmask, flexure=0.75)
+
+    expected = np.zeros_like(slitmask, dtype=float)
+    for slit_idx, slit_spat in enumerate(wvtilts.spat_id):
+        mask = slitmask == slit_spat
+        expected[mask] = tracewave.fit2tilts(
+            slitmask.shape, coeffs[:,:,slit_idx], 'legendre2d',
+            spat_shift=-0.75, slit_mask=mask
+        )[mask]
+
+    assert np.array_equal(got, expected), \
+        'fit2tiltimg must match per-slit fit2tilts bit-for-bit'
