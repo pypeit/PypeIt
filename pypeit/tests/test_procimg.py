@@ -368,6 +368,136 @@ def test_lacosmic_spatial_median_residual_disabled():
     rng = np.random.default_rng(0)
     image = rng.normal(size=(20, 30))
     crmask = procimg.lacosmic_spatial_median_residual(image, median_width=1)
-    assert not np.any(crmask)
-    assert crmask.shape == image.shape
+    assert not np.any(crmask), 'Disabled spatial median residual should flag no pixels'
+    assert crmask.shape == image.shape, 'Output mask shape should match input image'
+
+
+def test_lacosmic_laplacian_and_median5_parity():
+    from astropy.convolution import convolve as astropy_convolve
+    import scipy.ndimage
+
+    rng = np.random.default_rng(101)
+    img = rng.normal(100.0, 15.0, size=(37, 29))
+    img[10,12] += 1500.0
+    inv_err = utils.inverse(np.sqrt(np.abs(img)))
+    laplkernel = np.array([[0.0, -1.0, 0.0], [-1.0, 4.0, -1.0], [0.0, -1.0, 0.0]])
+
+    deriv = astropy_convolve(
+        procimg.boxcar_replicate(img, 2), laplkernel, normalize_kernel=False,
+        boundary='extend'
+    )
+    expected_s = utils.rebinND(np.clip(deriv, 0, None), img.shape) * inv_err / 2.0
+    got_s = procimg._lacosmic_laplacian(img, inv_err, laplkernel, chunk=10)
+    assert np.allclose(got_s, expected_s, rtol=0.0, atol=1e-13), \
+        'Native-resolution Laplacian should match 2x upsampled convolution'
+
+    # Small-array fallback (<2x2)
+    tiny = np.array([[5.0, 1.0]])
+    tiny_ie = np.ones_like(tiny)
+    deriv_t = astropy_convolve(
+        procimg.boxcar_replicate(tiny, 2), laplkernel, normalize_kernel=False,
+        boundary='extend'
+    )
+    expected_t = utils.rebinND(np.clip(deriv_t, 0, None), tiny.shape) * tiny_ie / 2.0
+    got_t = procimg._lacosmic_laplacian(tiny, tiny_ie, laplkernel)
+    assert np.array_equal(got_t, expected_t), 'Small-array Laplacian fallback should match'
+
+    # 5x5 median filter parity including edges, corners, and chunk boundaries
+    expected_m5 = scipy.ndimage.median_filter(img, size=5, mode='mirror')
+    got_m5 = procimg._median_filter_5x5(img, chunk=7)
+    assert np.array_equal(got_m5, expected_m5), \
+        'Chunked 5x5 median filter must match scipy.ndimage.median_filter bit-for-bit'
+
+    # Small-array fallback (<3x3)
+    small = rng.normal(size=(2, 5))
+    assert np.array_equal(
+        procimg._median_filter_5x5(small),
+        scipy.ndimage.median_filter(small, size=5, mode='mirror')
+    ), 'Small-array 5x5 median fallback must match scipy.ndimage.median_filter'
+
+
+def test_boxcar_fill_sparse_and_dense_parity():
+    from astropy.convolution import convolve as astropy_convolve, Box2DKernel
+
+    rng = np.random.default_rng(202)
+    img = rng.normal(50.0, 5.0, size=(60, 60))
+
+    # Sparse mask (<2% of pixels) including corners, edges, and a 7x7 hole
+    # requiring multiple iterations
+    bpm = np.zeros(img.shape, dtype=bool)
+    bpm[0,0] = True
+    bpm[0,1] = True
+    bpm[1,0] = True
+    bpm[-1,-1] = True
+    bpm[20:27,30:37] = True
+    bpm[45,10] = True
+
+    ref = img.copy()
+    ref[bpm] = np.nan
+    kernel = Box2DKernel(5)
+    msk = bpm.copy()
+    while np.any(msk):
+        ref[msk] = astropy_convolve(ref, kernel)[msk]
+        msk = np.isnan(ref)
+
+    got = procimg.boxcar_fill(img, 5, bpm=bpm)
+    assert np.allclose(got, ref, rtol=1e-13, atol=1e-13), \
+        'Sparse boxcar_fill must match astropy convolution across edges and multi-iteration holes'
+
+    # Limited maxiter leaves central hole pixels filled with fill_value
+    got_limited = procimg.boxcar_fill(img, 5, bpm=bpm, maxiter=1, fill_value=-99.0)
+    assert got_limited[23,33] == -99.0, \
+        'Unfilled pixel after maxiter=1 should receive fill_value'
+
+    # Dense mask (>2% of pixels) switches cleanly to convolution fallback
+    dense_bpm = rng.random(img.shape) < 0.1
+    got_dense = procimg.boxcar_fill(img, 5, bpm=dense_bpm)
+    assert np.all(np.isfinite(got_dense)), 'Dense boxcar_fill should fill all masked pixels'
+
+
+def test_cr_screen_and_lut_and_rect_slice_parity():
+    rng = np.random.default_rng(303)
+    arr = rng.normal(2.0, 1.5, size=(25, 30))
+
+    # Unmasked fast path
+    expected = np.ma.divide(
+        np.abs(arr - np.median(arr, axis=1)[:,None]),
+        (1.4826 * np.median(np.abs(arr - np.median(arr, axis=1)[:,None]), axis=1))[:,None]
+    ).filled(0.0)
+    got = procimg.cr_screen(arr)
+    assert np.array_equal(got, expected), 'Unmasked cr_screen fast path must be bit-identical'
+
+    # Partial masked rows split path
+    arr_partial = arr.copy()
+    arr_partial[3,5] = 0.0
+    arr_partial[10,:] = 0.0
+    _a = np.ma.MaskedArray(arr_partial, mask=(arr_partial == 0.0))
+    med = np.ma.median(_a, axis=1)
+    d = np.abs(_a - med[:,None])
+    mad = 1.4826 * np.ma.median(d, axis=1)
+    expected_p = np.ma.divide(d, mad[:,None]).filled(0.0)
+    got_p = procimg.cr_screen(arr_partial)
+    assert np.array_equal(got_p, expected_p), \
+        'Partially masked cr_screen must match MaskedArray implementation bit-for-bit'
+
+    # gain_frame and rn2_frame LUT parity (including ADU + digitization + out-of-range fallback)
+    amps = np.zeros((12, 14), dtype=int)
+    amps[:6,:7] = 1
+    amps[:6,7:] = 2
+    amps[6:,:7] = 3
+    amps[6:,7:] = 4
+    gains = [1.1, 1.2, 1.3, 1.4]
+    rn = [3.0, 3.5, 4.0, 4.5]
+    g_img = procimg.gain_frame(amps, gains)
+    for idx, val in enumerate(gains, start=1):
+        assert np.all(g_img[amps == idx] == val), f'gain_frame mismatch for amp {idx}'
+    rn_adu = procimg.rn2_frame(amps, rn, units='ADU', gain=gains, digitization=True)
+    for idx, (r, g) in enumerate(zip(rn, gains), start=1):
+        expected_v = (r**2 + g**2 / 12.0) / g**2
+        assert np.all(rn_adu[amps == idx] == expected_v), f'rn2_frame ADU mismatch for amp {idx}'
+
+    # rect_slice_with_mask empty mask raises ValueError
+    with pytest.raises(ValueError):
+        procimg.rect_slice_with_mask(arr, np.zeros_like(arr, dtype=int), mask_val=9)
+
 

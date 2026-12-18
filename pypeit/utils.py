@@ -1295,6 +1295,14 @@ def inverse(array):
     Returns:
         `numpy.ndarray`_: Result of controlled ``1/array`` calculation.
     """
+    if (
+        isinstance(array, np.ndarray) and not isinstance(array, np.ma.MaskedArray)
+        and array.ndim > 0
+    ):
+        dtype = array.dtype if np.issubdtype(array.dtype, np.floating) else np.float64
+        out = np.zeros(array.shape, dtype=dtype)
+        np.divide(1.0, array, out=out, where=(array > 0.0))
+        return out
     return (array > 0.0) / (np.abs(array) + (array == 0.0))
 
 
@@ -1565,6 +1573,8 @@ def replace_bad(frame, bpm):
         raise PypeItError("Input frame and BPM have different shapes")
     # Replace bad pixels with the nearest (good) neighbour
     log.info("Replacing bad pixels")
+    if not np.any(bpm):
+        return frame.copy()
     ind = scipy.ndimage.distance_transform_edt(bpm, return_distances=False, return_indices=True)
     return frame[tuple(ind)]
 

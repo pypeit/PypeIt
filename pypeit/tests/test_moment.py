@@ -204,3 +204,35 @@ def test_mixed_widths_nan_beyond_narrow_aperture():
     img[0,26] = np.nan
     result = moment.moment1d(img, col, width)[0]
     assert np.array_equal(result, expected), 'NaN in the padding changed the narrow aperture'
+
+
+def test_moment1d_chunked_and_edge_cases():
+    rng = np.random.default_rng(55)
+    nrow, ncol = 450, 80
+    img = rng.uniform(5.0, 20.0, size=(nrow, ncol))
+    ivar = rng.uniform(0.1, 2.0, size=(nrow, ncol))
+    ivar[10,:] = 0.0
+    bpm = np.zeros((nrow, ncol), dtype=bool)
+    bpm[20,15] = True
+    fwgt = rng.uniform(0.5, 1.5, size=(nrow, ncol))
+
+    # 450 * 40 = 18000 apertures > 16384 chunk size, testing multi-chunk assembly
+    cols = np.linspace(5.0, 74.0, 40)
+    for weighting in ('uniform', 'gaussian'):
+        mu, mue, mum = moment.moment1d(
+            img, cols, 3.5, ivar=ivar, bpm=bpm, fwgt=fwgt, weighting=weighting,
+            order=[0, 1, 2], fill_error=-9.0
+        )
+        assert mu.shape == (3, nrow, 40), f'Unexpected mu shape for {weighting} weighting'
+        # Row 10 has all-zero ivar -> all moment errors must equal fill_error
+        assert np.all(mue[:,10,:] == -9.0), \
+            f'All-zero ivar row should yield fill_error for {weighting} weighting'
+        # Order-1-only path (skips _var0) must match the order-1 slice of [0, 1, 2]
+        mu1, mue1, mum1 = moment.moment1d(
+            img, cols, 3.5, ivar=ivar, bpm=bpm, fwgt=fwgt, weighting=weighting,
+            order=1, fill_error=-9.0
+        )
+        assert np.array_equal(mu1, mu[1]), f'Order-1 mu mismatch for {weighting} weighting'
+        assert np.array_equal(mue1, mue[1]), f'Order-1 mue mismatch for {weighting} weighting'
+        assert np.array_equal(mum1, mum[1]), f'Order-1 mum mismatch for {weighting} weighting'
+

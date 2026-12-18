@@ -7,6 +7,7 @@ from IPython import embed
 
 import warnings
 
+import bottleneck
 from astropy.convolution import convolve, Box2DKernel
 from astropy.timeseries import LombScargle
 import astropy.stats
@@ -23,6 +24,125 @@ from pypeit.core import pydl
 
 # NOTE: This is slower than utils.rebin_evlist by a factor of ~2, but avoids an
 # error when the shape of arr is not an integer multiple of boxcar.
+def _lacosmic_laplacian(sciframe, inv_err, laplkernel, chunk=256):
+    r"""
+    Evaluate the 2x-subsampled positive Laplacian S/N image at native
+    resolution.
+
+    Algebraically equivalent to::
+
+        deriv = convolve(
+            boxcar_replicate(sciframe, 2), laplkernel,
+            normalize_kernel=False, boundary='extend'
+        )
+        s = (
+            utils.rebinND(np.clip(deriv, 0, None), sciframe.shape)
+            * inv_err / 2.0
+        )
+
+    without materializing the 4x larger upsampled image.  Falls back to the
+    explicit convolution if the image is smaller than 2x2 or contains
+    non-finite values.
+
+    Parameters
+    ----------
+    sciframe : :class:`numpy.ndarray`
+        2D image array.
+    inv_err : :class:`numpy.ndarray`
+        Inverse noise array matching the shape of ``sciframe``.
+    laplkernel : :class:`numpy.ndarray`
+        3x3 Laplacian kernel used by the fallback path.
+    chunk : :obj:`int`, optional
+        Number of rows processed per cache-resident chunk.
+
+    Returns
+    -------
+    :class:`numpy.ndarray`
+        Laplacian S/N image matching the shape of ``sciframe``.
+    """
+    if (
+        sciframe.ndim != 2 or sciframe.shape[0] < 2 or sciframe.shape[1] < 2
+        or not np.all(np.isfinite(sciframe))
+    ):
+        deriv = convolve(
+            boxcar_replicate(sciframe, 2), laplkernel, normalize_kernel=False,
+            boundary='extend'
+        )
+        return utils.rebinND(np.clip(deriv, 0, None), sciframe.shape) * inv_err / 2.0
+
+    nrow, ncol = sciframe.shape
+    out = np.empty((nrow, ncol), dtype=np.float64)
+    for r0 in range(0, nrow, chunk):
+        r1 = min(r0 + chunk, nrow)
+        cur = np.asarray(sciframe[r0:r1], dtype=np.float64)
+        if r0 == 0:
+            up = np.empty_like(cur)
+            up[0] = cur[0]
+            up[1:] = cur[:-1]
+        else:
+            up = np.asarray(sciframe[r0 - 1:r1 - 1], dtype=np.float64)
+        if r1 == nrow:
+            dn = np.empty_like(cur)
+            dn[:-1] = cur[1:]
+            dn[-1] = cur[-1]
+        else:
+            dn = np.asarray(sciframe[r0 + 1:r1 + 1], dtype=np.float64)
+        du = cur - up
+        dd = cur - dn
+        dl = np.empty_like(cur)
+        dl[:,0] = 0.0
+        dl[:,1:] = cur[:,1:] - cur[:,:-1]
+        dr = np.empty_like(cur)
+        dr[:,-1] = 0.0
+        dr[:,:-1] = cur[:,:-1] - cur[:,1:]
+        acc = np.maximum(du + dl, 0.0)
+        acc += np.maximum(du + dr, 0.0)
+        acc += np.maximum(dd + dl, 0.0)
+        acc += np.maximum(dd + dr, 0.0)
+        acc *= 0.125
+        acc *= inv_err[r0:r1]
+        out[r0:r1] = acc
+    return out
+
+
+def _median_filter_5x5(arr, chunk=8):
+    """
+    Compute a 5x5 mirror-boundary median filter in cache-resident row chunks.
+
+    Matches :func:`scipy.ndimage.median_filter` with ``size=5`` and
+    ``mode='mirror'`` bit-for-bit on finite 2D arrays with shape at least 3x3,
+    falling back to :func:`scipy.ndimage.median_filter` otherwise.
+
+    Parameters
+    ----------
+    arr : :class:`numpy.ndarray`
+        2D input array.
+    chunk : :obj:`int`, optional
+        Number of output rows per chunk.
+
+    Returns
+    -------
+    :class:`numpy.ndarray`
+        5x5 median-filtered array with the same shape and dtype as ``arr``.
+    """
+    if (
+        arr.ndim != 2 or arr.shape[0] < 3 or arr.shape[1] < 3
+        or not np.all(np.isfinite(arr))
+    ):
+        return scipy.ndimage.median_filter(arr, size=5, mode='mirror')
+
+    nrow, ncol = arr.shape
+    out = np.empty_like(arr)
+    padded = np.pad(arr, ((2, 2), (2, 2)), mode='reflect')
+    for r0 in range(0, nrow, chunk):
+        r1 = min(r0 + chunk, nrow)
+        win = np.lib.stride_tricks.sliding_window_view(
+            padded[r0:r1 + 4], (5, 5)
+        ).reshape(r1 - r0, ncol, 25)
+        out[r0:r1] = np.partition(win, 12, axis=-1)[...,12]
+    return out
+
+
 def boxcar_average(arr, boxcar):
     """
     Boxcar average an array.
@@ -207,22 +327,19 @@ def lacosmic(sciframe, saturation=None, nonlinear=1., bpm=None, varframe=None, m
 
         if varframe is None:
             log.info("Updating the noise model")
-            m5 = scipy.ndimage.median_filter(_sciframe, size=5, mode='mirror')
+            m5 = _median_filter_5x5(_sciframe)
             noise = np.sqrt(np.absolute(m5))
             # NOTE: Inverting the error avoids division by 0 errors
             _inv_err = utils.inverse(noise)
 
         # Use the Laplacian transform to construct the image 2nd derivative and
         # get its S/N.  NOTE: the division by 2 in the S/N calculation is from
-        # the 2x2 subsampling.  astropy.convolution.convolve gives the same
-        # result as scipy.signal.convolve2d, but is nearly a factor of 2 faster.
+        # the 2x2 subsampling.
         log.info("Convolving image with Laplacian kernel")
-        deriv = convolve(boxcar_replicate(_sciframe, 2), laplkernel, normalize_kernel=False,
-                         boundary='extend')
-        s = utils.rebinND(np.clip(deriv, 0, None), _sciframe.shape) * _inv_err / 2.0
+        s = _lacosmic_laplacian(_sciframe, _inv_err, laplkernel)
 
         # Remove the large structures
-        sp = s - scipy.ndimage.median_filter(s, size=5, mode='mirror')
+        sp = s - _median_filter_5x5(s)
 
         # Candidate cosmic rays
         cosmics = sp > sigclip
@@ -370,8 +487,18 @@ def lacosmic_spatial_median_residual(image, median_width, varframe=None, bpm=Non
     """
     if median_width is None or int(median_width) <= 1:
         return np.zeros(image.shape, dtype=bool)
-    median_image = scipy.ndimage.median_filter(
-        image, size=(1, int(median_width)), mode='nearest')
+    _width = int(median_width)
+    if (
+        _width % 2 == 1 and image.ndim == 2 and image.shape[1] >= 1
+        and np.issubdtype(image.dtype, np.floating) and np.all(np.isfinite(image))
+    ):
+        half = _width // 2
+        padded = np.pad(image, ((0, 0), (half, half)), mode='edge')
+        median_image = bottleneck.move_median(padded, window=_width, axis=1)[:,_width - 1:]
+    else:
+        median_image = scipy.ndimage.median_filter(
+            image, size=(1, _width), mode='nearest'
+        )
     if varframe is None:
         varframe = np.maximum(np.abs(image), 1.0)
     return lacosmic(
@@ -434,16 +561,61 @@ def boxcar_fill(img, width, bpm=None, maxiter=None, fill_value=np.nan):
         _img = img.copy()
         _msk = bpm.copy()
 
-    # Construct the convolution kernel
-    fillkernel = Box2DKernel(width)
+    # Iteratively fill the masked pixels.  When the mask is sparse, evaluate
+    # the boxcar average directly on patches around the masked pixels instead
+    # of convolving the entire image.
+    has_unmasked_nan = np.any(np.isnan(_img[np.logical_not(_msk)]))
+    use_sparse = (
+        not has_unmasked_nan and _img.ndim == 2 and width % 2 == 1 and width >= 1
+    )
+    fillkernel = None
+    if use_sparse:
+        nrow, ncol = _img.shape
+        half = width // 2
+        offs = np.arange(-half, half + 1)
+    else:
+        fillkernel = Box2DKernel(width)
+        _img[_msk] = np.nan
 
-    # Replace masked pixels with np.nan so that astropy.convolution.convolve
-    # ignores them.
-    _img[_msk] = np.nan
-
-    # Iteratively fill the masked pixels
     filliter = 0
     while np.any(_msk) and (maxiter is None or filliter < maxiter):
+        if use_sparse:
+            my, mx = np.nonzero(_msk)
+            nmasked = my.size
+            if nmasked <= 0.02 * _img.size:
+                new_vals = np.empty(nmasked, dtype=np.float64)
+                filled = np.zeros(nmasked, dtype=bool)
+                for start in range(0, nmasked, 4096):
+                    stop = min(start + 4096, nmasked)
+                    by = my[start:stop,None] + offs[None,:]
+                    bx = mx[start:stop,None] + offs[None,:]
+                    in_y = (by >= 0) & (by < nrow)
+                    in_x = (bx >= 0) & (bx < ncol)
+                    cy = np.clip(by, 0, nrow - 1)
+                    cx = np.clip(bx, 0, ncol - 1)
+                    in_bounds = in_y[:,:,None] & in_x[:,None,:]
+                    p_vals = np.where(in_bounds, _img[cy[:,:,None],cx[:,None,:]], 0.0)
+                    p_good = np.where(
+                        in_bounds, np.logical_not(_msk[cy[:,:,None],cx[:,None,:]]), True
+                    )
+                    p_vals = np.where(p_good, p_vals, 0.0)
+                    cnt = np.sum(p_good, axis=(1, 2))
+                    ok = cnt > 0
+                    filled[start:stop] = ok
+                    if np.any(ok):
+                        new_vals[start:stop][ok] = np.sum(p_vals[ok], axis=(1, 2)) / cnt[ok]
+                if np.any(filled):
+                    _img[my[filled],mx[filled]] = new_vals[filled]
+                    _msk[my[filled],mx[filled]] = False
+                else:
+                    break
+                filliter += 1
+                continue
+            # Dense mask: switch to astropy convolution for remaining iterations
+            use_sparse = False
+            fillkernel = Box2DKernel(width)
+            _img[_msk] = np.nan
+
         # TODO: Suppress the astropy warning when the returned array still has
         # NaNs in it.
         _img[_msk] = convolve(_img, fillkernel)[_msk]
@@ -484,7 +656,36 @@ def cr_screen(a, mask_value=0.0, spatial_axis=1):
         raise PypeItError('Spatial axis must be 0 or 1.')
 
     # Mask the pixels equal to mask value: should use np.isclose()
-    _a = np.ma.MaskedArray(a, mask=(a==mask_value))
+    mask = a == mask_value
+    if np.all(np.isfinite(a)):
+        if not np.any(mask):
+            meda = np.median(a, axis=spatial_axis, keepdims=True)
+            d = np.absolute(a - meda)
+            mada = 1.4826 * np.median(d, axis=spatial_axis, keepdims=True)
+            out = np.full(a.shape, mask_value, dtype=float)
+            np.divide(d, mada, out=out, where=(mada != 0.0))
+            return out
+        if spatial_axis == 1:
+            row_has_mask = np.any(mask, axis=1)
+            clean = np.logical_not(row_has_mask)
+            if np.any(clean):
+                out = np.full(a.shape, mask_value, dtype=float)
+                sub = a[clean]
+                med = np.median(sub, axis=1, keepdims=True)
+                d = np.absolute(sub - med)
+                mad = 1.4826 * np.median(d, axis=1, keepdims=True)
+                res = np.full(sub.shape, mask_value, dtype=float)
+                np.divide(d, mad, out=res, where=(mad != 0.0))
+                out[clean] = res
+                if np.any(row_has_mask):
+                    _a = np.ma.MaskedArray(a[row_has_mask], mask=mask[row_has_mask])
+                    med_m = np.ma.median(_a, axis=1)
+                    d_m = np.absolute(_a - med_m[:,None])
+                    mad_m = 1.4826 * np.ma.median(d_m, axis=1)
+                    out[row_has_mask] = np.ma.divide(d_m, mad_m[:,None]).filled(mask_value)
+                return out
+
+    _a = np.ma.MaskedArray(a, mask=mask)
     # Get the median along the spatial axis
     meda = np.ma.median(_a, axis=spatial_axis)
     # Get a robust measure of the standard deviation using the median
@@ -542,6 +743,13 @@ def gain_frame(amp_img, gain):
     # TODO: Remove this or actually do it.
     # log.warning("Should probably be measuring the gain across the amplifier boundary")
     # Build and return the gain image
+    if amp_img.size > 0 and np.issubdtype(amp_img.dtype, np.integer):
+        min_amp = int(np.amin(amp_img))
+        max_amp = int(np.amax(amp_img))
+        if min_amp >= 0 and max_amp <= len(gain):
+            lut = np.zeros(len(gain) + 1, dtype=float)
+            lut[1:] = gain
+            return lut[amp_img]
     gain_img = np.zeros_like(amp_img, dtype=float)
     for i,_gain in enumerate(gain):
         gain_img[amp_img == i+1] = _gain
@@ -619,6 +827,22 @@ def rn2_frame(datasec_img, ronoise, units='e-', gain=None, digitization=False):
     if len(_ronoise) != numamplifiers:
         raise PypeItError('Must provide a read-noise for each amplifier.')
 
+    # Check the number of gain values when needed
+    if digitization or units == 'ADU':
+        _gain = np.atleast_1d(gain) if isinstance(gain, (list, np.ndarray)) else np.array([gain])
+        if len(_gain) != numamplifiers:
+            raise PypeItError('Must provide a gain for each amplifier.')
+
+    # Fast lookup-table path when amplifier IDs are non-negative integers
+    if np.amin(_datasec_img) >= 0:
+        lut = np.zeros(numamplifiers + 1, dtype=float)
+        lut[1:] = _ronoise**2
+        if digitization:
+            lut[1:] += _gain**2 / 12
+        if units == 'ADU':
+            lut[1:] /= _gain**2
+        return lut[_datasec_img]
+
     # Get the amplifier indices
     indx = np.logical_not(_datasec_img == 0)
     amp = _datasec_img[indx] - 1
@@ -630,11 +854,6 @@ def rn2_frame(datasec_img, ronoise, units='e-', gain=None, digitization=False):
 
     if not digitization and units == 'e-':
         return var
-
-    # Check the number of gain values
-    _gain = np.atleast_1d(gain) if isinstance(gain, (list, np.ndarray)) else np.array([gain])
-    if len(_gain) != numamplifiers:
-        raise PypeItError('Must provide a gain for each amplifier.')
 
     if digitization:
         # Add in the digitization error
@@ -663,8 +882,12 @@ def rect_slice_with_mask(image, mask, mask_val=1):
         :obj:`tuple`: The image at mask values and a 2-tuple with the
         :obj:`slice` objects that select the masked data.
     """
-    pix = np.where(mask == mask_val)
-    slices = (slice(np.min(pix[0]), np.max(pix[0])+1), slice(np.min(pix[1]), np.max(pix[1])+1))
+    sel = mask == mask_val
+    rows = np.nonzero(np.any(sel, axis=1))[0]
+    if rows.size == 0:
+        raise ValueError('Mask contains no pixels matching mask_val.')
+    cols = np.nonzero(np.any(sel, axis=0))[0]
+    slices = (slice(int(rows[0]), int(rows[-1]) + 1), slice(int(cols[0]), int(cols[-1]) + 1))
     return image[slices], slices
 
 
@@ -746,6 +969,19 @@ def overscan_stats(overscan, os_bpm, osvar=None, axis=None):
     PypeItError
         Raised if all pixels in the overscan region are flagged.
     """
+    if overscan.size == 0:
+        raise PypeItError('All pixels in the overscan region are masked or undefined!')
+    if not np.any(os_bpm):
+        if axis is None:
+            osfit = np.median(overscan)
+            if osvar is not None:
+                osvar = np.pi / 2 * (np.sum(osvar) / overscan.size**2)
+            return osfit, osvar
+        osfit = np.median(overscan, axis=axis)
+        if osvar is not None:
+            osvar = np.pi / 2 * (np.sum(osvar, axis=axis) / overscan.shape[axis]**2)
+        return osfit, osvar
+
     gpm = np.logical_not(os_bpm)
     if not np.any(gpm):
         raise PypeItError('All pixels in the overscan region are masked or undefined!')
@@ -842,20 +1078,28 @@ def subtract_overscan(rawframe, datasec_img, oscansec_img, method='savgol', para
     _var = None if var is None else np.zeros(var.shape, dtype=float)
 
     # Amplifiers
-    amps = np.unique(datasec_img[datasec_img > 0]).tolist()
+    if (
+        datasec_img.size > 0 and np.issubdtype(datasec_img.dtype, np.integer)
+        and np.amin(datasec_img) >= 0
+    ):
+        amps = (np.nonzero(np.bincount(datasec_img.ravel())[1:])[0] + 1).tolist()
+    else:
+        amps = np.unique(datasec_img[datasec_img > 0]).tolist()
 
     # Perform the overscan subtraction for each amplifier
     for amp in amps:
         # Pull out the overscan data
-        if np.sum(oscansec_img == amp) == 0:
+        try:
+            overscan, os_slice = rect_slice_with_mask(rawframe, oscansec_img, mask_val=amp)
+        except ValueError:
             raise PypeItError(f'No overscan region for amplifier {amp+1}!')
-        overscan, os_slice = rect_slice_with_mask(rawframe, oscansec_img, amp)
         if var is not None:
             osvar = var[os_slice]
         # Pull out the real data
-        if np.sum(datasec_img == amp) == 0:
+        try:
+            data, data_slice = rect_slice_with_mask(rawframe, datasec_img, mask_val=amp)
+        except ValueError:
             raise PypeItError(f'No data region for amplifier {amp+1}!')
-        data, data_slice = rect_slice_with_mask(rawframe, datasec_img, amp)
 
         # Shape along at least one axis must match
         if not np.any([dd == do for dd, do in zip(data.shape, overscan.shape)]):

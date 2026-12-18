@@ -232,3 +232,16 @@ def test_calib_io():
     # Remove the file
     opath.unlink()
 
+
+def test_update_mask_none_and_indexed():
+    img = pypeitimage.PypeItImage(np.zeros((10, 12), dtype=float))
+    img.update_mask('CR', indx=None, action='turn_on')
+    assert np.all(img.select_flag('CR')), 'indx=None turn_on must flag all pixels'
+    img.update_mask('CR', indx=None, action='turn_off')
+    assert not np.any(img.select_flag('CR')), 'indx=None turn_off must clear all pixels'
+    sel = np.zeros((10, 12), dtype=bool)
+    sel[2:5,3:7] = True
+    img.update_mask('CR', indx=sel, action='turn_on')
+    assert np.array_equal(img.select_flag('CR'), sel), 'Indexed turn_on must flag selected pixels'
+
+
