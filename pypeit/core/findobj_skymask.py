@@ -33,8 +33,10 @@ from pypeit.core import pixels
 from pypeit.core import extract
 
 
-def create_skymask(sobjs, thismask, slit_left, slit_righ, box_rad_pix=None, trim_edg=(5,5),
-                   skymask_snr_thresh=1.0):
+def create_skymask(
+    sobjs, thismask, slit_left, slit_righ, box_rad_pix=None, trim_edg=(5,5),
+    skymask_snr_thresh=1.0, col_offset=0
+):
     r"""
     Creates a sky mask from a :class:`~pypeit.specobjs.SpecObjs` using the fwhm
     of each object and/or the boxcar radius.
@@ -44,15 +46,16 @@ def create_skymask(sobjs, thismask, slit_left, slit_righ, box_rad_pix=None, trim
             Objects for which you would like to create the mask.
         thismask (`numpy.ndarray`_):
             Boolean image selecting pixels that are on the slit.  Shape is
-            :math:`(N_{\rm spec}, N_{\rm spat})`.
+            :math:`(N_{\rm spec}, N_{\rm spat})` (or a spatial column slice
+            when ``col_offset`` is nonzero).
         slit_left (`numpy.ndarray`_):
             Left boundary of slit/order to be extracted (given as floating point
-            pixels). This a 1-d array with shape :math:`(N_{\rm spec}, 1)` or
-            :math:`(N_{\rm spec},)`
+            pixels in ``thismask`` coordinates). This is a 1-d array with shape
+            :math:`(N_{\rm spec}, 1)` or :math:`(N_{\rm spec},)`.
         slit_righ (`numpy.ndarray`_):
             Right boundary of slit/order to be extracted (given as floating
-            point pixels). This a 1-d array with shape :math:`(N_{\rm spec}, 1)`
-            or :math:`(N_{\rm spec},)`
+            point pixels in ``thismask`` coordinates). This is a 1-d array with
+            shape :math:`(N_{\rm spec}, 1)` or :math:`(N_{\rm spec},)`.
         box_rad_pix (:obj:`float`, optional):
             If set, the sky mask will be as wide as this radius in pixels.
         trim_edg (:obj:`tuple`, optional):
@@ -63,12 +66,15 @@ def create_skymask(sobjs, thismask, slit_left, slit_righ, box_rad_pix=None, trim
             create the sky mask via a Gaussian model of the SNR profile.  The
             (spatial) Gaussian model is determined from the image after
             collapsing along the spectral dimension.
+        col_offset (:obj:`int`, optional):
+            Spatial column offset of ``thismask`` relative to the full detector
+            coordinates used by ``sobjs[i].TRACE_SPAT``.  Default is ``0``.
 
     Returns:
-        `numpy.ndarray`_: Boolean image with shape :math:`(N_{\rm spec}, N_{\rm
-        spat})` (same as ``thismask``) indicating which pixels are usable for
-        global sky subtraction (True means the pixel is usable for sky
-        subtraction, False means it should be masked when subtracting sky).
+        `numpy.ndarray`_: 1D boolean array of length ``np.sum(thismask)``
+        indicating which pixels on ``thismask`` are usable for global sky
+        subtraction (True means the pixel is usable for sky subtraction, False
+        means it should be masked when subtracting sky).
     """
     # Number of objects
     nobj = len(sobjs)
@@ -76,11 +82,24 @@ def create_skymask(sobjs, thismask, slit_left, slit_righ, box_rad_pix=None, trim
         log.info('No objects were detected. The entire slit will be used for sky subtraction.')
         return thismask[thismask]
 
-    # Compute the object mask
-    skymask_objsnr = np.copy(thismask)
+    # Work only with the pixels on the slit.  Here, c0 and spat_sub are relative to
+    # thismask, whereas spat_idx is in the detector coordinates used by TRACE_SPAT.
+    c0, c1 = pixels.slit_column_bounds(slit_left, slit_righ, thismask)
+    if c0 >= c1:
+        return np.zeros(0, dtype=bool)
+    thismask_sub = thismask[:,c0:c1]
+    spec_idx, spat_sub = np.nonzero(thismask_sub)
+    spat_idx = spat_sub + (c0 + col_offset)
+    npix = spec_idx.size
+
+    # Compute the object mask on the 1D slit pixels
+    skymask_objsnr = np.ones(npix, dtype=bool)
     # Create an image with pixel values equal to the fraction of the spatial
     # position along the slit, ranging from 0 -> 1
-    ximg, _ = pixels.ximg_and_edgemask(slit_left, slit_righ, thismask, trim_edg=trim_edg)
+    ximg_sub, _ = pixels.ximg_and_edgemask(
+        slit_left - c0, slit_righ - c0, thismask_sub, trim_edg=trim_edg
+    )
+    ximg_slit = ximg_sub[spec_idx,spat_sub]
     # Maximum spatial width rounded up
     nsamp = np.ceil(np.amax(slit_righ - slit_left))
     # Fractional position within the maximum spatial width
@@ -91,7 +110,7 @@ def create_skymask(sobjs, thismask, slit_left, slit_righ, box_rad_pix=None, trim
         if sobjs[iobj].smash_snr is None or sobjs[iobj].smash_snr <= 0.:
             continue
         # Select pixels within the defined width of the object
-        sep = np.absolute(xtmp-sobjs[iobj].SPAT_FRACPOS)
+        sep = np.absolute(xtmp - sobjs[iobj].SPAT_FRACPOS)
         sep_inc = sobjs[iobj].maskwidth/nsamp
         close = sep <= sep_inc
         # This is an analytical SNR profile with a Gaussian shape.
@@ -101,14 +120,10 @@ def create_skymask(sobjs, thismask, slit_left, slit_righ, box_rad_pix=None, trim
         qobj = np.zeros_like(xtmp)
         qobj[close] = sobjs[iobj].smash_snr * \
                         np.exp(np.fmax(-2.77*(sep[close]*nsamp)**2/sobjs[iobj].FWHM**2, -9.0))
-        skymask_objsnr[thismask] &= np.interp(ximg[thismask], xtmp, qobj) < skymask_snr_thresh
+        skymask_objsnr &= np.interp(ximg_slit, xtmp, qobj) < skymask_snr_thresh
 
-    # Compute the FWHM mask
-    skymask_fwhm = np.copy(thismask)
-    nspec, nspat = thismask.shape
-    # spatial position everywhere along image
-#    spat_img = np.outer(np.ones(nspec, dtype=int),np.arange(nspat, dtype=int))
-    spat_img = np.tile(np.arange(nspat, dtype=int), (nspec,1))
+    # Compute the FWHM mask on the 1D slit pixels
+    skymask_fwhm = np.ones(npix, dtype=bool)
     # Boxcar radius?
     if box_rad_pix is not None:
         log.info("Using boxcar radius for masking")
@@ -117,21 +132,21 @@ def create_skymask(sobjs, thismask, slit_left, slit_righ, box_rad_pix=None, trim
         # Create a mask for the pixels that will contribute to the object
         skymask_radius = box_rad_pix if box_rad_pix is not None else sobjs[iobj].FWHM
         log.info(f"Masking around object {iobj+1} within a radius = {skymask_radius} pixels")
-#        slit_img = np.outer(sobjs[iobj].TRACE_SPAT, np.ones(nspat))  # central trace replicated spatially
-        slit_img = np.tile(sobjs[iobj].TRACE_SPAT, (nspat,1)).T
-        objmask_now = thismask \
-                        & (spat_img > slit_img - skymask_radius) \
-                        & (spat_img < slit_img + skymask_radius)
+        trace_at_pix = sobjs[iobj].TRACE_SPAT[spec_idx]
+        objmask_now = (
+            (spat_idx > trace_at_pix - skymask_radius)
+            & (spat_idx < trace_at_pix + skymask_radius)
+        )
         skymask_fwhm &= np.logical_not(objmask_now)
 
     # Check that we have not performed too much masking
     # TODO: There is this hard-coded check here, and then there is a similar
     # check in skysub.global_skysub.  Do we need both?
-    if np.sum(skymask_fwhm)/np.sum(thismask) < 0.10:
+    if np.sum(skymask_fwhm)/npix < 0.10:
         log.warning('More than 90% of  usable area on this slit would be masked and not used by '
                   'global sky subtraction. Something is probably wrong with object finding for '
                   'this slit. Not masking object for global sky subtraction.')
-        skymask_fwhm = np.copy(thismask)
+        skymask_fwhm = np.ones(npix, dtype=bool)
 
     # Still have to make the skymask
     # # TODO -- Make sure this is right
@@ -150,10 +165,12 @@ def create_skymask(sobjs, thismask, slit_left, slit_righ, box_rad_pix=None, trim
     # computation from objs_in_slit is not necessarily that reliable and when large amounts of masking are performed
     # on narrow slits/orders, we have problems. We should revisit this after object finding is refactored since
     # maybe then the fwhm estimates will be more robust.
-    if box_rad_pix is None \
-            and np.all([sobj.smash_snr is not None for sobj in sobjs]) \
-            and np.all([sobj.smash_snr != 0. for sobj in sobjs]) \
-            and not np.all(skymask_objsnr == thismask):
+    if (
+        box_rad_pix is None
+        and np.all([sobj.smash_snr is not None for sobj in sobjs])
+        and np.all([sobj.smash_snr != 0. for sobj in sobjs])
+        and not np.all(skymask_objsnr)
+    ):
         # TODO This is a kludge until we refactor this routine. Basically mask design objects that are not auto-ID
         # always have smash_snr undefined. If there is a hybrid situation of auto-ID and maskdesign, the logic
         # here does not really make sense. Soution would be to compute thershold and smash_snr for all objects.
@@ -162,7 +179,7 @@ def create_skymask(sobjs, thismask, slit_left, slit_righ, box_rad_pix=None, trim
         skymask = skymask_objsnr & skymask_fwhm
 
     # Return
-    return skymask[thismask]
+    return skymask
 
 
 def ech_findobj_ineach_order(
@@ -2049,8 +2066,6 @@ def objs_in_slit(image, ivar, thismask, slit_left, slit_righ,
     spec_vec = np.arange(nspec)
     spat_vec = np.arange(nspat)
 
-    ximg, edgmask = pixels.ximg_and_edgemask(slit_left, slit_righ, thismask, trim_edg=trim_edg)
-
     # If a mask was not passed in, create it
     if inmask is None:
         inmask = thismask
@@ -2340,6 +2355,13 @@ def objs_in_slit(image, ivar, thismask, slit_left, slit_righ,
             log.warning("No source to use as a trace.  Using the slit boundary")
             trace_model = slit_left
 
+        # Lazily compute ximg and its spline once for hand-extracted apertures
+        if nobj_hand > 0:
+            ximg, _ = pixels.ximg_and_edgemask(
+                slit_left, slit_righ, thismask, trim_edg=trim_edg
+            )
+            f_ximg = scipy.interpolate.RectBivariateSpline(spec_vec, spat_vec, ximg)
+
         # Loop over hand_extract apertures and create and assign specobj
         for iobj in range(nobj_hand):
             # Proceed
@@ -2350,7 +2372,6 @@ def objs_in_slit(image, ivar, thismask, slit_left, slit_righ,
             thisobj.hand_extract_fwhm = hand_extract_fwhm[iobj]
             thisobj.hand_extract_flag = True
             # SPAT_FRACPOS
-            f_ximg = scipy.interpolate.RectBivariateSpline(spec_vec, spat_vec, ximg)
             # NOTE: scipy.interpolate.RectBivariateSpline.__call__ requires
             # array-like arguments.  Set the inputs to lists and then select the
             # only entry that is returned.

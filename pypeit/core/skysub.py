@@ -123,42 +123,59 @@ def global_skysub(image, ivar, tilts, thismask, slit_left, slit_righ, inmask=Non
 
     """
 
-    # Synthesize ximg, and edgmask from slit boundaries. Doing this outside this
-    # routine would save time. But this is pretty fast, so we just do it here to make the interface simpler.
-    ximg, edgmask = pixels.ximg_and_edgemask(slit_left, slit_righ, thismask, trim_edg=trim_edg)
-
-    # TESTING!!!!
-    #no_poly=True
-    #show_fit=True
-
-    # Init
+    # Init and validate input mask
     (nspec, nspat) = image.shape
-    piximg = tilts * (nspec-1)
-    if inmask is None:
-        inmask = (ivar > 0.0) & thismask & np.isfinite(image) & np.isfinite(ivar)
-    elif inmask.dtype != bool:
-        # Check that it's of type bool
+    if inmask is not None and inmask.dtype != bool:
         raise PypeItError("Type of inmask should be bool and is of type: {:}".format(inmask.dtype))
 
+    c0, c1 = pixels.slit_column_bounds(slit_left, slit_righ, thismask)
+    if c0 >= c1:
+        return np.zeros(0, dtype=float)
+
+    thismask_sub = thismask[:,c0:c1]
+    image_sub = image[:,c0:c1]
+    ivar_sub = ivar[:,c0:c1]
+    tilts_sub = tilts[:,c0:c1]
+    inmask_sub = None if inmask is None else inmask[:,c0:c1]
+
+    # Synthesize ximg and edgmask on the slit bounding box
+    ximg_sub, edgmask_sub = pixels.ximg_and_edgemask(
+        slit_left - c0, slit_righ - c0, thismask_sub, trim_edg=trim_edg
+    )
+
+    # Extract 1D slit pixels once (preserves row-major order of image[thismask])
+    img_slit = image_sub[thismask_sub]
+    ivar_slit = ivar_sub[thismask_sub]
+    pix_slit = tilts_sub[thismask_sub] * (nspec - 1)
+    ximg_slit = ximg_sub[thismask_sub]
+    edg_slit = edgmask_sub[thismask_sub]
+    if inmask_sub is None:
+        inmask_slit = (ivar_slit > 0.0) & np.isfinite(img_slit) & np.isfinite(ivar_slit)
+    else:
+        inmask_slit = inmask_sub[thismask_sub]
+
     # Sky pixels for fitting
-    gpm = thismask & (ivar > 0.0) & inmask & np.logical_not(edgmask) \
-            & np.isfinite(image) & np.isfinite(ivar)
-    bad_pixel_frac = np.sum(thismask & np.logical_not(gpm))/np.sum(thismask)
+    gpm_slit = (
+        (ivar_slit > 0.0) & inmask_slit & np.logical_not(edg_slit)
+        & np.isfinite(img_slit) & np.isfinite(ivar_slit)
+    )
+    npix_slit = img_slit.size
+    bad_pixel_frac = (npix_slit - np.sum(gpm_slit)) / npix_slit
     if bad_pixel_frac > max_mask_frac:
         log.warning(
             f'This slit/order has {100.0*bad_pixel_frac:.3f}% of the pixels masked, which exceeds '
             f'the threshold of {100.0*max_mask_frac:.3f}%.\nThere is likely a problem with this '
             'slit. Giving up on global sky-subtraction.'
         )
-        return np.zeros(np.sum(thismask))
+        return np.zeros(npix_slit)
 
     # Sub arrays
-    isrt = np.argsort(piximg[thismask], kind='stable')
-    pix = piximg[thismask][isrt]
-    sky = image[thismask][isrt]
-    sky_ivar = ivar[thismask][isrt]
-    ximg_fit = ximg[thismask][isrt]
-    inmask_fit = gpm[thismask][isrt]
+    isrt = np.argsort(pix_slit, kind='stable')
+    pix = pix_slit[isrt]
+    sky = img_slit[isrt]
+    sky_ivar = ivar_slit[isrt]
+    ximg_fit = ximg_slit[isrt]
+    inmask_fit = gpm_slit[isrt]
     inmask_prop = inmask_fit.copy()
     #spatial = spatial_img[fit_sky][isrt]
 
@@ -191,7 +208,7 @@ def global_skysub(image, ivar, tilts, thismask, slit_left, slit_righ, inmask=Non
         npoly_fit = 1
         _basis_kws = {}
     else:
-        npoly_fit = skysub_npoly(thismask) if npoly is None else npoly
+        npoly_fit = skysub_npoly(thismask_sub) if npoly is None else npoly
         _basis_kws = {'basis': 'legendre', 'basis_x': ximg_fit, 'xmin': 0.0, 'xmax': 1.0,
                       'npoly': npoly_fit}
 
@@ -221,10 +238,8 @@ def global_skysub(image, ivar, tilts, thismask, slit_left, slit_righ, inmask=Non
             kwargs_reject={'groupbadpix': False, 'maxrej': 10}
         )
 
-    sky_frame = np.zeros_like(image)
     ythis = np.zeros_like(yfit)
     ythis[isrt] = yfit
-    sky_frame[thismask] = ythis
 
     # Debugging/checking
 
@@ -307,8 +322,6 @@ def skyoptimal(piximg, data, ivar, oprof, sigrej=3.0, npoly=1, spatial_img=None,
         whether a pixel is good (True) or was masked (False).
     """
 
-    sortpix = piximg.argsort(kind='stable')
-
     nx = data.size
     nc = oprof.shape[0]
     nobj = int(oprof.size / nc)
@@ -326,10 +339,9 @@ def skyoptimal(piximg, data, ivar, oprof, sigrej=3.0, npoly=1, spatial_img=None,
 
     relative_mask = (np.sum(oprof, axis=1) > 1e-10)
 
-    indx, = np.where(ivar[sortpix] > 0.0)
-    ngood = indx.size
-    good = sortpix[indx]
-    good = good[piximg[good].argsort(kind='stable')]
+    good_unsorted = np.flatnonzero(ivar > 0.0)
+    ngood = good_unsorted.size
+    good = good_unsorted[piximg[good_unsorted].argsort(kind='stable')]
     relative, = np.where(relative_mask[good])
 
     gpm = np.zeros(piximg.shape, dtype=bool)
@@ -414,7 +426,20 @@ def optimal_bkpts(bkpts_optimal, bsp_min, piximg, sampmask, samp_frac=0.80,
 
     """
 
-    pix = piximg[sampmask]
+    col_any = np.any(sampmask, axis=0)
+    nz_cols = np.flatnonzero(col_any)
+    if nz_cols.size > 0:
+        c0 = int(nz_cols[0])
+        c1 = int(nz_cols[-1]) + 1
+        piximg_sub = piximg[:,c0:c1]
+        sampmask_sub = sampmask[:,c0:c1]
+    else:
+        c0 = 0
+        c1 = piximg.shape[1]
+        piximg_sub = piximg
+        sampmask_sub = sampmask
+
+    pix = piximg_sub[sampmask_sub]
     isrt = pix.argsort(kind='stable')
     pix = pix[isrt]
     piximg_min = pix.min()
@@ -428,12 +453,11 @@ def optimal_bkpts(bkpts_optimal, bsp_min, piximg, sampmask, samp_frac=0.80,
         fullbkpt = fullbkpt_grid
         used_grid = True
     else:
-        piximg_temp = np.ma.array(np.copy(piximg))
-        piximg_temp.mask = np.logical_not(sampmask)
-        samplmin = np.ma.min(piximg_temp,fill_value=np.inf,axis=1)
-        samplmin = samplmin[np.logical_not(samplmin.mask)].data
-        samplmax = np.ma.max(piximg_temp,fill_value=-np.inf,axis=1)
-        samplmax = samplmax[np.logical_not(samplmax.mask)].data
+        row_has = np.any(sampmask_sub, axis=1)
+        pix_rows = piximg_sub[row_has]
+        mask_rows = sampmask_sub[row_has]
+        samplmin = np.min(np.where(mask_rows, pix_rows, np.inf), axis=1)
+        samplmax = np.max(np.where(mask_rows, pix_rows, -np.inf), axis=1)
         if samplmax.size != samplmin.size:
             raise PypeItError('This should not happen')
         nbkpt = samplmax.size
@@ -494,10 +518,11 @@ def optimal_bkpts(bkpts_optimal, bsp_min, piximg, sampmask, samp_frac=0.80,
 
     if debug:
         plt.figure(figsize=(14, 6))
-        sky = skyimage[sampmask]
+        sky = skyimage[:,c0:c1][sampmask_sub]
         sky = sky[isrt]
         # This is approximate and only for the sake of visualization:
-        spat_samp_vec = np.sum(sampmask, axis=1)  # spatial sampling per spectral direction pixel
+        # spatial sampling per spectral direction pixel
+        spat_samp_vec = np.sum(sampmask_sub, axis=1)
         spat_samp_med = np.median(spat_samp_vec[spat_samp_vec > 0])
         window_size = int(np.ceil(5 * spat_samp_med))
         sky_med_filt = utils.fast_running_median(sky, window_size)
@@ -731,18 +756,64 @@ def local_skysub_extract(sciimg, sciivar, tilts, waveimg, global_sky, thismask, 
 
     # TODO Force traces near edges to always be extracted with a Gaussian profile.
 
-    # TODO -- This should be using the SlitTraceSet method
-    ximg, edgmask = pixels.ximg_and_edgemask(slit_left, slit_righ, thismask, trim_edg=trim_edg)
-
     nspat = sciimg.shape[1]
     nspec = sciimg.shape[0]
-    piximg = tilts * (nspec-1)
 
     # Copy the specobjs that will be the output
     nobj = len(sobjs)
 
+    # Restrict per-slit working arrays to the spatial column span enclosing
+    # thismask, slit edges, and all extraction apertures (skip when displaying
+    # full-detector residuals in ginga)
+    if show_resids:
+        c0, c1 = 0, nspat
+    else:
+        c0, c1 = pixels.slit_column_bounds(slit_left, slit_righ, thismask)
+        if c0 >= c1:
+            c0, c1 = 0, nspat
+        else:
+            # Include the columns within 2*BOX_R_PIX (the extraction region) and
+            # maskwidth of each trace, plus a 5-pixel margin.
+            for iobj in range(nobj):
+                rad = 5.0
+                if sobjs[iobj].BOX_R_PIX is not None:
+                    rad = max(rad, float(2.0 * sobjs[iobj].BOX_R_PIX) + 5.0)
+                if sobjs[iobj].maskwidth is not None:
+                    rad = max(rad, float(sobjs[iobj].maskwidth) + 5.0)
+                obj_c0 = int(np.clip(np.floor(np.min(sobjs[iobj].TRACE_SPAT) - rad), 0, nspat - 1))
+                obj_c1 = int(
+                    np.clip(np.ceil(np.max(sobjs[iobj].TRACE_SPAT) + rad), 0, nspat - 1)
+                ) + 1
+                c0 = min(c0, obj_c0)
+                c1 = max(c1, obj_c1)
+
+    # NOTE: In what follows, arrays with the suffix _sub and all of the working
+    # images are cropped to columns c0:c1.  The slit edges, object traces, spat_img,
+    # and spat_pix are kept in the coordinates of the full detector.
+    nc_slit = c1 - c0
+    sciimg_sub = sciimg[:,c0:c1]
+    sciivar_sub = sciivar[:,c0:c1]
+    tilts_sub = tilts[:,c0:c1]
+    waveimg_sub = waveimg[:,c0:c1]
+    global_sky_sub = global_sky[:,c0:c1]
+    thismask_sub = thismask[:,c0:c1]
+    ingpm_sub = None if ingpm is None else ingpm[:,c0:c1]
+    bkg_redux_global_sky_sub = (
+        None if bkg_redux_global_sky is None else bkg_redux_global_sky[:,c0:c1]
+    )
+    fwhmimg_sub = None if fwhmimg is None else fwhmimg[:,c0:c1]
+    flatimg_sub = None if flatimg is None else flatimg[:,c0:c1]
+    base_var_sub = None if base_var is None else base_var[:,c0:c1]
+    count_scale_sub = None if count_scale is None else count_scale[:,c0:c1]
+
+    # TODO -- This should be using the SlitTraceSet method
+    ximg_sub, edgmask_sub = pixels.ximg_and_edgemask(
+        slit_left - c0, slit_righ - c0, thismask_sub, trim_edg=trim_edg
+    )
+    piximg_sub = tilts_sub * (nspec - 1)
+
     # Set up the prof_nsigma
-    if (prof_nsigma is None):
+    if prof_nsigma is None:
         prof_nsigma1 = np.full(len(sobjs), None)
     elif np.size(prof_nsigma) == 1:
         prof_nsigma1 = np.full(nobj, prof_nsigma)
@@ -767,28 +838,40 @@ def local_skysub_extract(sciimg, sciivar, tilts, waveimg, global_sky, thismask, 
     # We will use this number later
     gauss_prob = 1.0 - 2.0 * scipy.special.ndtr(-sigrej)
 
-    # Create the images that will be returned
-    modelivar = np.copy(sciivar)
-    objimage = np.zeros_like(sciimg)
-    skyimage = np.copy(global_sky)
-    bkg_redux_skyimage = np.copy(bkg_redux_global_sky) if bkg_redux_global_sky is not None else None
+    # Create the images that will be returned (cropped to the slit bounding box)
+    modelivar = np.copy(sciivar_sub)
+    objimage = np.zeros_like(sciimg_sub)
+    skyimage = np.copy(global_sky_sub)
+    bkg_redux_skyimage = (
+        None if bkg_redux_global_sky_sub is None else np.copy(bkg_redux_global_sky_sub)
+    )
     # Masks
-    if ingpm is None:
-        ingpm = (sciivar > 0.0) & thismask & np.isfinite(sciimg) & np.isfinite(sciivar)
-    inmask = ingpm & thismask
+    if ingpm_sub is None:
+        ingpm_sub = (
+            (sciivar_sub > 0.0) & thismask_sub & np.isfinite(sciimg_sub) & np.isfinite(sciivar_sub)
+        )
+    inmask = ingpm_sub & thismask_sub
     outmask = np.copy(inmask)  # True is good
 
     # TODO Add a line of code here that updates the modelivar using the global sky if nobj = 0 and simply returns
-    spat_img = np.outer(np.ones(nspec), np.arange(nspat))
+    spat_img = np.arange(c0, c1, dtype=float)[None,:]
     if spat_pix is None:
-        spat_pix = spat_img
+        spat_pix_sub = np.tile(np.arange(c0, c1, dtype=float), (nspec, 1))
+    else:
+        spat_pix_sub = spat_pix[:,c0:c1]
 
     xsize = slit_righ - slit_left
     # TODO Can this be simply replaced with spat_img above (but not spat_pix since that could have holes)
-    spatial_img = thismask * ximg * (np.outer(xsize, np.ones(nspat)))
+    spatial_img = thismask_sub * ximg_sub * xsize[:,None]
 
     # First, we find all groups of objects to local skysubtract together
     groups = sobjs.get_extraction_groups(model_full_slit=model_full_slit)
+
+    if len(groups) > 0:
+        scope = np.sum(thismask_sub, axis=0)
+        iscp, = np.where(scope)
+        imin = iscp.min() + c0
+        imax = iscp.max() + c0
 
     for group in groups:
         if model_full_slit:
@@ -805,9 +888,9 @@ def local_skysub_extract(sciimg, sciivar, tilts, waveimg, global_sky, thismask, 
             max_spat1 = np.minimum(np.amax(righ_edges, axis=0), slit_righ)
 
         # Create the local mask which defines the pixels that will be updated by local sky subtraction
-        min_spat_img = min_spat1[:, None]
-        max_spat_img = max_spat1[:, None]
-        localmask = (spat_img > min_spat_img) & (spat_img < max_spat_img) & thismask
+        min_spat_img = min_spat1[:,None]
+        max_spat_img = max_spat1[:,None]
+        localmask = (spat_img > min_spat_img) & (spat_img < max_spat_img) & thismask_sub
         if np.sum(localmask) == 0:
             raise PypeItError('There are no pixels on the localmask for group={}. '
                        'Something is very wrong with either your slit edges or your object traces'.format(group))
@@ -815,22 +898,20 @@ def local_skysub_extract(sciimg, sciivar, tilts, waveimg, global_sky, thismask, 
 
         # Some bookeeping to define the sub-image and make sure it does not land off the mask
         objwork = len(group)
-        scope = np.sum(thismask, axis=0)
-        iscp, = np.where(scope)
-        imin = iscp.min()
-        imax = iscp.max()
         min_spat = np.fmax(np.floor(min(min_spat1)), imin)
         max_spat = np.fmin(np.ceil(max(max_spat1)), imax)
         nc = int(max_spat - min_spat + 1)
-        spec_vec = np.arange(nspec, dtype=int) #np.intp)
-        spat_vec = np.arange(min_spat, min_spat + nc, dtype=int) #np.intp)
-        ipix = np.ix_(spec_vec, spat_vec)
-        obj_profiles = np.zeros((nspec, nspat, objwork), dtype=float)
+        # Columns for this object group, relative to the cropped images
+        g_c0 = int(min_spat) - c0
+        g_c1 = g_c0 + nc
+        obj_profiles = np.zeros((nspec, nc_slit, objwork), dtype=float)
         sigrej_eff = sigrej
+        # Flattened indices (in the cropped images) of the pixels to fit
+        isub = np.flatnonzero(localmask)
         for iiter in range(1, niter + 1):
             log.info('--------------------------REDUCING: Iteration # ' + '{:2d}'.format(iiter) + ' of ' +
                       '{:2d}'.format(niter) + '---------------------------------------------------')
-            img_minsky = sciimg - skyimage
+            img_minsky = sciimg_sub - skyimage
             for ii in range(objwork):
                 iobj = group[ii]
                 if iiter == 1:
@@ -841,32 +922,53 @@ def local_skysub_extract(sciimg, sciivar, tilts, waveimg, global_sky, thismask, 
                     log.info("At x = {:5.2f}".format(sobjs[iobj].SPAT_PIXPOS) + " on slit # {:}".format(sobjs[iobj].slit_order))
                     log.info("------------------------------------------------------------------------------------------------------------")
 
-                    sobjs[iobj].extract_boxcar(
-                        sciimg-skyimage, modelivar, outmask, waveimg, skyimage, fwhmimg=fwhmimg,
-                        base_var=base_var, count_scale=count_scale, noise_floor=adderr
-                    )
+                    # The extraction methods use TRACE_SPAT to index the images, so
+                    # temporarily shift it to the coordinates of the cropped images.
+                    # The try/finally ensures the trace is always restored.
+                    orig_trace = sobjs[iobj].TRACE_SPAT
+                    try:
+                        if c0 != 0:
+                            sobjs[iobj].TRACE_SPAT = orig_trace - c0
+                        sobjs[iobj].extract_boxcar(
+                            img_minsky, modelivar, outmask, waveimg_sub, skyimage,
+                            fwhmimg=fwhmimg_sub, base_var=base_var_sub,
+                            count_scale=count_scale_sub, noise_floor=adderr
+                        )
+                    finally:
+                        sobjs[iobj].TRACE_SPAT = orig_trace
                     flux = sobjs[iobj].BOX_COUNTS
                     fluxivar = sobjs[iobj].BOX_COUNTS_IVAR * sobjs[iobj].BOX_MASK
                     wave = sobjs[iobj].BOX_WAVE
                 else:
                     # For later iterations, profile fitting is based on an optimal extraction
-                    last_profile = obj_profiles[:, :, ii]
-                    trace = sobjs[iobj].TRACE_SPAT[:, None]
-                    objmask = ((spat_img >= (trace - 2.0 * sobjs[iobj].BOX_R_PIX)) & (spat_img <= (trace + 2.0 * sobjs[iobj].BOX_R_PIX)))
-                    # Boxcar
-                    sobjs[iobj].extract_boxcar(
-                        sciimg-skyimage, modelivar, (outmask & objmask), waveimg, skyimage,
-                        fwhmimg=fwhmimg, flatimg=flatimg, base_var=base_var,
-                        count_scale=count_scale, noise_floor=adderr
+                    last_profile = obj_profiles[:,:,ii]
+                    orig_trace = sobjs[iobj].TRACE_SPAT
+                    trace = orig_trace[:,None]
+                    objmask = (
+                        (spat_img >= (trace - 2.0 * sobjs[iobj].BOX_R_PIX))
+                        & (spat_img <= (trace + 2.0 * sobjs[iobj].BOX_R_PIX))
                     )
-                    # Optimal
-                    sobjs[iobj].extract_optimal(
-                        sciimg-skyimage, modelivar, (outmask & objmask), waveimg, skyimage,
-                        thismask, last_profile, min_frac_use=min_frac_use, fwhmimg=fwhmimg,
-                        flatimg=flatimg, base_var=base_var, count_scale=count_scale,
-                        noise_floor=adderr
-                    )
-                    
+                    ext_mask = outmask & objmask
+                    # Temporarily shift the trace to the cropped images (see above)
+                    try:
+                        if c0 != 0:
+                            sobjs[iobj].TRACE_SPAT = orig_trace - c0
+                        # Boxcar
+                        sobjs[iobj].extract_boxcar(
+                            img_minsky, modelivar, ext_mask, waveimg_sub, skyimage,
+                            fwhmimg=fwhmimg_sub, flatimg=flatimg_sub, base_var=base_var_sub,
+                            count_scale=count_scale_sub, noise_floor=adderr
+                        )
+                        # Optimal
+                        sobjs[iobj].extract_optimal(
+                            img_minsky, modelivar, ext_mask, waveimg_sub, skyimage,
+                            thismask_sub, last_profile, min_frac_use=min_frac_use,
+                            fwhmimg=fwhmimg_sub, flatimg=flatimg_sub, base_var=base_var_sub,
+                            count_scale=count_scale_sub, noise_floor=adderr
+                        )
+                    finally:
+                        sobjs[iobj].TRACE_SPAT = orig_trace
+
                     # If the extraction is bad do not update
                     if sobjs[iobj].OPT_MASK is not None:
                         # if there is only one good pixel `spatialprofile.fit_profile` fails
@@ -880,12 +982,17 @@ def local_skysub_extract(sciimg, sciivar, tilts, waveimg, global_sky, thismask, 
                     sign = sobjs[iobj].sign
                     # TODO This is "sticky" masking. Do we want it to be?
                     profile_model, trace_new, fwhmfit, med_sn2 = spatialprofile.fit_profile(
-                        sign*img_minsky[ipix], (modelivar * outmask)[ipix],waveimg[ipix], thismask[ipix], spat_pix[ipix], sobjs[iobj].TRACE_SPAT,
-                        wave, sign*flux, fluxivar, inmask = outmask[ipix],
-                        thisfwhm=sobjs[iobj].FWHM, prof_nsigma=sobjs[iobj].prof_nsigma, sn_gauss=sn_gauss, gauss=force_gauss, obj_string=obj_string,
-                        show_profile=show_profile)
+                        sign*img_minsky[:,g_c0:g_c1],
+                        modelivar[:,g_c0:g_c1] * outmask[:,g_c0:g_c1],
+                        waveimg_sub[:,g_c0:g_c1], thismask_sub[:,g_c0:g_c1],
+                        spat_pix_sub[:,g_c0:g_c1], sobjs[iobj].TRACE_SPAT,
+                        wave, sign*flux, fluxivar, inmask=outmask[:,g_c0:g_c1],
+                        thisfwhm=sobjs[iobj].FWHM, prof_nsigma=sobjs[iobj].prof_nsigma,
+                        sn_gauss=sn_gauss, gauss=force_gauss, obj_string=obj_string,
+                        show_profile=show_profile
+                    )
                     # Update the object profile and the fwhm and mask parameters
-                    obj_profiles[ipix[0], ipix[1], ii] = profile_model
+                    obj_profiles[:,g_c0:g_c1,ii] = profile_model
                     sobjs[iobj].TRACE_SPAT = trace_new
                     sobjs[iobj].FWHMFIT = fwhmfit
                     sobjs[iobj].FWHM = np.median(fwhmfit)
@@ -906,18 +1013,21 @@ def local_skysub_extract(sciimg, sciivar, tilts, waveimg, global_sky, thismask, 
             iterbsp = 0
             while (not sky_bmodel.any()) & (iterbsp <= 4) & (not no_local_sky):
                 bsp_now = (1.2 ** iterbsp) * bsp
-                fullbkpt = optimal_bkpts(bkpts_optimal, bsp_now, piximg, localmask, debug=(debug_bkpts & (iiter == niter)),
-                                         skyimage=skyimage, min_spat=min_spat, max_spat=max_spat)
+                fullbkpt = optimal_bkpts(
+                    bkpts_optimal, bsp_now, piximg_sub, localmask,
+                    debug=(debug_bkpts & (iiter == niter)),
+                    skyimage=skyimage, min_spat=min_spat, max_spat=max_spat
+                )
                 # check to see if only a subset of the image is used.
                 # if so truncate input pixels since this can result in singular matrices
-                isub, = np.where(localmask.flatten())
-                #sortpix = (piximg.flat[isub]).argsort()
-                obj_profiles_flat = obj_profiles.reshape(nspec * nspat, objwork)
-                skymask = outmask & np.logical_not(edgmask)
+                obj_profiles_flat = obj_profiles.reshape(nspec * nc_slit, objwork)
+                skymask = outmask & np.logical_not(edgmask_sub)
                 sky_bmodel, obj_bmodel, outmask_opt = skyoptimal(
-                        piximg.flat[isub], sciimg.flat[isub], (modelivar * skymask).flat[isub],
-                        obj_profiles_flat[isub, :], spatial_img=spatial_img.flat[isub],
-                        fullbkpt=fullbkpt, sigrej=sigrej_eff, npoly=npoly)
+                    piximg_sub.flat[isub], sciimg_sub.flat[isub],
+                    modelivar.flat[isub] * skymask.flat[isub],
+                    obj_profiles_flat[isub,:], spatial_img=spatial_img.flat[isub],
+                    fullbkpt=fullbkpt, sigrej=sigrej_eff, npoly=npoly
+                )
                 iterbsp = iterbsp + 1
                 if (not sky_bmodel.any()) & (iterbsp <= 3):
                     log.warning('***************************************')
@@ -930,7 +1040,7 @@ def local_skysub_extract(sciimg, sciivar, tilts, waveimg, global_sky, thismask, 
             if sky_bmodel.any():
                 skyimage.flat[isub] = sky_bmodel
                 objimage.flat[isub] = obj_bmodel
-                img_minsky.flat[isub] = sciimg.flat[isub] - sky_bmodel
+                img_minsky.flat[isub] = sciimg_sub.flat[isub] - sky_bmodel
                 igood1 = skymask.flat[isub]
                 #  update the outmask for only those pixels that were fit. This prevents masking of slit edges in outmask
                 outmask.flat[isub[igood1]] = outmask_opt[igood1]
@@ -938,8 +1048,8 @@ def local_skysub_extract(sciimg, sciivar, tilts, waveimg, global_sky, thismask, 
                 #  eqn. below is not valid. However, co-adds already have the model noise propagated correctly in sciivar,
                 #  so no need to re-model the variance.
                 if model_noise:
-                    _base_var = None if base_var is None else base_var.flat[isub]
-                    _count_scale = None if count_scale is None else count_scale.flat[isub]
+                    _base_var = None if base_var_sub is None else base_var_sub.flat[isub]
+                    _count_scale = None if count_scale_sub is None else count_scale_sub.flat[isub]
                     # NOTE: darkcurr must be a float for the call below to work.
                     var = procimg.variance_model(_base_var, counts=sky_bmodel+obj_bmodel,
                                                  count_scale=_count_scale, noise_floor=adderr)
@@ -962,7 +1072,7 @@ def local_skysub_extract(sciimg, sciivar, tilts, waveimg, global_sky, thismask, 
                     # Explicitly mask > sigrej outliers using the distribution of chi2 but only in the region that was actually fit.
                     # This prevents e.g. excessive masking of slit edges
                     outmask.flat[isub[igood1]] = outmask.flat[isub[igood1]] & (chi2[igood1] < chi2_sigrej) & (
-                                sciivar.flat[isub[igood1]] > 0.0)
+                                sciivar_sub.flat[isub[igood1]] > 0.0)
                     nrej = outmask.flat[isub[igood1]].sum()
                     log.info(
                         'Iteration = {:d}'.format(iiter) + ', rejected {:d}'.format(nrej) + ' of ' + '{:d}'.format(
@@ -973,9 +1083,8 @@ def local_skysub_extract(sciimg, sciivar, tilts, waveimg, global_sky, thismask, 
                 log.warning('ERROR: Bspline sky subtraction failed after 4 iterations of bkpt spacing')
                 log.warning('       Moving on......')
                 # obj_profiles = np.zeros_like(obj_profiles)
-                isub, = np.where(localmask.flatten())
                 # Just replace with the global sky
-                skyimage.flat[isub] = global_sky.flat[isub]
+                skyimage.flat[isub] = global_sky_sub.flat[isub]
                 if iiter == niter:
                     log.warning('WARNING: LOCAL SKY SUBTRACTION NOT PERFORMED')
 
@@ -986,34 +1095,49 @@ def local_skysub_extract(sciimg, sciivar, tilts, waveimg, global_sky, thismask, 
 
         # get the global sky model for the extraction
         extract_sky = skyimage if bkg_redux_skyimage is None else bkg_redux_skyimage
+        img_minsky_final = sciimg_sub - skyimage
+        modelivar_slit = modelivar * thismask_sub
 
         for ii in range(objwork):
             iobj = group[ii]
             log.info('Extracting obj # {:d}'.format(iobj + 1) + ' of {:d}'.format(nobj) +
                       ' with objid = {:d}'.format(sobjs[iobj].OBJID) + ' on slit # {:d}'.format(sobjs[iobj].slit_order) +
                       ' at x = {:5.2f}'.format(sobjs[iobj].SPAT_PIXPOS))
-            this_profile = obj_profiles[:, :, ii]
-            trace = sobjs[iobj].TRACE_SPAT[:, None]
-            # Optimal
-            objmask = ((spat_img >= (trace - 2.0 * sobjs[iobj].BOX_R_PIX)) & (spat_img <= (trace + 2.0 * sobjs[iobj].BOX_R_PIX)))
-            sobjs[iobj].extract_optimal(
-                sciimg-skyimage, modelivar*thismask, (outmask_extract & objmask), waveimg,
-                extract_sky, thismask, this_profile, min_frac_use=min_frac_use, fwhmimg=fwhmimg,
-                flatimg=flatimg, base_var=base_var, count_scale=count_scale, noise_floor=adderr
+            this_profile = obj_profiles[:,:,ii]
+            orig_trace = sobjs[iobj].TRACE_SPAT
+            trace = orig_trace[:,None]
+            objmask = (
+                (spat_img >= (trace - 2.0 * sobjs[iobj].BOX_R_PIX))
+                & (spat_img <= (trace + 2.0 * sobjs[iobj].BOX_R_PIX))
             )
-            # Boxcar
-            sobjs[iobj].extract_boxcar(
-                sciimg-skyimage, modelivar*thismask, (outmask_extract & objmask), waveimg,
-                extract_sky, fwhmimg=fwhmimg, flatimg=flatimg, base_var=base_var,
-                count_scale=count_scale, noise_floor=adderr
-            )
+            ext_mask = outmask_extract & objmask
+            # Temporarily shift the trace to the cropped images (see above)
+            try:
+                if c0 != 0:
+                    sobjs[iobj].TRACE_SPAT = orig_trace - c0
+                # Optimal
+                sobjs[iobj].extract_optimal(
+                    img_minsky_final, modelivar_slit, ext_mask, waveimg_sub,
+                    extract_sky, thismask_sub, this_profile, min_frac_use=min_frac_use,
+                    fwhmimg=fwhmimg_sub, flatimg=flatimg_sub, base_var=base_var_sub,
+                    count_scale=count_scale_sub, noise_floor=adderr
+                )
+                # Boxcar
+                sobjs[iobj].extract_boxcar(
+                    img_minsky_final, modelivar_slit, ext_mask, waveimg_sub,
+                    extract_sky, fwhmimg=fwhmimg_sub, flatimg=flatimg_sub,
+                    base_var=base_var_sub, count_scale=count_scale_sub, noise_floor=adderr
+                )
+            finally:
+                sobjs[iobj].TRACE_SPAT = orig_trace
             sobjs[iobj].min_spat = min_spat
             sobjs[iobj].max_spat = max_spat
 
 
     # If requested display the model fits for this slit
     if show_resids:
-        viewer, ch = display.show_image((sciimg - skyimage - objimage) * np.sqrt(modelivar) * thismask, chname='residuals')
+        resid_img = (sciimg_sub - skyimage - objimage) * np.sqrt(modelivar) * thismask_sub
+        viewer, ch = display.show_image(resid_img, chname='residuals')
         # TODO add error checking here to see if ginga exists
         canvas = viewer.canvas(ch._chname)
         out1 = canvas.clear()
@@ -1035,7 +1159,7 @@ def local_skysub_extract(sciimg, sciivar, tilts, waveimg, global_sky, thismask, 
                             kwargs=dict(style='plus', color='red')) for i in range(nmask)]
 
         # These are the pixels that were originally masked
-        spec_omask, spat_omask = np.where((inmask == False) & (thismask == True))
+        spec_omask, spat_omask = np.where((inmask == False) & (thismask_sub == True))
         nomask = len(spec_omask)
         # note: must cast numpy floats to regular python floats to pass the remote interface
         points_omask = [dict(type='point', args=(float(spat_omask[i]), float(spec_omask[i]), 2),
@@ -1050,8 +1174,13 @@ def local_skysub_extract(sciimg, sciivar, tilts, waveimg, global_sky, thismask, 
         canvas_list = points_mask + points_omask + text_mask + text_omask
         canvas.add('constructedcanvas', canvas_list)
 
-    return skyimage[thismask], bkg_redux_skyimage[thismask] if bkg_redux_skyimage is not None else None, \
-        objimage[thismask], modelivar[thismask], outmask_extract[thismask]
+    return (
+        skyimage[thismask_sub],
+        None if bkg_redux_skyimage is None else bkg_redux_skyimage[thismask_sub],
+        objimage[thismask_sub],
+        modelivar[thismask_sub],
+        outmask_extract[thismask_sub]
+    )
 
 
 def ech_local_skysub_extract(sciimg, sciivar, fullmask, tilts, waveimg,

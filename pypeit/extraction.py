@@ -742,12 +742,15 @@ class MultiSlitExtract(Extract):
         # boolean (e.g., bad pixel) mask.
         self.outmask = self.sciImg.fullmask.copy()
         # Initialize to input mask in case no objects were found
-        self.extractmask = self.sciImg.select_flag(invert=True)
+        base_gpm = self.sciImg.select_flag(invert=True)
+        self.extractmask = base_gpm.copy()
         # Initialize to zero in case no objects were found
         self.objmodel = np.zeros_like(self.sciImg.image)
         # Set initially to global sky in case no objects were found
         self.skymodel = np.copy(self.global_sky)
-        self.bkg_redux_skymodel = bkg_redux_global_sky.copy() if bkg_redux_global_sky is not None else None
+        self.bkg_redux_skymodel = (
+            None if bkg_redux_global_sky is None else bkg_redux_global_sky.copy()
+        )
         # Set initially to sciivar in case no obects were found.
         self.ivarmodel = np.copy(self.sciImg.ivar)
 
@@ -755,7 +758,8 @@ class MultiSlitExtract(Extract):
         # overkill since nothing is extracted
         self.sobjs = sobjs.copy()  # WHY DO WE CREATE A COPY HERE?
 
-        base_gpm = self.sciImg.select_flag(invert=True)
+        nspat = self.slitmask.shape[1]
+        pad = 2 if self.slits.pad is None else int(np.ceil(np.max(np.abs(self.slits.pad)))) + 2
 
         # Loop on slits
         for slit_idx in gdslits:
@@ -764,10 +768,19 @@ class MultiSlitExtract(Extract):
             thisobj = self.sobjs.SLITID == slit_spat    # indices of objects for this slit
             if not np.any(thisobj):
                 continue
-            # Setup to run local skysub
-            thismask = self.slitmask == slit_spat   # pixels for this slit
+            # Setup to run local skysub (scan only the slit's spatial column slice)
+            left = self.slits_left[:,slit_idx]
+            right = self.slits_right[:,slit_idx]
+            min_edge = min(float(np.min(left)), float(np.min(right)))
+            max_edge = max(float(np.max(left)), float(np.max(right)))
+            c0 = int(np.clip(np.floor(min_edge) - pad, 0, nspat - 1))
+            c1 = int(np.clip(np.ceil(max_edge) + pad, 0, nspat - 1)) + 1
+            thismask_sub = self.slitmask[:,c0:c1] == slit_spat
+            thismask = np.zeros(self.slitmask.shape, dtype=bool)
+            thismask[:,c0:c1] = thismask_sub
             # True  = Good, False = Bad for inmask
-            ingpm = base_gpm & thismask
+            ingpm = np.zeros(self.slitmask.shape, dtype=bool)
+            ingpm[:,c0:c1] = base_gpm[:,c0:c1] & thismask_sub
 
             # ... Just for readability
             model_full_slit = self.par['reduce']['extraction']['model_full_slit']
@@ -786,27 +799,34 @@ class MultiSlitExtract(Extract):
             # prof_nsigma = self.par['reduce']['extraction']['std_prof_nsigma'] if IS_STANDARD else None
 
             # Local sky subtraction and extraction
-            self.skymodel[thismask], _this_bkg_redux_skymodel, self.objmodel[thismask], self.ivarmodel[thismask], self.extractmask[thismask] \
-                = skysub.local_skysub_extract(self.sciImg.image, self.sciImg.ivar,
-                                              self.tilts, self.waveimg, self.global_sky,
-                                              thismask, self.slits_left[:,slit_idx],
-                                              self.slits_right[:, slit_idx],
-                                              self.sobjs[thisobj], min_frac_use=min_frac_prof, ingpm=ingpm,
-                                              bkg_redux_global_sky=bkg_redux_global_sky,
-                                              fwhmimg=self.fwhmimg, flatimg=self.flatimg, spat_pix=spat_pix,
-                                              model_full_slit=model_full_slit,
-                                              sigrej=sigrej, model_noise=model_noise,
-                                              std=self.std_redux, bsp=bsp,
-                                              force_gauss=force_gauss, sn_gauss=sn_gauss,
-                                              show_profile=show_profile,
-                                              # prof_nsigma=prof_nsigma,
-                                              use_2dmodel_mask=use_2dmodel_mask,
-                                              no_local_sky=no_local_sky,
-                                              base_var=self.sciImg.base_var,
-                                              count_scale=self.sciImg.img_scale,
-                                              adderr=self.sciImg.noise_floor)
+            (
+                _this_skymodel, _this_bkg_redux_skymodel, _this_objmodel,
+                _this_ivarmodel, _this_extractmask
+            ) = skysub.local_skysub_extract(
+                self.sciImg.image, self.sciImg.ivar,
+                self.tilts, self.waveimg, self.global_sky,
+                thismask, left, right,
+                self.sobjs[thisobj], min_frac_use=min_frac_prof, ingpm=ingpm,
+                bkg_redux_global_sky=bkg_redux_global_sky,
+                fwhmimg=self.fwhmimg, flatimg=self.flatimg, spat_pix=spat_pix,
+                model_full_slit=model_full_slit,
+                sigrej=sigrej, model_noise=model_noise,
+                std=self.std_redux, bsp=bsp,
+                force_gauss=force_gauss, sn_gauss=sn_gauss,
+                show_profile=show_profile,
+                # prof_nsigma=prof_nsigma,
+                use_2dmodel_mask=use_2dmodel_mask,
+                no_local_sky=no_local_sky,
+                base_var=self.sciImg.base_var,
+                count_scale=self.sciImg.img_scale,
+                adderr=self.sciImg.noise_floor
+            )
+            self.skymodel[:,c0:c1][thismask_sub] = _this_skymodel
+            self.objmodel[:,c0:c1][thismask_sub] = _this_objmodel
+            self.ivarmodel[:,c0:c1][thismask_sub] = _this_ivarmodel
+            self.extractmask[:,c0:c1][thismask_sub] = _this_extractmask
             if self.bkg_redux_skymodel is not None:
-                self.bkg_redux_skymodel[thismask] = _this_bkg_redux_skymodel
+                self.bkg_redux_skymodel[:,c0:c1][thismask_sub] = _this_bkg_redux_skymodel
 
         # Set the bit for pixels which were masked by the extraction.
         # For extractmask, True = Good, False = Bad
