@@ -310,7 +310,8 @@ class PypeItFit(DataContainer):
         # removing the locations you want to mask.
 
         # This block ensures sensible zero coefficient outputs are returned if the fits was successful
-        if self.bool_gpm is not None and not np.any(self.bool_gpm):
+        gpm = self.bool_gpm
+        if gpm is not None and not np.any(gpm):
             if self.func == "gaussian":
                 self.fitc = np.zeros(self.order[0]).astype(float)
             elif '2d' in self.func:
@@ -321,28 +322,16 @@ class PypeItFit(DataContainer):
             self.success = 0
             return self.success
 
-        if self.bool_gpm is not None:
-            x_out = self.xval[self.bool_gpm]
-            y_out = self.yval[self.bool_gpm]
-            if self.x2 is not None:
-                x2_out = self.x2[self.bool_gpm]
-            else:
-                x2_out = None
-            if self.weights is not None:
-                w_out = self.weights[self.bool_gpm]
-            else:
-                w_out = None
+        if gpm is not None:
+            x_out = self.xval[gpm]
+            y_out = self.yval[gpm]
+            x2_out = None if self.x2 is None else self.x2[gpm]
+            w_out = None if self.weights is None else self.weights[gpm]
         else:
             x_out = self.xval
             y_out = self.yval
-            if self.x2 is not None:
-                x2_out = self.x2
-            else:
-                x2_out = None
-            if self.weights is not None:
-                w_out = self.weights
-            else:
-                w_out = None
+            x2_out = self.x2
+            w_out = self.weights
 
         # For two-d fits x = x, y = x2, y = z
         if ('2d' in self.func) and (x2_out is not None):
@@ -713,7 +702,7 @@ def robust_fit(xarray, yarray, order, x2=None, function='polynomial',
                               minx2=float(minx2) if minx2 is not None else minx2,
                               maxx2=float(maxx2) if maxx2 is not None else maxx2)
         pypeitFit.fit()
-        ymodel = pypeitFit.eval(xarray, x2=x2)
+        ymodel = pypeitFit.eval(_xarray, x2=_x2)
         # TODO Add nrej and nrej_tot as in robust_optimize below?
         this_gpm, qdone = pydl.djs_reject(yarray, ymodel, outmask=this_gpm, inmask=in_gpm, invvar=invvar,
                                           lower=lower, upper=upper, maxdev=maxdev, maxrej=maxrej,
@@ -724,16 +713,19 @@ def robust_fit(xarray, yarray, order, x2=None, function='polynomial',
     if (iIter == maxiter) & (maxiter != 0) & verbose:
         log.warning(f'Maximum number of iterations maxiter={maxiter} reached in robust_polyfit_djs')
 
-    # Do the final fit
-    pypeitFit = PypeItFit(xval=_xarray, yval=_yarray,
-                          func=function, order=np.atleast_1d(order),
-                          x2=_x2,
-                          weights=_weights, gpm=this_gpm.astype(int),
-                          minx=float(minx) if minx is not None else minx,
-                          maxx=float(maxx) if maxx is not None else maxx,
-                          minx2=float(minx2) if minx2 is not None else minx2,
-                          maxx2=float(maxx2) if maxx2 is not None else maxx2)
-    pypeitFit.fit()
+    # If qdone is True, the last rejection iteration left the mask unchanged, so
+    # the fit from that iteration already used the final mask.  Otherwise (the
+    # iteration limit was reached or maxiter == 0), fit using the final mask.
+    if not qdone:
+        pypeitFit = PypeItFit(xval=_xarray, yval=_yarray,
+                              func=function, order=np.atleast_1d(order),
+                              x2=_x2,
+                              weights=_weights, gpm=this_gpm.astype(int),
+                              minx=float(minx) if minx is not None else minx,
+                              maxx=float(maxx) if maxx is not None else maxx,
+                              minx2=float(minx2) if minx2 is not None else minx2,
+                              maxx2=float(maxx2) if maxx2 is not None else maxx2)
+        pypeitFit.fit()
 
     if show_fit and x2 is None:
         plt.figure(figsize=(10, 6))

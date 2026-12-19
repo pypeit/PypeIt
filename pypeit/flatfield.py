@@ -384,23 +384,45 @@ class FlatImages(calibframe.CalibFrame):
             raise PypeItError('Cannot continue without spatial bsplines.')
 
         # Loop
+        left, right, _ = slits.select_edges(initial=initial, flexure=spat_flexure)
+        slitwidth = right - left
+        spat = np.arange(slits.nspat)
+        spec = np.arange(slits.nspec)
         for slit_idx in range(slits.nslits):
             # Skip masked
             if slits.mask[slit_idx] != 0:
                 continue
-            # Skip those without a bspline
-            # DO it
-            _slitid_img = slits.slit_img(slitidx=slit_idx, initial=initial, flexure=spat_flexure)
-            onslit = _slitid_img == slits.spat_id[slit_idx]
-            spat_coo = slits.spatial_coordinate_image(slitidx=slit_idx,
-                                                      initial=initial,
-                                                      slitid_img=_slitid_img,
-                                                      flexure_shift=spat_flexure)
+            # Bounding box of the pixels strictly within the slit limits; see
+            # SlitTraceSet.slit_img
+            s0 = int(np.clip(np.floor(slits.specmin[slit_idx]) + 1, 0, slits.nspec))
+            s1 = int(np.clip(np.ceil(slits.specmax[slit_idx]), 0, slits.nspec))
+            if s0 >= s1:
+                continue
+            c0 = int(np.clip(np.floor(np.min(left[s0:s1,slit_idx])) + 1, 0, slits.nspat))
+            c1 = int(np.clip(np.ceil(np.max(right[s0:s1,slit_idx])), 0, slits.nspat))
+            if c0 >= c1:
+                continue
+            onslit_sub = (
+                (spat[None,c0:c1] > left[s0:s1,slit_idx,None])
+                & (spat[None,c0:c1] < right[s0:s1,slit_idx,None])
+                & (spec[s0:s1] > slits.specmin[slit_idx])[:,None]
+                & (spec[s0:s1] < slits.specmax[slit_idx])[:,None]
+            )
+            if not np.any(onslit_sub):
+                continue
+            rows, cols = np.nonzero(onslit_sub)
+            full_rows = s0 + rows
+            full_cols = c0 + cols
+            spat_coo_vals = (
+                (spat[full_cols] - left[full_rows,slit_idx]) / slitwidth[full_rows,slit_idx]
+            )
             if finecorr:
-                spec_coo = np.where(onslit)[0] / (slits.nspec - 1)
-                illumflat[onslit] = spat_bsplines[slit_idx].eval(spat_coo[onslit], spec_coo)
+                spec_coo = full_rows / (slits.nspec - 1)
+                illumflat[full_rows,full_cols] = spat_bsplines[slit_idx].eval(
+                    spat_coo_vals, spec_coo
+                )
             else:
-                illumflat[onslit] = spat_bsplines[slit_idx].value(spat_coo[onslit])[0]
+                illumflat[full_rows,full_cols] = spat_bsplines[slit_idx].value(spat_coo_vals)[0]
         # TODO -- Update the internal one?  Or remove it altogether??
         return illumflat
 
@@ -1628,7 +1650,12 @@ class FlatField:
         # sampling following the original approach above was causing the bspline
         # fitting to mask nearly all of the breakpoints.  This is fixed by
         # increasing the bspline spacing.
-        bsp = np.fmax(1.0 / median_slit_width, 1.2 * np.median(np.diff(spat_coo, axis=1)))
+        # Every column in a given row of spat_coo has the same step 1 / slitwidth,
+        # so the difference between the first two columns gives the step for each row.
+        spat_step = (
+            np.median(spat_coo[:,1] - spat_coo[:,0]) if spat_coo.shape[1] >= 2 else 0.0
+        )
+        bsp = np.fmax(1.0 / median_slit_width, 1.2 * spat_step)
         spat_bspl, spat_gpm_fit, spat_flat_fit, _, exit_status = iterative_bspline_fit(
             spat_coo_data, spat_flat_data, nord=4, upper=5.0, lower=5.0,
             kwargs_knots={'spacing': bsp}

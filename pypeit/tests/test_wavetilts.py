@@ -5,8 +5,11 @@ Requires files in Development suite and an Environmental variable
 from pathlib import Path
 
 import numpy as np
+import pytest
+from scipy import ndimage
 
 from pypeit.tests.tstutils import data_output_path
+from pypeit.core import tracewave
 from pypeit import wavetilts
 
 
@@ -85,3 +88,55 @@ def test_fit2tiltimg_negative_spat_id():
     # Off-slit pixels remain zero.
     assert np.all(tilts[slitmask == -1] == 0.), 'Off-slit pixels should be zero'
 
+
+@pytest.mark.parametrize('pad_spec, pad_spat', [(30, 5), (1, 1), (4, 7)])
+def test_grow_mask_matches_convolution(pad_spec, pad_spat):
+    # A curved slit that reaches the first and last rows, a block in the corner
+    # of the image, and an isolated pixel
+    nspec, nspat = 150, 90
+    spec, spat = np.mgrid[:nspec, :nspat]
+    mask = np.absolute(spat - 45 - 8 * (spec / nspec)**2) < 6
+    mask[:3,:2] = True
+    mask[100,75] = True
+
+    kernel = np.ones((2*pad_spec, 2*pad_spat)) / float(4*pad_spec*pad_spat)
+    expected = ndimage.convolve(mask.astype(float), kernel, mode='nearest') > 0.
+    grown = tracewave._grow_mask(mask, pad_spec, pad_spat)
+
+    assert grown.dtype == bool, 'the grown mask must be boolean'
+    assert np.sum(grown) > np.sum(mask), 'the mask must grow'
+    assert np.array_equal(grown, expected), \
+        'the grown mask must be identical to the thresholded convolution'
+
+
+def test_fit2tiltimg_matches_fit2tilts():
+    nspec, nspat = 64, 50
+    coeffs = np.zeros((2, 2, 2))
+    coeffs[1, 0, 0] = 1.0
+    coeffs[0, 1, 0] = 0.015
+    coeffs[1, 0, 1] = 0.98
+    coeffs[0, 1, 1] = -0.02
+    wvtilts = wavetilts.WaveTilts(
+        nslit=2,
+        coeffs=coeffs,
+        spat_id=np.array([-12, 35]),
+        func2d='legendre2d',
+        spat_order=np.array([1, 1]),
+        spec_order=np.array([1, 1])
+    )
+    slitmask = np.full((nspec, nspat), -1, dtype=int)
+    slitmask[3:60, 4:16] = -12
+    slitmask[1:63, 28:44] = 35
+
+    got = wvtilts.fit2tiltimg(slitmask, flexure=0.75)
+
+    expected = np.zeros_like(slitmask, dtype=float)
+    for slit_idx, slit_spat in enumerate(wvtilts.spat_id):
+        mask = slitmask == slit_spat
+        expected[mask] = tracewave.fit2tilts(
+            slitmask.shape, coeffs[:,:,slit_idx], 'legendre2d',
+            spat_shift=-0.75, slit_mask=mask
+        )[mask]
+
+    assert np.array_equal(got, expected), \
+        'fit2tiltimg must match per-slit fit2tilts bit-for-bit'

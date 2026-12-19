@@ -756,13 +756,25 @@ class SlitTraceSet(calibframe.CalibFrame):
 
         # Find the pixels in each slit, limited by the minimum and
         # maximum spectral position.
-        slitid_img = np.full((self.nspec,self.nspat), -1, dtype=int)
+        slitid_img = np.full((self.nspec, self.nspat), -1, dtype=int)
         for i in slitidx:
+            # Bounding box of the pixels strictly within the slit limits
+            s0 = int(np.clip(np.floor(self.specmin[i]) + 1, 0, self.nspec))
+            s1 = int(np.clip(np.ceil(self.specmax[i]), 0, self.nspec))
+            if s0 >= s1:
+                continue
+            c0 = int(np.clip(np.floor(np.min(left[s0:s1,i])) + 1, 0, self.nspat))
+            c1 = int(np.clip(np.ceil(np.max(right[s0:s1,i])), 0, self.nspat))
+            if c0 >= c1:
+                continue
             slit_id = self.spat_id[i] if use_spatial else i
-            indx = (spat[None,:] > left[:,i,None]) \
-                        & (spat[None,:] < right[:,i,None]) \
-                        & (spec > self.specmin[i])[:,None] & (spec < self.specmax[i])[:,None]
-            slitid_img[indx] = slit_id
+            indx = (
+                (spat[None,c0:c1] > left[s0:s1,i,None])
+                & (spat[None,c0:c1] < right[s0:s1,i,None])
+                & (spec[s0:s1] > self.specmin[i])[:,None]
+                & (spec[s0:s1] < self.specmax[i])[:,None]
+            )
+            slitid_img[s0:s1,c0:c1][indx] = slit_id
         # Return
         return slitid_img
 
@@ -818,9 +830,11 @@ class SlitTraceSet(calibframe.CalibFrame):
             raise PypeItError('For a full image with the slit coordinates, must select a single slit.')
 
         # Generate the slit ID image if it wasn't provided
+        internal_slitid = False
         if not full:
             if slitid_img is None:
                 slitid_img = self.slit_img(pad=pad, slitidx=_slitidx, initial=initial)
+                internal_slitid = True
             if slitid_img.shape != (self.nspec,self.nspat):
                 raise PypeItError('Provided slit ID image does not have the correct shape!')
 
@@ -840,15 +854,69 @@ class SlitTraceSet(calibframe.CalibFrame):
             log.warning('Slits {0} have negative (or 0) slit width!'.format(bad_slits))
 
         # Output image
-        coo_img = np.zeros((self.nspec,self.nspat), dtype=float)
-        spat = np.arange(self.nspat)
-        for i in _slitidx:
-            coo = (spat[None,:] - left[:,i,None])/slitwidth[:,i,None]
-            if not full:
-                indx = slitid_img == self.spat_id[i]
-                coo_img[indx] = coo[indx]
-            else:
-                coo_img = coo
+        if full:
+            if len(_slitidx) == 0:
+                return np.zeros((self.nspec, self.nspat), dtype=float)
+            i = _slitidx[0]
+            spat = np.arange(self.nspat)
+            return (spat[None,:] - left[:,i,None]) / slitwidth[:,i,None]
+
+        coo_img = np.zeros((self.nspec, self.nspat), dtype=float)
+        if len(_slitidx) == 0:
+            return coo_img
+
+        if internal_slitid and flexure_shift is None:
+            # slitid_img was generated from these same edges, so every pixel of
+            # slit i lies within its spectral and spatial bounding box.
+            spat = np.arange(self.nspat)
+            for i in _slitidx:
+                s0 = int(np.clip(np.floor(self.specmin[i]) + 1, 0, self.nspec))
+                s1 = int(np.clip(np.ceil(self.specmax[i]), 0, self.nspec))
+                if s0 >= s1:
+                    continue
+                c0 = int(np.clip(np.floor(np.min(left[s0:s1,i])) + 1, 0, self.nspat))
+                c1 = int(np.clip(np.ceil(np.max(right[s0:s1,i])), 0, self.nspat))
+                if c0 >= c1:
+                    continue
+                sub_mask = slitid_img[s0:s1,c0:c1] == self.spat_id[i]
+                if not np.any(sub_mask):
+                    continue
+                rows, cols = np.nonzero(sub_mask)
+                coo_img[s0 + rows, c0 + cols] = (
+                    (spat[c0 + cols] - left[s0 + rows, i]) / slitwidth[s0 + rows, i]
+                )
+            return coo_img
+
+        # Single slit with a slitid_img that may have different padding or flexure
+        if len(_slitidx) == 1:
+            i = _slitidx[0]
+            rows, cols = np.nonzero(slitid_img == self.spat_id[i])
+            if rows.size > 0:
+                coo_img[rows, cols] = (cols - left[rows, i]) / slitwidth[rows, i]
+            return coo_img
+
+        # General multi-slit path with caller-supplied slitid_img (which may
+        # have arbitrary padding or flexure): compute all slits in one pass.
+        rows, cols = np.nonzero(slitid_img != -1)
+        if rows.size == 0:
+            return coo_img
+        ids = slitid_img[rows, cols]
+        slit_ids = self.spat_id[_slitidx]
+        # Keep the last index for any duplicate spat_id, matching the loop order.
+        order = np.argsort(slit_ids, kind='stable')
+        sorted_ids = slit_ids[order]
+        sorted_idx = _slitidx[order]
+        # Match each pixel to its slit; pixels in slits that were not selected are
+        # not valid.
+        pos = np.searchsorted(sorted_ids, ids, side='right') - 1
+        valid = (pos >= 0) & (sorted_ids[np.maximum(pos, 0)] == ids)
+        if np.any(valid):
+            v_rows = rows[valid]
+            v_cols = cols[valid]
+            v_idx = sorted_idx[pos[valid]]
+            coo_img[v_rows, v_cols] = (
+                (v_cols - left[v_rows, v_idx]) / slitwidth[v_rows, v_idx]
+            )
         return coo_img
 
     def spatial_coordinates(self, initial=False, flexure=None, pad=None):

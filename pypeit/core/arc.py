@@ -503,20 +503,32 @@ def get_censpec(slit_cen, slitmask, arcimg, gpm=None, box_rad=3.0,
             continue
         if verbose:
             log.info(f'Extracting approximate arc spectrum of slit {islit+1}/{nslits}')
-        # Create a mask for the pixels that will contribute to the arc
-        arcmask = _gpm & (np.absolute(spat[None,:] - slit_cen[:,islit,None]) < box_rad)
+        # Create a mask for the pixels that will contribute to the arc,
+        # cropping to the spatial bounding box of the trace first.
+        cen = slit_cen[:,islit]
+        if np.all(np.isfinite(cen)):
+            c0 = int(np.clip(np.floor(np.min(cen) - box_rad), 0, nspat))
+            c1 = int(np.clip(np.ceil(np.max(cen) + box_rad) + 1, 0, nspat))
+        else:
+            c0, c1 = 0, nspat
+        if c0 >= c1:
+            arc_spec[:,islit] = np.nan
+            continue
+        arcmask_sub = _gpm[:,c0:c1] & (np.absolute(spat[None,c0:c1] - cen[:,None]) < box_rad)
         # Trimming the image makes this much faster
-        indx = np.nonzero(np.any(arcmask, axis=0))[0]
+        indx = np.nonzero(np.any(arcmask_sub, axis=0))[0]
         if len(indx) == 0:  # Must have been a masked slit
             arc_spec[:,islit] = np.nan
             continue
-        left, right = np.clip([indx[0]-4, indx[-1]+5], 0, nspat)
-        
+        left_sub = max(0, int(indx[0]) - 4)
+        right_sub = min(c1 - c0, int(indx[-1]) + 5)
+
         # TODO JFH Add cenfunc and std_func here, using median and the use_mad fix.
-        arc_spec[:,islit] = stats.sigma_clipped_stats(arcimg[:,left:right],
-                                                      mask=np.logical_not(arcmask[:,left:right]),
-                                                      sigma=3.0, axis=1, 
-                                                      cenfunc = np.nanmedian, stdfunc=np.nanstd)[1]
+        arc_spec[:,islit] = stats.sigma_clipped_stats(
+            arcimg[:,c0 + left_sub:c0 + right_sub],
+            mask=np.logical_not(arcmask_sub[:,left_sub:right_sub]),
+            sigma=3.0, axis=1, cenfunc=np.nanmedian, stdfunc=np.nanstd
+        )[1]
     # Get the mask, set the masked values to 0, and return
     arc_spec_bpm = np.isnan(arc_spec)
     arc_spec[arc_spec_bpm] = 0.0

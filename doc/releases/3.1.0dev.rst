@@ -44,6 +44,22 @@ Functionality/Performance Improvements and Additions
   extrapolates) every row of a 2D array at once, giving the same result (to
   within rounding errors) as applying ``scipy.interpolate.interp1d`` to each
   row.
+- Reduced the time needed to build the calibrations, without changing the
+  results, by speeding up how the slit mask is grown when fitting the arc-line
+  tilts (:func:`~pypeit.core.tracewave.fit_tilts`) and how raw images are
+  trimmed (:func:`~pypeit.core.procimg.trim_frame`).
+- Sped up core calibration, cosmic-ray rejection, B-spline/polynomial fitting,
+  and spectral extraction routines while preserving identical results: skipped
+  redundant evaluations in :class:`~pypeit.core.bspline.BSpline` /
+  :class:`~pypeit.core.bspline.BSpline2D` and
+  :func:`~pypeit.core.fitting.robust_fit`, cropped per-slit and per-aperture
+  operations in :mod:`~pypeit.core.extract`, :class:`~pypeit.slittrace.SlitTraceSet`,
+  :func:`~pypeit.core.arc.get_censpec`, :func:`~pypeit.core.wavecal.autoid.map_fwhm`,
+  :mod:`~pypeit.core.tracewave`, :class:`~pypeit.wavetilts.WaveTilts`, and
+  :mod:`~pypeit.flatfield`, skipped redundant illumination filtering in
+  :func:`~pypeit.core.flat.construct_illum_profile`, and evaluated the compact-object
+  filter in :func:`~pypeit.core.procimg.lacosmic` only on sparse candidate patches
+  with separable dilation in :func:`~pypeit.core.procimg.grow_mask`.
 
 
 Instrument-specific Updates

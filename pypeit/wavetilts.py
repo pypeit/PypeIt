@@ -9,7 +9,6 @@ import inspect
 
 from IPython import embed
 from pathlib import Path
-import gc
 
 import numpy as np
 from matplotlib import pyplot as plt
@@ -151,21 +150,29 @@ class WaveTilts(calibframe.CalibFrame):
         # NOTE: -1 is the only off-slit sentinel used by SlitTraceSet.slit_img;
         # valid slit IDs can be negative (e.g. Echelle edge orders whose spat_id
         # extrapolates below zero), so this must test against -1 and NOT `>= 0`.
-        gdslit_spat = np.unique(slitmask[slitmask != -1]).astype(int)
-        # Loop
-        for slit_spat in gdslit_spat:
+        spec_all, spat_all = np.nonzero(slitmask != -1)
+        if spec_all.size == 0:
+            return final_tilts
+        ids_all = slitmask[spec_all, spat_all]
+        order = np.argsort(ids_all, kind='stable')
+        ids_sorted = ids_all[order]
+        spec_sorted = spec_all[order]
+        spat_sorted = spat_all[order]
+        gdslit_spat, starts = np.unique(ids_sorted, return_index=True)
+        ends = np.append(starts[1:], ids_sorted.size)
+        # Loop over slits.  The pixels are sorted by slit ID, so the pixels of slit
+        # k are the contiguous block starts[k]:ends[k].
+        for k, slit_spat in enumerate(gdslit_spat.astype(int)):
             slit_idx = self.spatid_to_zero(slit_spat)
-            coeff_out = self.coeffs[:self.spec_order[slit_idx]+1,:self.spat_order[slit_idx]+1,slit_idx]
-            thismask_science = slitmask == slit_spat
-            _tilts = tracewave.fit2tilts(final_tilts.shape, coeff_out, self.func2d,
-                                         spat_shift=-1*_flexure,
-                                         slit_mask=thismask_science)
-            # Fill
-            final_tilts[thismask_science] = _tilts[thismask_science]
-
-            # This is a work around for the Python memory usage issues
-            _tilts = None
-            gc.collect(2)        
+            coeff_out = self.coeffs[
+                :self.spec_order[slit_idx] + 1, :self.spat_order[slit_idx] + 1, slit_idx
+            ]
+            s_spec = spec_sorted[starts[k]:ends[k]]
+            s_spat = spat_sorted[starts[k]:ends[k]]
+            final_tilts[s_spec, s_spat] = tracewave.eval_tilts(
+                final_tilts.shape, coeff_out, self.func2d, s_spec, s_spat,
+                spat_shift=-1 * _flexure
+            )
         # Return
         return final_tilts
 
@@ -851,10 +858,10 @@ class BuildWaveTilts:
             # Tilts are created with the size of the original slitmask,
             # which corresonds to the same binning as the science
             # images, trace images, and pixelflats etc.
-            thismask_science = self.slitmask_science == slit_spat
-            self.tilts = tracewave.fit2tilts(self.slitmask_science.shape, coeff_out,
-                                             self.par['func2d'],
-                                             slit_mask=thismask_science)
+            spec_pix, spat_pix = np.nonzero(self.slitmask_science == slit_spat)
+            _slit_tilts = tracewave.eval_tilts(
+                self.slitmask_science.shape, coeff_out, self.par['func2d'], spec_pix, spat_pix
+            )
             # Check that the tilts image has values that span a reasonable range.
             # Tilts are normalized by (nspec - 1), so a slit/order that covers
             # the full spectral direction has an expected within-slit range of 1.
@@ -866,18 +873,12 @@ class BuildWaveTilts:
             spec_lo = np.clip(self.slits.specmin[slit_idx], 0.0, xnspecmin1)
             spec_hi = np.clip(self.slits.specmax[slit_idx], 0.0, xnspecmin1)
             expected_range = (spec_hi - spec_lo) / xnspecmin1
-            _slit_tilts = self.tilts[thismask_science]
             if np.nanmax(_slit_tilts) - np.nanmin(_slit_tilts) < 0.8 * expected_range:
                 log.warning('Tilts image fit not good. This slit/order will not be reduced!')
                 self.slits.mask[slit_idx] = self.slits.bitmask.turn_on(self.slits.mask[slit_idx], 'BADTILTCALIB')
                 continue
             # Save to final image
-            self.final_tilts[thismask_science] = self.tilts[thismask_science]
-
-            
-            # This is a work around for the Python memory usage issues
-            self.tilts = None
-            gc.collect(2)
+            self.final_tilts[spec_pix, spat_pix] = _slit_tilts
     
         if show:
             viewer, ch = display.show_image(self.mstilt.image * (self.slitmask != -1), chname='tilts')

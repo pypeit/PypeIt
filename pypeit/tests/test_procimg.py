@@ -7,6 +7,7 @@ from IPython import embed
 
 import numpy as np
 import pytest
+import scipy.ndimage
 import scipy.signal
 
 from astropy.convolution import convolve
@@ -274,6 +275,7 @@ def test_trim():
     _datasec = procimg.trim_frame(datasec, datasec < 1)
     assert _datasec.shape == (10,7), 'Trimming error'
     assert np.array_equal(datasec[datasec > 0], _datasec.flat), 'Values changed'
+    assert _datasec.flags.c_contiguous, 'The trimmed image must be C-contiguous'
 
 
 def test_var_model():
@@ -368,6 +370,64 @@ def test_lacosmic_spatial_median_residual_disabled():
     rng = np.random.default_rng(0)
     image = rng.normal(size=(20, 30))
     crmask = procimg.lacosmic_spatial_median_residual(image, median_width=1)
-    assert not np.any(crmask)
-    assert crmask.shape == image.shape
+    assert not np.any(crmask), 'Expected empty mask when median_width <= 1'
+    assert crmask.shape == image.shape, 'Output mask shape must match input image'
+
+
+def test_compact_obj_filter_matches_full_median():
+    rng = np.random.default_rng(123)
+    nspec, nspat = 40, 50
+    sciframe = 100.0 + rng.normal(scale=10.0, size=(nspec, nspat))
+    # Include ties and bright spikes near edges and corners
+    sciframe[0:3, 0:3] = 100.0
+    sciframe[0, 0] = 500.0
+    sciframe[1, 1] = 250.0
+    sciframe[nspec - 1, nspat - 1] = 600.0
+    sciframe[nspec - 2, 0] = 400.0
+    inv_err = 1.0 / np.sqrt(np.maximum(np.abs(sciframe), 1.0))
+    sp = rng.uniform(0.0, 20.0, size=(nspec, nspat))
+
+    # Sparse candidates covering corners, borders, and interior
+    candidates = np.zeros((nspec, nspat), dtype=bool)
+    coords = [
+        (0, 0), (0, 1), (0, nspat - 1), (1, 0), (1, 1), (2, 2),
+        (nspec - 1, 0), (nspec - 2, 0), (nspec - 1, nspat - 1),
+        (10, 15), (20, 25), (30, 35), (15, 48), (38, 12)
+    ]
+    for r, c in coords:
+        candidates[r, c] = True
+
+    m3 = scipy.ndimage.median_filter(sciframe, size=3, mode='mirror')
+    m37 = scipy.ndimage.median_filter(m3, size=7, mode='mirror')
+    f = np.clip((m3 - m37) * inv_err, 0.01, None)
+    expected = candidates & (sp / f > 5.0)
+
+    got = procimg._compact_obj_filter(
+        sciframe, inv_err, sp, candidates.copy(), objlim=5.0, batch_size=5
+    )
+    assert np.array_equal(got, expected), \
+        'Sparse compact-object filter must match full-image median_filter bit-for-bit'
+
+
+@pytest.mark.parametrize('radius', [0.0, 0.5, 1.0, 1.5, 2.0, 2.5])
+def test_grow_mask_radii_match_dilation(radius):
+    mask = np.zeros((15, 17), dtype=bool)
+    mask[0, 0] = True
+    mask[7, 8] = True
+    mask[14, 16] = True
+
+    size = int(radius * 2 + 1)
+    if size % 2 == 0:
+        size += 1
+    x, y = np.meshgrid(np.arange(size) - size // 2, np.arange(size) - size // 2)
+    expected = scipy.ndimage.binary_dilation(mask, structure=x**2 + y**2 <= radius**2)
+    got = procimg.grow_mask(mask, radius)
+
+    assert got.dtype == bool, 'grow_mask must return a boolean array'
+    assert np.array_equal(got, expected), \
+        f'grow_mask(radius={radius}) must match binary_dilation'
+
+    empty = np.zeros((10, 10), dtype=bool)
+    assert np.array_equal(procimg.grow_mask(empty, radius), empty), \
+        'grow_mask on an empty mask must remain empty'
 
