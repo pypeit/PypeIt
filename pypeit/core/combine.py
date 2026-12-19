@@ -13,15 +13,61 @@ from pypeit import utils
 from IPython import embed
 
 
+def _median_mad_limits(data, good, sigrej):
+    r"""
+    Compute median/MAD sigma-clipping limits for each row.
+
+    Parameters
+    ----------
+    data : :class:`numpy.ndarray`
+        Finite data array with shape ``(nrow, nimgs)``.
+    good : :class:`numpy.ndarray`
+        Boolean array selecting the data to use, with the same shape as
+        ``data``.  Every row must have at least one good value.
+    sigrej : :obj:`float`
+        Symmetric sigma-rejection threshold.
+
+    Returns
+    -------
+    lower, upper : :class:`numpy.ndarray`
+        Lower and upper limits for each row, with shape ``(nrow,)``.
+    """
+    # Ratio of Gaussian sigma to MAD: 1 / scipy.stats.norm.ppf(0.75)
+    mad_scale = 1.482602218505602
+    all_good = np.all(good)
+    # If nothing is masked, the number of good values is the same for all rows and
+    # selecting columns with a slice is faster.
+    ngood = data.shape[1] if all_good else np.sum(good, axis=1)
+    rows = slice(None) if all_good else np.arange(data.shape[0])
+    # The median is the mean of these two elements of the sorted good values,
+    # which are the same element if the number of values is odd.
+    mid_lo = (ngood - 1) // 2
+    mid_hi = ngood // 2
+
+    # Setting the masked values to infinity sorts them after all good values
+    srt = np.sort(data if all_good else np.where(good, data, np.inf), axis=1)
+    med = 0.5 * (srt[rows,mid_lo] + srt[rows,mid_hi])
+    dev = np.abs(data - med[:,None])
+    if not all_good:
+        dev = np.where(good, dev, np.inf)
+    dev.sort(axis=1)
+    std = mad_scale * (0.5 * (dev[rows,mid_lo] + dev[rows,mid_hi]))
+    return med - sigrej * std, med + sigrej * std
+
+
 def _sigma_clip_axis0(arr, inmask_stack, sigrej, maxiters=5, chunk=32768):
     r"""
     Iterative median/MAD sigma-clipping along axis 0.
 
-    Matches :class:`astropy.stats.SigmaClip` with ``cenfunc='median'`` and
-    ``stdfunc=utils.nan_mad_std`` (scale factor
-    :math:`1 / \Phi^{-1}(0.75) \approx 1.482602218505602`) on finite arrays by
-    processing contiguous transposed pixel chunks and re-evaluating only
-    pixels whose masks change on subsequent iterations.
+    Processes contiguous transposed pixel chunks and only re-evaluates the
+    pixels with masks that changed in the previous iteration.  Values rejected
+    in one iteration remain rejected.
+
+    For finite arrays, this matches :class:`astropy.stats.SigmaClip` with
+    ``cenfunc='median'`` and ``stdfunc=utils.nan_mad_std`` for astropy
+    versions before 9.0.  Development versions of astropy 9.0 instead apply
+    the limits from the last iteration to all the input values, which can
+    recover values rejected in earlier iterations.
 
     Parameters
     ----------
@@ -47,99 +93,35 @@ def _sigma_clip_axis0(arr, inmask_stack, sigrej, maxiters=5, chunk=32768):
     if maxiters is not None and maxiters <= 0:
         return inmask_stack.copy()
 
-    # Ratio of Gaussian sigma to MAD: 1 / scipy.stats.norm.ppf(0.75)
-    mad_scale = 1.482602218505602
     nimgs = arr.shape[0]
     a2 = arr.reshape(nimgs, -1)
     m2 = inmask_stack.reshape(nimgs, -1)
     npix = a2.shape[1]
     out_mask = np.empty_like(m2)
-    mid_hi = nimgs // 2
-    mid_lo = (nimgs - 1) // 2
-    odd = mid_lo == mid_hi
 
     for start in range(0, npix, chunk):
         stop = min(start + chunk, npix)
         blk = np.ascontiguousarray(a2[:,start:stop].T)
-        good = np.ascontiguousarray(m2[:,start:stop].T)
-        nblk = stop - start
+        good = m2[:,start:stop].T.copy()
 
-        if np.all(good):
-            sv = np.sort(blk, axis=1)
-            med = sv[:,mid_hi] if odd else 0.5 * (sv[:,mid_lo] + sv[:,mid_hi])
-            dev = np.abs(blk - med[:,None])
-            dev.sort(axis=1)
-            mad = dev[:,mid_hi] if odd else 0.5 * (dev[:,mid_lo] + dev[:,mid_hi])
-            std = mad_scale * mad
-            lo = med - sigrej * std
-            hi = med + sigrej * std
-            good = (blk >= lo[:,None]) & (blk <= hi[:,None])
-            active_idx = np.nonzero(np.any(np.logical_not(good), axis=1))[0]
-        else:
-            n_col = np.sum(good, axis=1)
-            all_g = n_col == nimgs
-            changed = np.zeros(nblk, dtype=bool)
-            if np.any(all_g):
-                sub = blk[all_g]
-                sv = np.sort(sub, axis=1)
-                med = sv[:,mid_hi] if odd else 0.5 * (sv[:,mid_lo] + sv[:,mid_hi])
-                dev = np.abs(sub - med[:,None])
-                dev.sort(axis=1)
-                mad = dev[:,mid_hi] if odd else 0.5 * (dev[:,mid_lo] + dev[:,mid_hi])
-                std = mad_scale * mad
-                lo = med - sigrej * std
-                hi = med + sigrej * std
-                new_g = (sub >= lo[:,None]) & (sub <= hi[:,None])
-                good[all_g] = new_g
-                changed[all_g] = np.any(np.logical_not(new_g), axis=1)
-            partial = (n_col > 0) & np.logical_not(all_g)
-            if np.any(partial):
-                sub = blk[partial]
-                sub_g = good[partial]
-                sub_n = n_col[partial]
-                idx_r = np.arange(sub_n.size)
-                tmp = np.where(sub_g, sub, np.inf)
-                tmp.sort(axis=1)
-                hi_i = sub_n // 2
-                lo_i = (sub_n - 1) // 2
-                med = 0.5 * (tmp[idx_r,lo_i] + tmp[idx_r,hi_i])
-                dev = np.where(sub_g, np.abs(sub - med[:,None]), np.inf)
-                dev.sort(axis=1)
-                std = mad_scale * 0.5 * (dev[idx_r,lo_i] + dev[idx_r,hi_i])
-                lo = med - sigrej * std
-                hi = med + sigrej * std
-                new_g = sub_g & (sub >= lo[:,None]) & (sub <= hi[:,None])
-                changed[partial] = np.any(new_g != sub_g, axis=1)
-                good[partial] = new_g
-            active_idx = np.nonzero(changed)[0]
-
-        it = 1
-        while active_idx.size > 0 and (maxiters is None or it < maxiters):
-            sub_g = good[active_idx]
-            sub_n = np.sum(sub_g, axis=1)
-            has_any = sub_n > 0
-            if not np.any(has_any):
-                break
-            if not np.all(has_any):
-                active_idx = active_idx[has_any]
-                sub_g = sub_g[has_any]
-                sub_n = sub_n[has_any]
-            sub = blk[active_idx]
-            idx_r = np.arange(sub_n.size)
-            tmp = np.where(sub_g, sub, np.inf)
-            tmp.sort(axis=1)
-            hi_i = sub_n // 2
-            lo_i = (sub_n - 1) // 2
-            med = 0.5 * (tmp[idx_r,lo_i] + tmp[idx_r,hi_i])
-            dev = np.where(sub_g, np.abs(sub - med[:,None]), np.inf)
-            dev.sort(axis=1)
-            std = mad_scale * 0.5 * (dev[idx_r,lo_i] + dev[idx_r,hi_i])
-            lo = med - sigrej * std
-            hi = med + sigrej * std
-            new_g = sub_g & (sub >= lo[:,None]) & (sub <= hi[:,None])
-            still = np.any(new_g != sub_g, axis=1)
-            good[active_idx] = new_g
-            active_idx = active_idx[still]
+        # Pixels that still need to be clipped; skip any without good values
+        active = np.flatnonzero(np.any(good, axis=1))
+        it = 0
+        while active.size > 0 and (maxiters is None or it < maxiters):
+            # Avoid copying the data if using all pixels
+            use_all = active.size == blk.shape[0]
+            sub = blk if use_all else blk[active]
+            sub_good = good if use_all else good[active]
+            lower, upper = _median_mad_limits(sub, sub_good, sigrej)
+            new_good = sub_good & (sub >= lower[:,None]) & (sub <= upper[:,None])
+            # Only continue with pixels that changed and still have good values
+            keep = np.flatnonzero(np.any(new_good != sub_good, axis=1))
+            keep = keep[np.any(new_good[keep], axis=1)]
+            if use_all:
+                good = new_good
+            else:
+                good[active] = new_good
+            active = active[keep]
             it += 1
 
         out_mask[:,start:stop] = good.T

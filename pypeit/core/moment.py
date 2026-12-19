@@ -456,6 +456,10 @@ def moment1d(flux, col, width, ivar=None, bpm=None, fwgt=None, row=None, weighti
     edge_offs = np.arange(nwin + 1) - 1.5
     sqrt2 = np.sqrt(2.)
 
+    # Allocate the output: moments (mu), errors (mue), and masks (mum; True is
+    # bad), all indexed by the order of the moment.  Lower orders are needed to
+    # calculate the higher orders: the 1st moment is needed for the 2nd, and the 0th
+    # is always needed.
     nmom = _col.size
     need_0 = 0 in _order
     need_1 = 1 in _order
@@ -480,6 +484,7 @@ def moment1d(flux, col, width, ivar=None, bpm=None, fwgt=None, row=None, weighti
         mue[2] = np.empty(nmom, dtype=float)
         mum[2] = np.empty(nmom, dtype=bool)
 
+    # Process the apertures in chunks to limit the size of the temporary arrays
     chunk = 16384
     for start in range(0, nmom, chunk):
         stop = min(start + chunk, nmom)
@@ -489,6 +494,10 @@ def moment1d(flux, col, width, ivar=None, bpm=None, fwgt=None, row=None, weighti
         rad_b = _radius[start:stop]
         i1_b = i1[start:stop]
 
+        # Column of each pixel in the window and the same limited to the image;
+        # `pad` selects pixels added to the window only for the wider apertures.
+        # These are excluded entirely so that they have no effect on the narrower
+        # apertures (including any non-finite values in flux).
         c = i1_b[:,None] - 1 + offs[None,:]
         ih = np.clip(c, 0, ncol - 1)
         pad = None if not use_pad else c - i1_b[:,None] > npix[start:stop,None] + 1
@@ -503,9 +512,12 @@ def moment1d(flux, col, width, ivar=None, bpm=None, fwgt=None, row=None, weighti
         if iv_win is not None:
             good &= iv_win > 0
         if _weighting == 'uniform':
+            # Weight according to the fraction of each pixel within the
+            # integration window
             wt = good * np.clip(rad_b[:,None] - np.abs(c - col_b[:,None]) + 0.5, 0, 1)
         else:
-            # Evaluate erf once on pixel edges and difference consecutive edges
+            # Weight according to the integral of a Gaussian over the pixel, i.e.,
+            # the difference in erf between consecutive pixel edges
             edge_coo = (i1_b[:,None] + edge_offs[None,:]) - col_b[:,None]
             erf_edges = special.erf(edge_coo / sqrt2 / w_b[:,None])
             wt = good * (erf_edges[:,1:] - erf_edges[:,:-1]) / 2.
@@ -520,6 +532,8 @@ def moment1d(flux, col, width, ivar=None, bpm=None, fwgt=None, row=None, weighti
         mu0 = np.sum(integ, axis=1)
         mu[0][start:stop] = mu0
 
+        # Errors: pixels with ivar=0 are ignored, and the error is undefined
+        # (fill_error) if all the pixels in the window have ivar=0.
         all_zero_iv = None if iv_win is None else np.all(iv_win == 0.0, axis=1)
         var0 = None
         if need_var0:
@@ -533,6 +547,7 @@ def moment1d(flux, col, width, ivar=None, bpm=None, fwgt=None, row=None, weighti
                 e0[all_zero_iv] = fill_error
             mue[0][start:stop] = e0
 
+        # First moment; undefined if the 0th moment is 0
         if need_m1:
             nz = mu0 != 0.0
             mu1 = np.zeros_like(mu0)
@@ -552,6 +567,7 @@ def moment1d(flux, col, width, ivar=None, bpm=None, fwgt=None, row=None, weighti
                 )
                 mue[1][start:stop] = e1
 
+        # Second moment; undefined if the variance is negative
         if need_2:
             m2_num = np.sum(integ * np.square(c), axis=1)
             mu2_var = np.zeros_like(mu0)

@@ -1286,7 +1286,7 @@ def inverse(array):
 
         out = (array > 0.0)/(np.abs(array) + (array == 0.0))
 
-    is returned.
+    is returned.  NaN values in the input are NaN in the output.
 
     Args:
         array (`numpy.ndarray`_):
@@ -1301,7 +1301,8 @@ def inverse(array):
     ):
         dtype = array.dtype if np.issubdtype(array.dtype, np.floating) else np.float64
         out = np.zeros(array.shape, dtype=dtype)
-        np.divide(1.0, array, out=out, where=(array > 0.0))
+        # NOTE: Selecting with not(array <= 0), instead of array > 0, propagates NaNs
+        np.divide(1.0, array, out=out, where=np.logical_not(array <= 0.0))
         return out
     return (array > 0.0) / (np.abs(array) + (array == 0.0))
 

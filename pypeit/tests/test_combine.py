@@ -2,10 +2,29 @@
 Unit tests for :mod:`pypeit.core.combine`.
 """
 import numpy as np
-from astropy import stats
 
-from pypeit import utils
 from pypeit.core import combine
+
+
+def _reference_sigma_clip(stack, inmask, sigrej, maxiters):
+    """
+    Simple pixel-by-pixel median/MAD clipping.
+
+    This is used instead of astropy.stats.SigmaClip because the treatment of
+    values rejected in earlier iterations depends on the astropy version.
+    """
+    gpm = inmask.copy()
+    for i, j in np.ndindex(stack.shape[1:]):
+        for _ in range(maxiters):
+            good = gpm[:,i,j].copy()
+            if not np.any(good):
+                break
+            med = np.median(stack[good,i,j])
+            std = 1.482602218505602 * np.median(np.abs(stack[good,i,j] - med))
+            gpm[:,i,j] &= np.abs(stack[:,i,j] - med) <= sigrej * std
+            if np.array_equal(gpm[:,i,j], good):
+                break
+    return gpm
 
 
 def test_sigma_clip_axis0_parity():
@@ -18,12 +37,7 @@ def test_sigma_clip_axis0_parity():
         inmask[1,3,4] = False
         inmask[:,7,8] = False
 
-        data = np.ma.MaskedArray(stack, mask=np.logical_not(inmask))
-        sigclip = stats.SigmaClip(
-            sigma=sigrej, maxiters=5, cenfunc='median', stdfunc=utils.nan_mad_std
-        )
-        clipped, _, _ = sigclip(data, axis=0, masked=True, return_bounds=True)
-        expected = np.logical_not(clipped.mask)
+        expected = _reference_sigma_clip(stack, inmask, sigrej, 5)
 
         got = combine._sigma_clip_axis0(stack, inmask, sigrej, maxiters=5, chunk=128)
         assert np.array_equal(got, expected), \

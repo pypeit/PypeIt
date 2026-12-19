@@ -325,6 +325,10 @@ def test_inverse_dtypes_and_replace_bad_empty():
     assert inv_int.dtype == np.float64, 'Integer inverse must return float64'
     assert np.array_equal(inv_int, np.array([0.0, 0.5, 0.0])), 'Integer inverse values incorrect'
 
+    inv_nan = utils.inverse(np.array([np.nan, np.inf, 2.0]))
+    assert np.array_equal(inv_nan, np.array([np.nan, 0.0, 0.5]), equal_nan=True), \
+        'NaNs must propagate through inverse'
+
     assert utils.inverse(4.0) == 0.25, 'Scalar positive inverse incorrect'
     assert utils.inverse(-4.0) == 0.0, 'Scalar negative inverse must be 0.0'
 

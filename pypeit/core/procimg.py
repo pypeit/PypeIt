@@ -22,8 +22,6 @@ from pypeit import utils
 from pypeit.core import pydl
 
 
-# NOTE: This is slower than utils.rebin_evlist by a factor of ~2, but avoids an
-# error when the shape of arr is not an integer multiple of boxcar.
 def _lacosmic_laplacian(sciframe, inv_err, laplkernel, chunk=256):
     r"""
     Evaluate the 2x-subsampled positive Laplacian S/N image at native
@@ -143,6 +141,8 @@ def _median_filter_5x5(arr, chunk=8):
     return out
 
 
+# NOTE: This is slower than utils.rebin_evlist by a factor of ~2, but avoids an
+# error when the shape of arr is not an integer multiple of boxcar.
 def boxcar_average(arr, boxcar):
     """
     Boxcar average an array.
@@ -563,7 +563,8 @@ def boxcar_fill(img, width, bpm=None, maxiter=None, fill_value=np.nan):
 
     # Iteratively fill the masked pixels.  When the mask is sparse, evaluate
     # the boxcar average directly on patches around the masked pixels instead
-    # of convolving the entire image.
+    # of convolving the entire image.  The 2% limit used below only affects the
+    # execution time.
     has_unmasked_nan = np.any(np.isnan(_img[np.logical_not(_msk)]))
     use_sparse = (
         not has_unmasked_nan and _img.ndim == 2 and width % 2 == 1 and width >= 1
@@ -595,6 +596,8 @@ def boxcar_fill(img, width, bpm=None, maxiter=None, fill_value=np.nan):
                     cx = np.clip(bx, 0, ncol - 1)
                     in_bounds = in_y[:,:,None] & in_x[:,None,:]
                     p_vals = np.where(in_bounds, _img[cy[:,:,None],cx[:,None,:]], 0.0)
+                    # Pixels off the image count as good pixels with a value of 0,
+                    # matching the default boundary='fill' of astropy's convolve
                     p_good = np.where(
                         in_bounds, np.logical_not(_msk[cy[:,:,None],cx[:,None,:]]), True
                     )
@@ -658,6 +661,7 @@ def cr_screen(a, mask_value=0.0, spatial_axis=1):
     # Mask the pixels equal to mask value: should use np.isclose()
     mask = a == mask_value
     if np.all(np.isfinite(a)):
+        # Nothing is masked, so masked arrays are not needed
         if not np.any(mask):
             meda = np.median(a, axis=spatial_axis, keepdims=True)
             d = np.absolute(a - meda)
@@ -665,6 +669,7 @@ def cr_screen(a, mask_value=0.0, spatial_axis=1):
             out = np.full(a.shape, mask_value, dtype=float)
             np.divide(d, mada, out=out, where=(mada != 0.0))
             return out
+        # Only use (slower) masked arrays for the rows with masked pixels
         if spatial_axis == 1:
             row_has_mask = np.any(mask, axis=1)
             clean = np.logical_not(row_has_mask)

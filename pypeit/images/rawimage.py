@@ -31,6 +31,7 @@ from pypeit.display import display
 from pypeit import outputfiles
 from pathlib import Path
 
+
 def _trim_selection(datasec_img):
     """
     Determine the row and column selection needed to trim a raw image.
@@ -93,6 +94,38 @@ def _apply_trim(frame, sel):
     if isinstance(row_sel, slice) and isinstance(col_sel, slice):
         return frame[row_sel,col_sel]
     return frame[row_sel,:][:,col_sel]
+
+
+def _remap_to_mosaic(imgs, tforms, shape, order, coord_map=None):
+    """
+    Transform a set of detector images to the mosaic frame.
+
+    Parameters
+    ----------
+    imgs : :class:`numpy.ndarray`
+        Detector images with shape ``(nimg, nspec, nspat)``.
+    tforms : :obj:`list` of :class:`numpy.ndarray`
+        Transformation matrices in the absolute mosaic frame.
+    shape : :obj:`tuple`
+        Shape of the mosaic image.
+    order : :obj:`int`
+        Order of the interpolation.
+    coord_map : :obj:`dict`, optional
+        Coordinate map from
+        :func:`~pypeit.core.mosaic.build_mosaic_order0_map`.  If provided,
+        this is used instead of ``tforms``, ``shape``, and ``order``.
+
+    Returns
+    -------
+    :class:`numpy.ndarray`
+        Mosaic image with shape ``(1,) + shape``.
+    """
+    if coord_map is not None:
+        return np.expand_dims(apply_mosaic_order0_map(imgs, coord_map), 0)
+    _imgs = imgs if np.issubdtype(imgs.dtype, np.floating) else imgs.astype(float)
+    return np.expand_dims(
+        build_image_mosaic(_imgs, tforms, mosaic_shape=shape, order=order)[0], 0
+    )
 
 
 # TODO: I don't understand why we have some of these attributes.  E.g., why do
@@ -1533,126 +1566,72 @@ class RawImage:
         self.det_img = np.array([np.full(img.shape, d.det, dtype=int)
                                     for img,d in zip(self.image, self.detector)])
 
-        # Transform the image data to the mosaic frame.  When using order=0
-        # (nearest-grid-point interpolation), precompute the coordinate map
-        # once and reuse it across all detector arrays.
-        if self.mosaic.msc_ord == 0:
+        # Transform the image data to the mosaic frame.  This determines the shape
+        # of the mosaic image and adjusts the relative transforms to the absolute
+        # mosaic frame.  For nearest grid-point interpolation (order=0), the
+        # mapping between the detector and mosaic pixels is only calculated once
+        # and used for all of the images.
+        order = self.mosaic.msc_ord
+        coord_map = None
+        if order == 0:
             coord_map, _img_npix, _tforms = build_mosaic_order0_map(
                 [img.shape for img in self.image], self.mosaic.tform
             )
-            self.image = np.expand_dims(apply_mosaic_order0_map(self.image, coord_map), 0)
-
-            bpm_type = self.bpm.dtype
-            self._bpm = apply_mosaic_order0_map(self.bpm, coord_map)
-            self._bpm[_img_npix < 1] = 1
-            self._bpm = np.expand_dims(np.round(self._bpm).astype(bpm_type), 0)
-
-            self.raw_undef = apply_mosaic_order0_map(self.raw_undef, coord_map)
-            self.raw_undef[_img_npix < 1] = 0.
-            self.raw_undef = np.expand_dims(np.round(self.raw_undef).astype(bool), 0)
-
-            self.datasec_img = apply_mosaic_order0_map(self.datasec_img, coord_map)
-            self.datasec_img = np.expand_dims(np.round(self.datasec_img).astype(int), 0)
-
-            self.det_img = apply_mosaic_order0_map(self.det_img, coord_map)
-            self.det_img = np.expand_dims(np.round(self.det_img).astype(int), 0)
-
-            if self.rn2img is not None:
-                self.rn2img = np.expand_dims(
-                    apply_mosaic_order0_map(self.rn2img, coord_map), 0
-                )
-            if self.dark is not None:
-                self.dark = np.expand_dims(
-                    apply_mosaic_order0_map(self.dark, coord_map), 0
-                )
-            if self.dark_var is not None:
-                self.dark_var = np.expand_dims(
-                    apply_mosaic_order0_map(self.dark_var, coord_map), 0
-                )
-            if self.proc_var is not None:
-                self.proc_var = np.expand_dims(
-                    apply_mosaic_order0_map(self.proc_var, coord_map), 0
-                )
-            if self.base_var is not None:
-                self.base_var = np.expand_dims(
-                    apply_mosaic_order0_map(self.base_var, coord_map), 0
-                )
+            self.image = apply_mosaic_order0_map(self.image, coord_map)
         else:
-            # This call determines the shape of the mosaic image and adjusts
-            # the relative transforms to the absolute mosaic frame.
             self.image, _, _img_npix, _tforms = build_image_mosaic(
-                self.image, self.mosaic.tform, order=self.mosaic.msc_ord
+                self.image, self.mosaic.tform, order=order
             )
-            shape = self.image.shape
-            # Maintain dimensionality
-            self.image = np.expand_dims(self.image, 0)
+        shape = self.image.shape
+        # Maintain dimensionality
+        self.image = np.expand_dims(self.image, 0)
 
-            # For the remaining transforms, we can use the first call to skip over
-            # the need to determine the output mosaic shape and the adjusted
-            # transforms.
+        # For the remaining transforms, we can use the first call to skip over
+        # the need to determine the output mosaic shape and the adjusted
+        # transforms.
 
-            # Transform the BPM and maintain its type
-            bpm_type = self.bpm.dtype
-            self._bpm = build_image_mosaic(
-                self.bpm.astype(float), _tforms, mosaic_shape=shape, order=self.mosaic.msc_ord
-            )[0]
-            # Include pixels that have no contribution from the original image in
-            # the bad pixel mask of the mosaic.
-            self._bpm[_img_npix < 1] = 1
-            # np.round helps to deal with cases where the interpolation is performed
-            # and values of adjacent pixels are combined
-            self._bpm = np.expand_dims(np.round(self._bpm).astype(bpm_type), 0)
+        # Transform the BPM and maintain its type
+        bpm_type = self.bpm.dtype
+        self._bpm = _remap_to_mosaic(self.bpm, _tforms, shape, order, coord_map=coord_map)
+        # Include pixels that have no contribution from the original image in
+        # the bad pixel mask of the mosaic.
+        self._bpm[0,_img_npix < 1] = 1
+        # np.round helps to deal with cases where the interpolation is performed
+        # and values of adjacent pixels are combined
+        self._bpm = np.round(self._bpm).astype(bpm_type)
 
-            # Transform the mask of undefined raw pixels.  Pixels without any
-            # contribution from the original images are flagged by the BPM, not
-            # this mask.
-            self.raw_undef, *_ = build_image_mosaic(
-                self.raw_undef.astype(float), _tforms, mosaic_shape=shape,
-                order=self.mosaic.msc_ord
-            )
-            self.raw_undef[_img_npix < 1] = 0.
-            self.raw_undef = np.expand_dims(np.round(self.raw_undef).astype(bool), 0)
+        # NOTE: The bitmask is set by a combination of pixels without any
+        # contributions when creating the image mosaic and when mosaicing the
+        # detector bpms.  The `_img_npix` equivalent for the other mosaics
+        # (e.g., the rn2img mosaic) should be identical.
 
-            # Get the pixels associated with each amplifier
-            self.datasec_img = build_image_mosaic(
-                self.datasec_img.astype(float), _tforms, mosaic_shape=shape,
-                order=self.mosaic.msc_ord
-            )[0]
-            self.datasec_img = np.expand_dims(np.round(self.datasec_img).astype(int), 0)
+        # Transform the mask of undefined raw pixels.  Pixels without any
+        # contribution from the original images are flagged by the BPM, not
+        # this mask.
+        self.raw_undef = _remap_to_mosaic(
+            self.raw_undef, _tforms, shape, order, coord_map=coord_map
+        )
+        self.raw_undef[0,_img_npix < 1] = 0.
+        self.raw_undef = np.round(self.raw_undef).astype(bool)
 
-            # Get the pixels associated with each detector
-            self.det_img = build_image_mosaic(
-                self.det_img.astype(float), _tforms, mosaic_shape=shape,
-                order=self.mosaic.msc_ord
-            )[0]
-            self.det_img = np.expand_dims(np.round(self.det_img).astype(int), 0)
+        # Get the pixels associated with each amplifier
+        self.datasec_img = np.round(
+            _remap_to_mosaic(self.datasec_img, _tforms, shape, order, coord_map=coord_map)
+        ).astype(int)
 
-            # Transform all the variance arrays, as necessary
-            if self.rn2img is not None:
-                self.rn2img = build_image_mosaic(
-                    self.rn2img, _tforms, mosaic_shape=shape, order=self.mosaic.msc_ord
-                )[0]
-                self.rn2img = np.expand_dims(self.rn2img, 0)
-            if self.dark is not None:
-                self.dark = build_image_mosaic(
-                    self.dark, _tforms, mosaic_shape=shape, order=self.mosaic.msc_ord
-                )[0]
-                self.dark = np.expand_dims(self.dark, 0)
-            if self.dark_var is not None:
-                self.dark_var = build_image_mosaic(
-                    self.dark_var, _tforms, mosaic_shape=shape, order=self.mosaic.msc_ord
-                )[0]
-                self.dark_var = np.expand_dims(self.dark_var, 0)
-            if self.proc_var is not None:
-                self.proc_var = build_image_mosaic(
-                    self.proc_var, _tforms, mosaic_shape=shape, order=self.mosaic.msc_ord
-                )[0]
-                self.proc_var = np.expand_dims(self.proc_var, 0)
-            if self.base_var is not None:
-                self.base_var = build_image_mosaic(
-                    self.base_var, _tforms, mosaic_shape=shape, order=self.mosaic.msc_ord
-                )[0]
-                self.base_var = np.expand_dims(self.base_var, 0)
+        # Get the pixels associated with each detector
+        self.det_img = np.round(
+            _remap_to_mosaic(self.det_img, _tforms, shape, order, coord_map=coord_map)
+        ).astype(int)
+
+        # Transform all the variance arrays, as necessary
+        for attr in ['rn2img', 'dark', 'dark_var', 'proc_var', 'base_var']:
+            imgs = getattr(self, attr)
+            if imgs is not None:
+                setattr(
+                    self, attr,
+                    _remap_to_mosaic(imgs, _tforms, shape, order, coord_map=coord_map)
+                )
 
         # TODO: Mosaicing means that many of the internals are no longer
         # valid/useful.  Specifically, I set ronoise, rawimage, rawdatsec_img,
