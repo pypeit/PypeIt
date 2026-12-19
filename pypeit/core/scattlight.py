@@ -48,10 +48,11 @@ def scattered_light_model_pad(param, img, detpad=300):
         Model parameters that determine the scattered light based on the input img.
         Here is a list of the individual parameter meanings:
 
-        * param[0] = Gaussian kernel width in the spectral direction
-        * param[1] = Gaussian kernel width in the spatial direction
-        * param[2] = Lorentzian kernel width in the spectral direction
-        * param[3] = Lorentzian kernel width in the spatial direction
+        * param[0] = Gaussian kernel width in the spatial direction
+        * param[1] = Gaussian kernel width in the spectral direction
+        * param[2] = Lorentzian kernel width in the spatial direction
+        * param[3] = Lorentzian kernel width in the spectral direction
+                        (directions are for a kernel angle of 0)
         * param[4] = Pixel shift of the scattered light in the spectral direction
         * param[5] = Pixel shift of the scattered light in the spatial direction
         * param[6] = Zoom factor of the scattered light in the spectral direction (~1)
@@ -377,10 +378,11 @@ def scattered_light_model(param, img):
         Model parameters that determine the scattered light based on the input img.
         Here is a list of the individual parameter meanings:
 
-        * param[0] = Gaussian kernel width in the spectral direction
-        * param[1] = Gaussian kernel width in the spatial direction
-        * param[2] = Lorentzian kernel width in the spectral direction
-        * param[3] = Lorentzian kernel width in the spatial direction
+        * param[0] = Gaussian kernel width in the spatial direction
+        * param[1] = Gaussian kernel width in the spectral direction
+        * param[2] = Lorentzian kernel width in the spatial direction
+        * param[3] = Lorentzian kernel width in the spectral direction
+                        (directions are for a kernel angle of 0)
         * param[4] = Pixel shift of the scattered light in the spectral direction
         * param[5] = Pixel shift of the scattered light in the spatial direction
         * param[6] = Zoom factor of the scattered light in the spectral direction (~1)
