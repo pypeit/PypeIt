@@ -44,6 +44,20 @@ Functionality/Performance Improvements and Additions
   extrapolates) every row of a 2D array at once, giving the same result (to
   within rounding errors) as applying ``scipy.interpolate.interp1d`` to each
   row.
+- Sped up cosmic-ray rejection, raw image processing, image combining, and
+  1D moment calculations: replaced the 2x-upsampled Laplacian convolution and
+  5x5 median filter in :func:`~pypeit.core.procimg.lacosmic` with a
+  native-resolution chunked Laplacian and chunked ``numpy.partition`` median,
+  used ``bottleneck.move_median`` for odd-width
+  :func:`~pypeit.core.procimg.lacosmic_spatial_median_residual`, added sparse
+  patch filling in :func:`~pypeit.core.procimg.boxcar_fill`, added unmasked
+  and LUT fast paths in :mod:`pypeit.core.procimg` and
+  :func:`~pypeit.utils.inverse`, shared the trim selection and ``order=0``
+  mosaic coordinate map in :class:`~pypeit.images.rawimage.RawImage`, fixed a
+  redundant mask update in :meth:`~pypeit.images.pypeitimage.PypeItImage.update_mask`,
+  accelerated sigma-clipped stacking in
+  :func:`~pypeit.core.combine.weighted_combine`, and chunked single-pass
+  ``erf`` evaluation in :func:`~pypeit.core.moment.moment1d`.
 
 
 Instrument-specific Updates
