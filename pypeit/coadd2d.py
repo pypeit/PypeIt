@@ -711,6 +711,9 @@ class CoAdd2D:
         """
 
         coadd_list = []
+        # NOTE: mask_stack is a gpm, and this is called inmask_stack in
+        # compute_coadd2d, and outmask in coadd_dict is also a gpm
+        mask_stack = [mask == 0 for mask in self.coadd2d_stack.mask_stack]
         for slit_idx in self.good_slits:
             _slitord_id = self.coadd2d_stack.slits_list[0].slitord_id
             log.info(f'Performing 2D coadd for slit/order {_slitord_id[slit_idx]} ({slit_idx + 1}/{self.nslits_single})')
@@ -731,9 +734,6 @@ class CoAdd2D:
             ref_trace_stack = self.reference_trace_stack(slit_idx, offsets=self.offsets, uniq_obj_id=self.obj_id_bri)
 
             # Perform the 2d coadd
-            # NOTE: mask_stack is a gpm, and this is called inmask_stack in
-            # compute_coadd2d, and outmask in coadd_dict is also a gpm
-            mask_stack = [mask == 0 for mask in self.coadd2d_stack.mask_stack]
             coadd_dict = coadd.compute_coadd2d(ref_trace_stack, self.coadd2d_stack.sciimg_stack,
                                                self.coadd2d_stack.sciivar_stack,
                                                self.coadd2d_stack.skymodel_stack,
@@ -828,8 +828,10 @@ class CoAdd2D:
             maskdef_designtab = None
 
         nspec_grid = self.wave_grid_mid.size
+        slit_spans = []
         for islit, coadd_dict in enumerate(coadd_list):
             spat_righ = spat_left + nspat_vec[islit]
+            slit_spans.append((spat_left, spat_righ))
             ispec = slice(0,nspec_vec[islit])
             ispat = slice(spat_left,spat_righ)
             imgminsky_pseudo[ispec, ispat] = coadd_dict['imgminsky']
@@ -902,9 +904,13 @@ class CoAdd2D:
         spec_max = np.zeros(self.nslits_coadded)
         for islit in range(self.nslits_coadded):
             spat_id = slits_pseudo.spat_id[islit]
-            slit_width = np.sum(inmask_pseudo & (slitmask_pseudo == spat_id), axis=1)
-            slit_width_img = np.outer(slit_width, np.ones(nspat_pseudo))
-            med_slit_width = np.median(slit_width_img[slitmask_pseudo == spat_id])
+            s_left, s_righ = slit_spans[islit]
+            c0 = max(0, int(s_left) - 2)
+            c1 = min(nspat_pseudo, int(s_righ) + 2)
+            slit_slice = slitmask_pseudo[:, c0:c1] == spat_id
+            slit_width = np.sum(inmask_pseudo[:, c0:c1] & slit_slice, axis=1)
+            row_counts = np.sum(slit_slice, axis=1)
+            med_slit_width = np.median(np.repeat(slit_width, row_counts))
             # TODO -- need inline docs
             nspec_eff = np.sum(slit_width > min_slit_frac*med_slit_width)
             nsmooth = int(np.fmax(np.ceil(nspec_eff*0.02),10))
@@ -913,8 +919,8 @@ class CoAdd2D:
             # TODO -- need inline docs
             spec_min[islit] = spec_vec_pseudo[igood].min()
             spec_max[islit] = spec_vec_pseudo[igood].max()
-            bad_pix = (slit_width_img < min_slit_frac*med_slit_width) & (slitmask_pseudo == spat_id)
-            inmask_pseudo[bad_pix] = False
+            bad_rows = slit_width < min_slit_frac*med_slit_width
+            inmask_pseudo[:, c0:c1][bad_rows[:, None] & slit_slice] = False
 
         # Update slits_pseudo
         slits_pseudo.specmin = spec_min
@@ -1115,15 +1121,23 @@ class CoAdd2D:
                                                 self.coadd2d_stack.slits_list)):
                 slits_left, slits_righ, _ = slits.select_edges()
                 row = np.arange(slits_left.shape[0])
+                nspat_img = waveimg.shape[1]
+                pad = int(np.ceil(box_radius)) + 2
                 # Loop on the slits
                 for kk, spat_id in enumerate(slits.spat_id):
-                    mask = slitmask == spat_id
+                    c0 = max(0, min(nspat_img, int(np.floor(np.min(slits_left[:, kk]))) - pad))
+                    c1 = max(c0, min(nspat_img, int(np.ceil(np.max(slits_righ[:, kk]))) + pad + 1))
+                    wave_slit = waveimg[:, c0:c1] * (slitmask[:, c0:c1] == spat_id)
                     # Create apertures at 5%, 50%, and 95% of the slit width to cover full range of wavelengths
                     # on this slit
-                    trace_spat = slits_left[:, kk][:,np.newaxis] +  np.outer((slits_righ[:,kk] - slits_left[:,kk]),[0.05,0.5,0.95])
-                    box_denom = moment1d(waveimg * mask > 0.0, trace_spat, 2 * box_radius, row=row)[0]
-                    wave_box = moment1d(waveimg * mask, trace_spat, 2 * box_radius,
-                                    row=row)[0] / (box_denom + (box_denom == 0.0))
+                    trace_spat = (
+                        slits_left[:, kk][:, np.newaxis]
+                        + np.outer(slits_righ[:, kk] - slits_left[:, kk], [0.05, 0.5, 0.95])
+                    ) - c0
+                    box_denom = moment1d(wave_slit > 0.0, trace_spat, 2 * box_radius, row=row)[0]
+                    wave_box = moment1d(
+                        wave_slit, trace_spat, 2 * box_radius, row=row
+                    )[0] / (box_denom + (box_denom == 0.0))
                     gpm_box = box_denom > 0.
                     waves += [wave for (wave, gpm) in zip(wave_box.T, gpm_box.T) if np.any(gpm)]
                     gpms += [(wave > 0.) & gpm for (wave, gpm) in zip(wave_box.T, gpm_box.T) if np.any(gpm)]

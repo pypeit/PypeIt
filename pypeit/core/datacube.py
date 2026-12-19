@@ -17,8 +17,8 @@ from fast_histogram import histogramdd
 from IPython import embed
 import scipy.optimize as opt
 from scipy import signal, ndimage
-from scipy.interpolate import interp1d, griddata
-from scipy.spatial import QhullError
+from scipy.interpolate import CloughTocher2DInterpolator, interp1d
+from scipy.spatial import cKDTree, Delaunay, QhullError
 import numpy as np
 
 # NOTE: photutils is an optional dependency
@@ -230,6 +230,136 @@ def build_cube_from_spec1d(spec1d_file, spectrograph, targetx, targety,
                       method=method, output=output)
 
 
+def _interpolate_fiber_cube(points, combined_flux, combined_ivar, grid_x, grid_y, method):
+    """
+    Spatially interpolate fiber flux and variance slices onto a regular grid.
+
+    Wavelength slices sharing the same valid-fiber mask reuse a single
+    Delaunay triangulation (for ``'linear'`` and ``'cubic'``) or KD-tree (for
+    ``'nearest'`` and degenerate-geometry fallbacks) across all slices in the
+    group and across both flux and variance.
+
+    Parameters
+    ----------
+    points : :class:`numpy.ndarray`
+        Fiber sky coordinates with shape ``(n_fibers, 2)``.
+    combined_flux : :class:`numpy.ndarray`
+        Fiber fluxes with shape ``(n_fibers, n_wave)``.
+    combined_ivar : :class:`numpy.ndarray`
+        Fiber inverse variances with shape ``(n_fibers, n_wave)``.
+    grid_x, grid_y : :class:`numpy.ndarray`
+        2D meshgrid of output spatial coordinates with shape ``(nx, ny)``.
+    method : :obj:`str`
+        Interpolation method (``'nearest'``, ``'linear'``, or ``'cubic'``).
+
+    Returns
+    -------
+    cube : :class:`numpy.ndarray`
+        Interpolated flux cube with shape ``(nx, ny, n_wave)`` and dtype
+        ``float32``.
+    var_cube : :class:`numpy.ndarray`
+        Interpolated variance cube with shape ``(nx, ny, n_wave)`` and dtype
+        ``float32``.
+    """
+    if method not in ('nearest', 'linear', 'cubic'):
+        raise ValueError(f'Unknown interpolation method: {method!r}')
+
+    nx, ny = grid_x.shape
+    n_wave = combined_flux.shape[1]
+    cube = np.zeros((nx, ny, n_wave), dtype=np.float32)
+    var_cube = np.zeros((nx, ny, n_wave), dtype=np.float32)
+
+    good_all = (combined_flux != 0) | (combined_ivar > 0)
+    var_all = np.divide(
+        1.0, combined_ivar, out=np.zeros_like(combined_ivar, dtype=float),
+        where=combined_ivar > 0
+    )
+
+    groups = {}
+    for k in range(n_wave):
+        good = good_all[:, k]
+        if np.count_nonzero(good) < 4:
+            continue
+        key = good.tobytes()
+        if key not in groups:
+            groups[key] = (good, [k])
+        else:
+            groups[key][1].append(k)
+
+    grid_pts = np.column_stack([grid_x.ravel(), grid_y.ravel()])
+    n_grid = grid_pts.shape[0]
+
+    for good, ks in groups.values():
+        ks_arr = np.asarray(ks, dtype=np.intp)
+        pts_good = points[good]
+        flux_group = combined_flux[good][:, ks_arr]
+        var_group = var_all[good][:, ks_arr]
+        has_var = np.any(var_group > 0, axis=0)
+        var_ks = ks_arr[has_var]
+
+        use_nearest = method == 'nearest'
+        tri = None
+        if not use_nearest:
+            try:
+                tri = Delaunay(pts_good)
+            except QhullError:
+                use_nearest = True
+
+        if not use_nearest and method == 'linear':
+            simplices = tri.find_simplex(grid_pts)
+            inside = simplices >= 0
+            if np.any(inside):
+                s = simplices[inside]
+                verts = tri.simplices[s]
+                delta = grid_pts[inside] - tri.transform[s, 2, :]
+                b01 = np.einsum('nij,nj->ni', tri.transform[s, :2, :], delta)
+                b0 = b01[:, 0:1]
+                b1 = b01[:, 1:2]
+                b2 = 1.0 - b0 - b1
+
+                out = np.zeros((n_grid, ks_arr.size), dtype=float)
+                out[inside] = (
+                    b0 * flux_group[verts[:, 0]]
+                    + b1 * flux_group[verts[:, 1]]
+                    + b2 * flux_group[verts[:, 2]]
+                )
+                cube[:, :, ks_arr] = out.reshape(nx, ny, -1)
+
+                if var_ks.size > 0:
+                    var_sub = var_group[:, has_var]
+                    out_var = np.zeros((n_grid, var_ks.size), dtype=float)
+                    out_var[inside] = (
+                        b0 * var_sub[verts[:, 0]]
+                        + b1 * var_sub[verts[:, 1]]
+                        + b2 * var_sub[verts[:, 2]]
+                    )
+                    var_cube[:, :, var_ks] = out_var.reshape(nx, ny, -1)
+            continue
+
+        if not use_nearest and method == 'cubic':
+            try:
+                vals = (
+                    np.hstack([flux_group, var_group[:, has_var]])
+                    if var_ks.size > 0 else flux_group
+                )
+                interp = CloughTocher2DInterpolator(tri, vals, fill_value=0.0)
+                res = interp(grid_x, grid_y)
+                cube[:, :, ks_arr] = res[:, :, :ks_arr.size]
+                if var_ks.size > 0:
+                    var_cube[:, :, var_ks] = res[:, :, ks_arr.size:]
+                continue
+            except QhullError:
+                use_nearest = True
+
+        # Nearest-neighbor interpolation (also used as QhullError fallback)
+        _, idx = cKDTree(pts_good).query(grid_pts)
+        cube[:, :, ks_arr] = flux_group[idx].reshape(nx, ny, -1)
+        if var_ks.size > 0:
+            var_cube[:, :, var_ks] = var_group[:, has_var][idx].reshape(nx, ny, -1)
+
+    return cube, var_cube
+
+
 def build_cube_common(det_fiber_data, spectrograph, targetx, targety,
                       raw_hdr, input_file, spatial_scale=0.27,
                       method='linear', output=None):
@@ -410,47 +540,14 @@ def build_cube_common(det_fiber_data, spectrograph, targetx, targety,
     y_grid = np.linspace(y_min, y_min + (ny - 1) * scl, ny)
     grid_x, grid_y = np.meshgrid(x_grid, y_grid, indexing='ij')
 
-    # Interpolate at each wavelength
+    # Interpolate at each wavelength, reusing triangulations across slices
+    # that share the same set of valid fibers
     points = np.column_stack([fiber_x, fiber_y])
-    cube = np.zeros((nx, ny, n_wave), dtype=np.float32)
-    var_cube = np.zeros((nx, ny, n_wave), dtype=np.float32)
-
     log.info(f"Interpolating {n_wave} wavelength slices using "
               f"method='{method}'...")
-    for k in range(n_wave):
-        if k % 500 == 0:
-            log.info(f"  Wavelength slice {k}/{n_wave}")
-
-        flux_slice = combined_flux[:, k]
-        ivar_slice = combined_ivar[:, k]
-
-        # Only interpolate fibers with valid data
-        good = (flux_slice != 0) | (ivar_slice > 0)
-        if np.sum(good) < 4:
-            continue
-
-        try:
-            cube[:, :, k] = griddata(
-                points[good], flux_slice[good], (grid_x, grid_y),
-                method=method, fill_value=0.0)
-        except QhullError:
-            # Fall back to nearest-neighbor when valid points are
-            # degenerate (e.g. collinear at spectral edges)
-            cube[:, :, k] = griddata(
-                points[good], flux_slice[good], (grid_x, grid_y),
-                method='nearest', fill_value=0.0)
-
-        # Interpolate variance
-        var_slice = np.where(ivar_slice > 0, 1.0 / ivar_slice, 0.0)
-        if np.any(var_slice[good] > 0):
-            try:
-                var_cube[:, :, k] = griddata(
-                    points[good], var_slice[good], (grid_x, grid_y),
-                    method=method, fill_value=0.0)
-            except QhullError:
-                var_cube[:, :, k] = griddata(
-                    points[good], var_slice[good], (grid_x, grid_y),
-                    method='nearest', fill_value=0.0)
+    cube, var_cube = _interpolate_fiber_cube(
+        points, combined_flux, combined_ivar, grid_x, grid_y, method
+    )
 
     # ------------------------------------------------------------------
     # Step 7: Build WCS and write output
@@ -1228,8 +1325,7 @@ def extract_point_source(
     # Setup the coordinates of the mask
     y = np.linspace(0, numyy - 1, numyy * subpixel)
     x = np.linspace(0, numxx - 1, numxx * subpixel)
-    yy, xx = np.meshgrid(y, x, indexing='ij')
-    
+
     # Set the radius of the extraction boxcar for the sky determination
     if boxcar_radius is None:
         nsig = 4  # 4 sigma should be far enough... Note: percentage enclosed for 2D Gaussian = 1-np.exp(-0.5 * nsig**2)
@@ -1240,29 +1336,28 @@ def extract_point_source(
     # Set the radius of the extraction boxcar for the sky determination
     log.info(f"Using a boxcar radius of {wid*dspat:0.2f} arcsec")
     widsky = 2 * wid
-    
+
+    # Squared distance from object center on the subpixellated grid
+    dist2 = (y[:, None] - yobj) ** 2 + (x[None, :] - xobj) ** 2
+
     # Generate a mask
     log.info("Generating an object mask")
-    newshape = (numyy * subpixel, numxx * subpixel)
-    mask = np.zeros(newshape)
-    ww = np.where((np.sqrt((xx - xobj) ** 2 + (yy - yobj) ** 2) < wid))
-    mask[ww] = 1
-    mask = utils.rebinND(mask, (numyy, numxx)).reshape(1, numyy, numxx)
+    mask = (dist2 < wid ** 2).reshape(numyy, subpixel, numxx, subpixel).mean(
+        axis=(1, 3)
+    ).reshape(1, numyy, numxx)
 
     # Generate a sky mask
     log.info("Generating a sky mask")
-    newshape = (numyy * subpixel, numxx * subpixel)
-    smask = np.zeros(newshape)
-    ww = np.where((np.sqrt((xx - xobj) ** 2 + (yy - yobj) ** 2) < widsky))
-    smask[ww] = 1
-    smask = utils.rebinND(smask, (numyy, numxx)).reshape(1, numyy, numxx)
+    smask = (dist2 < widsky ** 2).reshape(numyy, subpixel, numxx, subpixel).mean(
+        axis=(1, 3)
+    ).reshape(1, numyy, numxx)
     # Subtract off the object mask region, so that we just have an annulus around the object
     smask -= mask
 
     if skysub_resid:
         log.info("Subtracting the residual sky")
         # Subtract the residual sky from the datacube
-        skymask = np.logical_not(bpmcube) * smask
+        skymask = _gpmcube * smask
         skycube = _flxcube * skymask
         skyspec = skycube.sum(axis=(1,2))
         nrmsky = skymask.sum(axis=(1,2))
@@ -1281,7 +1376,7 @@ def extract_point_source(
     norm_flux = wl_img[None,:,:] * mask
     norm_flux /= np.sum(norm_flux)
     # Extract boxcar
-    cntmask = np.logical_not(bpmcube) * mask  # Good pixels within the masked region around the standard star
+    cntmask = _gpmcube * mask  # Good pixels within the masked region around the standard star
     flxscl = (norm_flux * cntmask).sum(axis=(1,2))  # This accounts for the flux that is missing due to masked pixels
     scimask = _flxcube * cntmask
     varmask = _varcube * cntmask**2
@@ -1372,14 +1467,11 @@ def extract_point_source(
     objprof = optkern_masked[np.unravel_index(objprof_idx, optkern.shape)]
 
     # Now slice the datacube and inverse variance cube into a 2D array
-    spec, spat = np.meshgrid(np.arange(numwave), objprof_idx, indexing='ij')
-    spatspl = np.apply_along_axis(np.unravel_index, 1, spat, optkern.shape)
-    # Now slice the datacube and corresponding cubes/vectors into a series of 2D arrays
+    y_idx, x_idx = np.unravel_index(objprof_idx, optkern.shape)
     numspat = objprof_idx.size
-    flxslice = (spec, spatspl[:,0,:], spatspl[:,1,:])
-    flxcube2d = _flxcube[flxslice]
-    ivarcube2d = _ivarcube[flxslice]
-    gpmcube2d = np.logical_not(bpmcube[flxslice])
+    flxcube2d = _flxcube[:, y_idx, x_idx]
+    ivarcube2d = _ivarcube[:, y_idx, x_idx]
+    gpmcube2d = _gpmcube[:, y_idx, x_idx]
     waveimg = wave.reshape((numwave,1)).repeat(numspat, axis=1)
     skyimg = np.zeros((numwave, numspat))  # Note, the residual sky has already been subtracted off _flxcube
     oprof = objprof.reshape((1,numspat)).repeat(numwave, axis=0)
@@ -3048,13 +3140,14 @@ def subpixellate(
         this_sci = _sciImg[fr][this_onslit_gpm]
         this_var = utils.inverse(_ivarImg[fr][this_onslit_gpm])
         this_wav = _waveImg[fr][this_onslit_gpm]
-        slshape = (this_slits.nspec, this_slits.nspat, slice_subpixel)
-        raimg_slc = np.zeros(slshape, dtype=float)
-        decimg_slc = np.zeros(slshape, dtype=float)
-        for ss in range(slice_subpixel):
-            # Generate an RA/Dec image for this subslice
-            raimg_slc[:, :, ss], decimg_slc[:, :, ss], _ = this_slits.get_radec_image(
-                this_wcs, this_astrom_trans, this_tilts, slice_offset=slice_offs[ss]
+        # The RA/Dec are calculated below directly from the WCS, instead of using
+        # SlitTraceSet.get_radec_image, so check here that no slit is masked
+        masked_slits = np.flatnonzero(this_slits.mask != 0)
+        if masked_slits.size > 0:
+            slit_idx = int(masked_slits[0])
+            raise PypeItError(
+                f'Slit {this_slits.spat_id[slit_idx]} ({slit_idx + 1}/'
+                f'{this_slits.spat_id.size}) is masked. Cannot generate RA/DEC image.'
             )
         # Loop through all slits
         for sl, spatid in enumerate(this_slits.spat_id):
@@ -3091,29 +3184,34 @@ def subpixellate(
             spatpos_subpix = _astrom_trans[fr].transform(sl, spat_xx, spec_yy)
             spatpos = _astrom_trans[fr].transform(sl, wpix[1], wpix[0])
             ssrt = np.argsort(spatpos, kind='stable')
+            spatpos_sorted = spatpos[ssrt]
             # Initialize the voxel coordinates for each spec2D pixel
             vox_coord = np.full((numpix, num_all_subpixels, 3), -1, dtype=float)
+            wave_m_subpix = this_wave_subpix * 1.0E-10
             # Loop over the subslices
             for ss in range(slice_subpixel):
                 if verbose and slice_subpixel > 1: 
                     # Only print this if there are multiple subslices
                     log.info(f"Resampling subslice {ss+1}/{slice_subpixel}")
-                # Select the RA/Dec image for this subslice
-                this_ra = raimg_slc[:,:,ss][this_onslit_gpm]
-                this_dec = decimg_slc[:,:,ss][this_onslit_gpm]
-                # Interpolate the RA/Dec over the subpixel spatial positions
-                tmp_ra = this_ra[this_sl]
-                tmp_dec = this_dec[this_sl]
+                # Evaluate the RA/Dec directly for this slit's good pixels at this subslice
+                slit_coord = np.full(numpix, sl + slice_offs[ss], dtype=float)
+                tmp_ra, tmp_dec, _ = this_wcs.wcs_pix2world(slit_coord, spatpos, yspl, 0)
                 # Evaluate the RA/Dec at the subpixel spatial positions
-                this_ra_int = utils.linear_interpolate_extrapolate(spatpos_subpix, spatpos[ssrt], tmp_ra[ssrt])
-                this_dec_int = utils.linear_interpolate_extrapolate(spatpos_subpix, spatpos[ssrt], tmp_dec[ssrt])
+                this_ra_int = utils.linear_interpolate_extrapolate(
+                    spatpos_subpix, spatpos_sorted, tmp_ra[ssrt]
+                )
+                this_dec_int = utils.linear_interpolate_extrapolate(
+                    spatpos_subpix, spatpos_sorted, tmp_dec[ssrt]
+                )
                 # Now apply the DAR correction and any user-supplied offsets
                 this_ra_int += ra_corr - _ra_offset[fr]
                 this_dec_int += dec_corr - _dec_offset[fr]
                 # Convert world coordinates to voxel coordinates, then histogram
                 sslo = ss * num_subpixels
                 sshi = (ss + 1) * num_subpixels
-                vox_coord[:,sslo:sshi,:] = output_wcs.wcs_world2pix(np.vstack((this_ra_int, this_dec_int, this_wave_subpix * 1.0E-10)).T, 0).reshape(numpix, num_subpixels, 3)[:,:,::-1]
+                vox_coord[:, sslo:sshi, :] = output_wcs.wcs_world2pix(
+                    np.column_stack((this_ra_int, this_dec_int, wave_m_subpix)), 0
+                ).reshape(numpix, num_subpixels, 3)[:, :, ::-1]
             # fast_histogram.histogramdd segfaults (an uncatchable process
             # crash, not a Python exception) if given non-finite input, e.g.
             # from a division-by-zero in linear_interpolate_extrapolate()

@@ -361,6 +361,8 @@ class AlignmentSplines:
         # Transform between detector pixels and the locations:
         self.spl_slen = self.nslit * [None]  # Splines - map y pixel ==> slit length
         self.spl_transform = self.nslit * [None]  # Splines - map x,y pixel ==> offset in pixels from the central trace
+        self._x0 = np.zeros(self.nslit, dtype=float)
+        self._out_transform = self.nslit * [None]
         self.spl_fulltilts = RegularGridInterpolator((np.arange(tilts.shape[0]), np.arange(tilts.shape[1])),
                                                      tilts * (self.nspec - 1), method='linear')
         self.build_splines()
@@ -409,6 +411,8 @@ class AlignmentSplines:
             out_transform[...] = utils.interp1d_rows(self.traces[:,:,sl], locations,
                                                      np.broadcast_to(xcoord, out_transform.shape)) \
                                     * self.spl_slen[sl](ycoord)[:,None]
+            self._x0[sl] = xcoord[0]
+            self._out_transform[sl] = out_transform
             self.spl_transform[sl] = RegularGridInterpolator((ycoord, xcoord), out_transform, method='linear',
                                                              bounds_error=False, fill_value=None) # This will extrapolate
 
@@ -431,4 +435,23 @@ class AlignmentSplines:
         spl_transform : `numpy.ndarray`
             The spatial offset (measured in pixels) from the center of the slit.
         """
-        return self.spl_transform[slitnum]((specpix, spatpix))
+        grid = self._out_transform[slitnum]
+        if grid is None or grid.shape[0] < 2 or grid.shape[1] < 2:
+            return self.spl_transform[slitnum]((specpix, spatpix))
+        sy = np.asarray(specpix, dtype=float)
+        sx = np.asarray(spatpix, dtype=float) - self._x0[slitnum]
+        iy = np.floor(sy).astype(np.intp)
+        ix = np.floor(sx).astype(np.intp)
+        if iy.ndim > 0:
+            np.clip(iy, 0, grid.shape[0] - 2, out=iy)
+        else:
+            iy = np.clip(iy, 0, grid.shape[0] - 2)
+        if ix.ndim > 0:
+            np.clip(ix, 0, grid.shape[1] - 2, out=ix)
+        else:
+            ix = np.clip(ix, 0, grid.shape[1] - 2)
+        fy = sy - iy
+        fx = sx - ix
+        v0 = grid[iy, ix] + fx * (grid[iy, ix + 1] - grid[iy, ix])
+        v1 = grid[iy + 1, ix] + fx * (grid[iy + 1, ix + 1] - grid[iy + 1, ix])
+        return v0 + fy * (v1 - v0)

@@ -126,3 +126,14 @@ def test_alignment_splines():
                                                fill_value=None)((pixspec, pixspat))
             np.testing.assert_allclose(splines.transform(sl, pixspat, pixspec), expected,
                                        rtol=1e-12, atol=1e-12)
+            # Also check out-of-bounds extrapolation and scalar coordinates
+            extrap_spec = np.array([-2.3, 0.0, 12.7, nspec - 1.0, nspec + 1.4])
+            extrap_spat = np.array([xcoord[0] - 3.5, xcoord[0], xcoord[-1] + 2.2, 120.4, 25.1])
+            expected_extrap = splines.spl_transform[sl]((extrap_spec, extrap_spat))
+            actual_extrap = splines.transform(sl, extrap_spat, extrap_spec)
+            assert np.allclose(actual_extrap, expected_extrap, rtol=1e-12, atol=1e-12), \
+                'AlignmentSplines.transform should match RegularGridInterpolator on extrapolation'
+            expected_scalar = splines.spl_transform[sl]((15.25, xcoord[0] + 4.75))
+            actual_scalar = splines.transform(sl, xcoord[0] + 4.75, 15.25)
+            assert np.allclose(actual_scalar, expected_scalar, rtol=1e-12, atol=1e-12), \
+                'AlignmentSplines.transform should support scalar pixel coordinates'

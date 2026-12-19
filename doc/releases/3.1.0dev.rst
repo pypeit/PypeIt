@@ -44,6 +44,32 @@ Functionality/Performance Improvements and Additions
   extrapolates) every row of a 2D array at once, giving the same result (to
   within rounding errors) as applying ``scipy.interpolate.interp1d`` to each
   row.
+- Sped up datacube construction, 2D/3D coaddition, scattered-light modeling,
+  image rectification, and image-offset flexure routines:
+
+  - Grouped fiber-IFU wavelength slices by valid-fiber mask in
+    :func:`~pypeit.core.datacube.build_cube_common` to reuse Delaunay
+    triangulations and KD-trees across slices and across flux and variance;
+    eliminated per-row ``np.apply_along_axis(unravel_index)`` in
+    :func:`~pypeit.core.datacube.extract_point_source` and redundant full-frame
+    RA/Dec images in :func:`~pypeit.core.datacube.subpixellate`.
+  - Replaced ``RegularGridInterpolator`` dispatch in
+    :meth:`~pypeit.alignframe.AlignmentSplines.transform` with direct unit-grid
+    bilinear evaluation, and eliminated the second sort in
+    :func:`~pypeit.utils.occurrences_sorted`.
+  - Hoisted ``mask_stack`` and cropped per-slit slices in
+    :class:`~pypeit.coadd2d.CoAdd2D` (``coadd``, ``create_pseudo_image``,
+    ``get_wave_grid``); used an O(N) inverse permutation and per-slit cropping
+    in :meth:`~pypeit.coadd3d.SlicerIFUCoAdd3D.load_data`.
+  - Cached 2D overlap-add convolutions by kernel parameters and evaluated
+    bilinear interpolation directly at off-slit pixels in
+    :mod:`pypeit.core.scattlight`, and vectorized ``fine_correction`` for
+    ``method='poly'``.
+  - Vectorized flux-conserving step resampling in
+    :func:`~pypeit.core.sampling.rectify_image`, vectorized slit-interior
+    masking in :func:`~pypeit.core.flexure.spat_flexure_shift`, and switched
+    :func:`~pypeit.core.flexure.calculate_image_offset` to FFT-based
+    cross-correlation.
 
 
 Instrument-specific Updates

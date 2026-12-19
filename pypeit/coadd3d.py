@@ -1393,8 +1393,12 @@ class SlicerIFUCoAdd3D(CoAdd3D):
             # Obtain the minimum and maximum wavelength of all slits
             if self.mnmx_wv is None:
                 self.mnmx_wv = np.zeros((len(self.spec2d), slits.nslits, 2))
+            slit_left, slit_right, _ = slits.select_edges(flexure=spat_flexure)
+            nspat_img = slitid_img.shape[1]
             for slit_idx, slit_spat in enumerate(slits.spat_id):
-                onslit_init = (slitid_img == slit_spat)
+                c0 = max(0, min(nspat_img, int(np.floor(np.min(slit_left[:, slit_idx]))) - 2))
+                c1 = max(c0, min(nspat_img, int(np.ceil(np.max(slit_right[:, slit_idx]))) + 3))
+                onslit_init = slitid_img[:, c0:c1] == slit_spat
                 if not np.any(onslit_init):
                     flags = slits.bitmask.flagged_bits(slits.mask[slit_idx])
                     flag_msg = ', '.join(flags) if len(flags) > 0 else 'None'
@@ -1407,7 +1411,7 @@ class SlicerIFUCoAdd3D(CoAdd3D):
                         'calibrations/spec2d frame, or exclude the bad slit before datacube '
                         'construction.'
                     )
-                wave_on_slit = waveimg[onslit_init]
+                wave_on_slit = waveimg[:, c0:c1][onslit_init]
                 nonzero_wave = wave_on_slit != 0.0
                 if not np.any(nonzero_wave):
                     flags = slits.bitmask.flagged_bits(slits.mask[slit_idx])
@@ -1478,7 +1482,8 @@ class SlicerIFUCoAdd3D(CoAdd3D):
             wave_sort = wave_ext[wvsrt]
             dwav_sort = dwav_ext[wvsrt]
             # Here's an array to get back to the original ordering
-            resrt = np.argsort(wvsrt, kind='stable')
+            resrt = np.empty(wvsrt.size, dtype=np.intp)
+            resrt[wvsrt] = np.arange(wvsrt.size)
 
             # Compute the DAR correction
             cosdec = np.cos(self.ifu_dec[ff] * np.pi / 180.0)

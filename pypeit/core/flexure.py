@@ -68,13 +68,32 @@ def spat_flexure_shift(sciimg, slits, bpm=None, maxlag=20, sigdetect=10., debug=
     # mask (as much as possible) the objects on the slits to help the cross-correlation
     # need to copy the bpm to avoid changing the input bpm
     _bpm = np.zeros_like(_sciimg, dtype=int) if bpm is None else copy.deepcopy(bpm)
+    # Mask the region between the left and right edges, leaving a margin of maxlag
+    # pixels
+    nspat_img = _sciimg.shape[1]
+    cols = np.arange(nspat_img)
     for i in range(slits.nslits):
-        left_edge = np.round(slits.left_init[:, i]).astype(int)
-        right_edge = np.round(slits.right_init[:, i]).astype(int)
-        for j in range(_sciimg.shape[0]):
-            # mask the region between the left and right edges leaving a margin of maxlag pixels
-            if left_edge[j]+maxlag < right_edge[j]-maxlag:
-                _bpm[j, left_edge[j]+maxlag:right_edge[j]-maxlag] = 1
+        lo = np.round(slits.left_init[:, i]).astype(int) + maxlag
+        hi = np.round(slits.right_init[:, i]).astype(int) - maxlag
+        valid = lo < hi
+        if not np.any(valid):
+            continue
+        nonneg = valid & (lo >= 0) & (hi > 0)
+        if np.any(nonneg):
+            c0 = int(np.min(lo[nonneg]))
+            c1 = min(nspat_img, int(np.max(hi[nonneg])))
+            if c0 < c1:
+                c_slice = cols[None, c0:c1]
+                _bpm[:, c0:c1][
+                    nonneg[:, None] & (c_slice >= lo[:, None]) & (c_slice < hi[:, None])
+                ] = 1
+        # NOTE: Negative limits (slits off the left side of the image) are treated as
+        # standard python slices, meaning they are relative to the right side of the
+        # image.
+        # TODO: This is likely unintended; should the limits be set to 0 instead?
+        neg_rows = np.flatnonzero(valid & np.logical_not(nonneg))
+        for j in neg_rows:
+            _bpm[j, lo[j]:hi[j]] = 1
 
     # # create sobel images of both slitmask and the science image
     sci_sobel, sci_edges = trace.detect_slit_edges(_sciimg, bpm=_bpm, sigdetect=sigdetect)
@@ -1125,9 +1144,12 @@ def calculate_image_offset(im_ref, image, nfit=3):
     image -= np.median(image)
     im_ref -= np.median(im_ref)
 
-    # cross correlate (note, convolving seems faster)
-    ccorr = signal.correlate2d(im_ref, image, boundary='fill', mode='same')
-    #ccorr = signal.fftconvolve(im_ref, image[::-1, ::-1], mode='same')
+    # Cross-correlate via FFT and slice to match correlate2d(..., mode='same')
+    # for both even and odd image dimensions.
+    ccorr_full = signal.correlate(im_ref, image, mode='full', method='fft')
+    s0 = image.shape[0] // 2
+    s1 = image.shape[1] // 2
+    ccorr = ccorr_full[s0:s0 + im_ref.shape[0], s1:s1 + im_ref.shape[1]]
 
     # Find the maximum
     amax = np.unravel_index(np.argmax(ccorr), ccorr.shape)
@@ -1141,13 +1163,20 @@ def calculate_image_offset(im_ref, image, nfit=3):
     if yhi > ccorr.shape[1]-1: yhi = ccorr.shape[1]-1
     x = np.arange(xlo, xhi)
     y = np.arange(ylo, yhi)
-    # Setup some initial parameters
-    initial_guess = (np.max(ccorr), amax[0], amax[1], 3, 3, 0, 0)
+    # Setup some initial parameters; normalize the fit patch when positive so
+    # extreme-amplitude images remain well-conditioned in curve_fit
+    cmax = float(ccorr[amax])
+    patch = ccorr[xlo:xhi, ylo:yhi].ravel()
+    if cmax > 0.0:
+        patch = patch / cmax
+        initial_guess = (1.0, amax[0], amax[1], 3, 3, 0, 0)
+    else:
+        initial_guess = (cmax, amax[0], amax[1], 3, 3, 0, 0)
     xx, yy = np.meshgrid(x, y, indexing='ij')
 
     # Fit the neighborhood of the maximum with a Gaussian to calculate the offset
     popt, _ = optimize.curve_fit(
-        fitting.twoD_Gaussian, (xx, yy), ccorr[xlo:xhi, ylo:yhi].ravel(), p0=initial_guess
+        fitting.twoD_Gaussian, (xx, yy), patch, p0=initial_guess
     )
     # Return the RA and DEC shift, in pixels
     xoff = 1 - (ccorr.shape[0] % 2)  # Need to add 1 for even shaped array
