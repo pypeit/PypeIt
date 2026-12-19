@@ -105,18 +105,37 @@ def _lacosmic_laplacian(sciframe, inv_err, laplkernel, chunk=256):
 
 def _median_filter_5x5(arr, chunk=8):
     """
-    Compute a 5x5 mirror-boundary median filter in cache-resident row chunks.
+    Compute a 5x5 median filter with mirrored boundaries.
 
-    Matches :func:`scipy.ndimage.median_filter` with ``size=5`` and
-    ``mode='mirror'`` bit-for-bit on finite 2D arrays with shape at least 3x3,
-    falling back to :func:`scipy.ndimage.median_filter` otherwise.
+    This gives the same result as :func:`scipy.ndimage.median_filter` with
+    ``size=5`` and ``mode='mirror'``, but can be much faster.  It exists
+    because :func:`lacosmic` filters the full image at least once per
+    iteration, which is a significant fraction of its execution time.
+
+    The scipy function supports any footprint and number of dimensions, and
+    finds the median of one pixel at a time using scalar code.  Here, the 25
+    values in the box around each pixel are instead copied into the rows of a
+    contiguous array, so that a single call to :func:`numpy.partition` finds
+    the medians of many pixels.  The gain comes from the vectorized (SIMD)
+    selection algorithm used by ``numpy``, which more than makes up for the
+    cost of the copy.  For a 2048x2048 image on an x86 CPU with AVX-512, this
+    is about 5 times faster than scipy; with the ``numpy`` SIMD code disabled,
+    the two take about the same time.  The gain therefore depends on the CPU
+    and the ``numpy`` version, but the result does not.
+
+    Processing the image in chunks of rows limits the memory needed for the
+    copies, which would otherwise be 25 times the size of the image.
+
+    The scipy function is used if the array is not 2D, is too small to mirror
+    by 2 pixels, or has non-finite values.  In the last case, the results may
+    differ because :func:`numpy.partition` sorts NaNs to the end.
 
     Parameters
     ----------
     arr : :class:`numpy.ndarray`
         2D input array.
     chunk : :obj:`int`, optional
-        Number of output rows per chunk.
+        Number of output rows per chunk.  This does not affect the result.
 
     Returns
     -------
