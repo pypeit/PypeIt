@@ -1240,6 +1240,7 @@ def _chunked_lstsq2d_normal(family, x, y, z, deg, w=None, chunk=None):
 
     deg_x = int(deg[0])
     deg_y = int(deg[1])
+    # Rescaling is unnecessary if the coordinates already (nearly) span [-1, 1]
     rescale_x = not (ax <= -0.95 and bx >= 0.95 and ax >= -1.05 and bx <= 1.05)
     rescale_y = not (ay <= -0.95 and by >= 0.95 and ay >= -1.05 and by <= 1.05)
 
@@ -1249,6 +1250,8 @@ def _chunked_lstsq2d_normal(family, x, y, z, deg, w=None, chunk=None):
     beta_x = 0.0
     alpha_y = 1.0
     beta_y = 0.0
+    # Large elements in the transformation matrices amplify the round-off error in
+    # the coefficients, so use the QR solver instead if any exceed 1e7.
     if rescale_x:
         tx = _basis_transform_1d(deg_x, ax, bx, family)
         if not np.all(np.isfinite(tx)) or np.max(np.abs(tx)) > 1.0e7:
@@ -1291,6 +1294,9 @@ def _chunked_lstsq2d_normal(family, x, y, z, deg, w=None, chunk=None):
 
     if not (np.all(np.isfinite(ata)) and np.all(np.isfinite(atb))):
         return None
+    # The condition number of the normal equations is the square of that of the
+    # design matrix.  Limiting it to 1e8 limits the relative round-off error in the
+    # coefficients to roughly 1e8 times the machine precision, or ~1e-8.
     eig = linalg.eigvalsh(ata, check_finite=False)
     if eig[0] <= 0.0 or eig[-1] > 1.0e8 * eig[0]:
         return None

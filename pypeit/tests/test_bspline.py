@@ -2029,8 +2029,9 @@ def test_bspline_1d_vectorized_matches_span_loop(monkeypatch):
     assert np.allclose(beta_vec, beta_ref, rtol=1.0e-13, atol=1.0e-12), (
         'Vectorized 1D beta differs from span-by-span reference'
     )
-    assert np.array_equal(y_eval_vec, y_eval_ref), (
-        'Chunked 1D _evaluate_model must match span-by-span reference bit-for-bit'
+    # NOTE: The summation order differs, so the two only agree to round-off
+    assert np.allclose(y_eval_vec, y_eval_ref, rtol=1.0e-13, atol=1.0e-13), (
+        'Chunked 1D _evaluate_model differs from span-by-span reference'
     )
 
 

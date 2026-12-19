@@ -10,7 +10,6 @@ Module implements a set of basis functions for fitting.
 from IPython import embed
 
 import numpy as np
-from scipy import special
 
 def _init_basis(x, m):
     r"""
@@ -38,41 +37,6 @@ def _init_basis(x, m):
         raise ValueError('Order must be at least 1.')
     _x = np.atleast_1d(x)
     return _x, np.ones((_x.size, m), dtype=_x.dtype)
-
-
-def _build_basis(x, m, func):
-    r"""
-    Perform initial checks of the basis function inputs.
-
-    Args:
-        x (array-like):
-            Compute the basis polynomials at these abscissa values.
-        m (:obj:`int`):
-            The number of polynomials to compute. For example, if
-            :math:`m = 3`, :math:`P_0 (x)`, :math:`P_1 (x)` and
-            :math:`P_2 (x)` will be computed. Must be :math:`\geq1`.
-        func (callable):
-            Callable function that generates the basis polynomials.
-            E.g., `scipy.special.legendre` for Legendre polynomials.
-
-    Returns:
-        `numpy.ndarray`_: An array of shape :math:`(N_x, m)` with
-        the basis polynomials.
-
-    Raises:
-        TypeError:
-            Raised if the provided ``func`` is not callable.
-    """
-    if not callable(func):
-        raise TypeError('Must provide a callable function that constructs the basis polynomials.')
-    _x, basis = _init_basis(x, m)
-    if m >= 2:
-        basis[:,1] = _x
-    if m >= 3:
-        for k in range(2, m):
-            # TODO: Is there a faster way to set this up?
-            basis[:,k] = np.polyval(func(k), _x)
-    return basis
 
 
 def flegendre(x, m):

@@ -124,6 +124,93 @@ def _contiguous_span_indices(lower, upper, npts):
     return np.repeat(np.arange(nspan, dtype=np.intp), np.maximum(counts, 0))
 
 
+def _bincount_outer_product(alpha, beta, design, y, w, span, nspan):
+    """
+    Accumulate the normal equations for a 2D outer-product design matrix.
+
+    Each element of the per-span Gram blocks is a sum over the data in the
+    span, which is calculated for all spans at once using
+    :func:`numpy.bincount`.
+
+    Parameters
+    ----------
+    alpha : :class:`numpy.ndarray`
+        Banded Gram matrix, updated in place.
+    beta : :class:`numpy.ndarray`
+        Right-hand side vector, updated in place.
+    design : :class:`_OuterProductDesign`
+        Factored design matrix with the B-spline (``B``) and polynomial
+        (``P``) basis functions.
+    y : :class:`numpy.ndarray`
+        Data values.
+    w : :class:`numpy.ndarray` or None
+        Data weights.
+    span : :class:`numpy.ndarray` of int
+        Span index of each data point.
+    nspan : :obj:`int`
+        Number of spans.
+    """
+    B = design.B
+    P = design.P
+    nord = B.shape[1]
+    npoly = P.shape[1]
+    Bw = B if w is None else B * w[:,np.newaxis]
+    yw = y if w is None else y * w
+    # Products of the polynomial basis functions.  The Gram matrix is symmetric in
+    # (p, q), so only q >= p is needed.
+    pp = {}
+    for p in range(npoly):
+        pp_p = P[:,p]
+        for q in range(p, npoly):
+            pp[(p, q)] = pp_p * P[:,q]
+    # The coefficient of B-spline i and polynomial p is in row i * npoly + p of the
+    # span block.  alpha stores the upper diagonals: the first index is col - row.
+    for i in range(nord):
+        bi = B[:,i]
+        biw = Bw[:,i]
+        yw_bi = yw * bi
+        for p in range(npoly):
+            row = i * npoly + p
+            beta[row:row + nspan * npoly:npoly] += np.bincount(
+                span, weights=yw_bi * P[:,p], minlength=nspan
+            )
+        # Products of B-spline i with itself
+        bi_biw = biw * bi
+        for p in range(npoly):
+            row = i * npoly + p
+            for q in range(p, npoly):
+                col = i * npoly + q
+                alpha[col - row, row:row + nspan * npoly:npoly] += (
+                    np.bincount(
+                        span, weights=bi_biw * pp[(p, q)],
+                        minlength=nspan
+                    )
+                )
+        # Products of B-splines i and j > i; each p != q term contributes to both
+        # (i,p),(j,q) and (i,q),(j,p)
+        for j in range(i + 1, nord):
+            biw_bj = biw * B[:,j]
+            for p in range(npoly):
+                row_p = i * npoly + p
+                col_p = j * npoly + p
+                alpha[
+                    col_p - row_p, row_p:row_p + nspan * npoly:npoly
+                ] += np.bincount(
+                    span, weights=biw_bj * pp[(p, p)], minlength=nspan
+                )
+                for q in range(p + 1, npoly):
+                    bc = np.bincount(
+                        span, weights=biw_bj * pp[(p, q)],
+                        minlength=nspan
+                    )
+                    r1 = i * npoly + p
+                    c1 = j * npoly + q
+                    alpha[c1 - r1, r1:r1 + nspan * npoly:npoly] += bc
+                    r2 = i * npoly + q
+                    c2 = j * npoly + p
+                    alpha[c2 - r2, r2:r2 + nspan * npoly:npoly] += bc
+
+
 # ---------------------------------------------------------------------------
 # Knots — knot-vector construction strategy
 # ---------------------------------------------------------------------------
@@ -703,8 +790,10 @@ class BSpline:
 
         lazy = isinstance(A, _OuterProductDesign)
 
-        # Vectorized bincount assembly when there are many small spans (where
-        # Python loop overhead dominates over BLAS-3 Gram blocks).
+        # Use np.bincount when there are many spans with few points, where the
+        # overhead of looping over the spans dominates.  Here, n_bc is the number
+        # of bincount calls.  The limits are empirical and only affect the
+        # execution time; both approaches agree to within round-off.
         if npts <= 1_000_000:
             if lazy:
                 nord = self.nord
@@ -718,56 +807,7 @@ class BSpline:
                 span = _contiguous_span_indices(lower[:nspan], upper[:nspan], npts)
                 if span is not None:
                     if lazy:
-                        B = A.B
-                        P = A.P
-                        Bw = B if w is None else B * w[:,np.newaxis]
-                        yw = y if w is None else y * w
-                        pp = {}
-                        for p in range(npoly):
-                            pp_p = P[:,p]
-                            for q in range(p, npoly):
-                                pp[(p, q)] = pp_p * P[:,q]
-                        for i in range(nord):
-                            bi = B[:,i]
-                            biw = Bw[:,i]
-                            yw_bi = yw * bi
-                            for p in range(npoly):
-                                row = i * npoly + p
-                                beta[row:row + nspan * npoly:npoly] += np.bincount(
-                                    span, weights=yw_bi * P[:,p], minlength=nspan
-                                )
-                            bi_biw = biw * bi
-                            for p in range(npoly):
-                                row = i * npoly + p
-                                for q in range(p, npoly):
-                                    col = i * npoly + q
-                                    alpha[col - row, row:row + nspan * npoly:npoly] += (
-                                        np.bincount(
-                                            span, weights=bi_biw * pp[(p, q)],
-                                            minlength=nspan
-                                        )
-                                    )
-                            for j in range(i + 1, nord):
-                                biw_bj = biw * B[:,j]
-                                for p in range(npoly):
-                                    row_p = i * npoly + p
-                                    col_p = j * npoly + p
-                                    alpha[
-                                        col_p - row_p, row_p:row_p + nspan * npoly:npoly
-                                    ] += np.bincount(
-                                        span, weights=biw_bj * pp[(p, p)], minlength=nspan
-                                    )
-                                    for q in range(p + 1, npoly):
-                                        bc = np.bincount(
-                                            span, weights=biw_bj * pp[(p, q)],
-                                            minlength=nspan
-                                        )
-                                        r1 = i * npoly + p
-                                        c1 = j * npoly + q
-                                        alpha[c1 - r1, r1:r1 + nspan * npoly:npoly] += bc
-                                        r2 = i * npoly + q
-                                        c2 = j * npoly + p
-                                        alpha[c2 - r2, r2:r2 + nspan * npoly:npoly] += bc
+                        _bincount_outer_product(alpha, beta, A, y, w, span, nspan)
                         return alpha, beta
 
                     aw = A if w is None else A * w[:,np.newaxis]
@@ -927,6 +967,8 @@ class BSpline:
         if nspan <= 0:
             return yfit
 
+        # Evaluate all spans at once if there are few points per span.  The limit is
+        # empirical and only affects the execution time.
         if npts < 128 * nspan:
             span = _contiguous_span_indices(lower[:nspan], upper[:nspan], npts)
             if span is not None:
@@ -1641,6 +1683,8 @@ class BSpline2D(BSpline):
         if nspan <= 0:
             return yfit
 
+        # Evaluate all spans at once if there are few points per span.  The limit is
+        # empirical and only affects the execution time.
         if lazy and npts < 64 * nspan:
             span = _contiguous_span_indices(lower[:nspan], upper[:nspan], npts)
             if span is not None:
