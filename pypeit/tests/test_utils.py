@@ -10,9 +10,11 @@ from IPython import embed
 import pytest
 import yaml
 import numpy as np
+from scipy import signal
 from scipy.interpolate import interp1d
 
 from pypeit import utils
+from pypeit.core import skysub
 from pypeit import log
 from pypeit.tests.tstutils import data_output_path
 from pypeit import io
@@ -311,3 +313,84 @@ def test_interp1d_rows():
                                rtol=1e-12, atol=1e-12)
     # Exact at the abscissae
     assert np.array_equal(utils.interp1d_rows(x, y, x), y)
+
+
+def test_convolve_fft_constant_image():
+    img = np.ones((40, 5), dtype=float)
+    msk = np.zeros((40, 5), dtype=bool)
+    msk[10:30, :3] = True
+    msk[:, 3] = True
+    kern = np.exp(-0.5 * (np.arange(-5, 6) / 2.0) ** 2)
+    kern /= np.sum(kern)
+
+    out = utils.convolve_fft(img, kern, msk)
+    assert out.shape == img.shape, 'Output shape should match input image shape'
+    assert np.allclose(out[msk], 1.0, atol=1e-12), (
+        'Constant image should remain 1.0 everywhere inside the good-pixel mask, '
+        'including slit and spectral edges'
+    )
+    assert np.all(out[:, 4] == 0.0), 'Fully masked column should be zero'
+
+
+@pytest.mark.parametrize(
+    'nspec,nspat,kernsize,as_2d',
+    [(40, 6, 11, False), (40, 6, 10, False), (15, 4, 21, False), (32, 5, 9, True)]
+)
+def test_convolve_fft_matches_direct(nspec, nspat, kernsize, as_2d):
+    rng = np.random.default_rng(12345)
+    img = rng.normal(loc=100.0, scale=20.0, size=(nspec, nspat))
+    msk = np.zeros((nspec, nspat), dtype=bool)
+    msk[5:nspec - 4, :nspat - 1] = True
+    msk[nspec // 2, 0] = False
+    msk[0, 1] = True
+    msk[-1, 2] = True
+    # Contaminate masked pixels to ensure they never leak into unmasked pixels
+    img[~msk] = 1e6
+
+    kern = np.exp(-0.5 * ((np.arange(kernsize) - kernsize * 0.35) / 2.5) ** 2)
+    kern_in = kern.reshape((kernsize, 1)) if as_2d else kern
+
+    out = utils.convolve_fft(img, kern_in, msk)
+
+    kern_col = kern.reshape((kernsize, 1))
+    img_masked = np.where(msk, img, 0.0)
+    num_ref = signal.convolve(img_masked, kern_col, mode='same', method='direct')
+    den_ref = signal.convolve(msk.astype(float), kern_col, mode='same', method='direct')
+    tol = 1e-12 * np.sum(np.abs(kern_col))
+    ref = np.divide(num_ref, den_ref, out=np.zeros_like(num_ref), where=np.abs(den_ref) > tol)
+
+    assert np.all(np.isfinite(out)), 'Output should contain no NaNs or infinities'
+    assert np.allclose(out[msk], ref[msk], rtol=1e-10, atol=1e-10), (
+        'Unmasked pixels should match direct normalized masked convolution'
+    )
+    assert np.allclose(out, ref, rtol=1e-7, atol=1e-7), (
+        'Full output should match direct normalized masked convolution'
+    )
+
+
+def test_convolve_fft_empty_mask_and_zero_kernel():
+    img = np.ones((20, 4), dtype=float)
+    kern = np.ones(5, dtype=float) / 5.0
+
+    out_empty = utils.convolve_fft(img, kern, np.zeros((20, 4), dtype=bool))
+    assert np.array_equal(out_empty, np.zeros_like(img)), (
+        'All-False mask should produce all zeros without NaNs'
+    )
+
+    out_zero = utils.convolve_fft(img, np.zeros(5, dtype=float), np.ones((20, 4), dtype=bool))
+    assert np.array_equal(out_zero, np.zeros_like(img)), (
+        'All-zero kernel should produce all zeros without NaNs'
+    )
+
+
+def test_convolve_skymodel_constant_image():
+    img = np.ones((80, 10), dtype=float)
+    msk = np.zeros((80, 10), dtype=bool)
+    msk[10:70, :] = True
+    fwhm = np.full((80, 10), 2.0, dtype=float)
+    fwhm[:, :5] = 3.0
+
+    out = skysub.convolve_skymodel(img, fwhm, msk, subpixel=5, nsample=6)
+    assert np.allclose(out[msk], 1.0, atol=1e-10), (
+        'convolve_skymodel should preserve a constant image on all unmasked pixels'
+    )

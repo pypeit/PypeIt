@@ -113,4 +113,10 @@ Bug Fixes
   arc lines by using a constant map of the configured FWHM.  Honor configured
   ``sigdetect`` and ``fwhm`` values when building FWHM maps, including
   validated per-slit detection thresholds (PR #2242).
+- Fixed a broadcasting and boundary-alignment bug in
+  :func:`~pypeit.utils.convolve_fft` that inflated pixels near slit/mask
+  boundaries and spectral detector edges by up to the kernel width (affecting
+  :func:`~pypeit.core.skysub.convolve_skymodel` during joint IFU sky
+  subtraction; issue #2284).  The routine now performs normalized masked FFT
+  convolution by convolving both the masked image and the good-pixel mask.
 
