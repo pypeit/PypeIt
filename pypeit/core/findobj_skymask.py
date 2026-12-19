@@ -82,6 +82,8 @@ def create_skymask(
         log.info('No objects were detected. The entire slit will be used for sky subtraction.')
         return thismask[thismask]
 
+    # Work only with the pixels on the slit.  Here, c0 and spat_sub are relative to
+    # thismask, whereas spat_idx is in the detector coordinates used by TRACE_SPAT.
     c0, c1 = pixels.slit_column_bounds(slit_left, slit_righ, thismask)
     if c0 >= c1:
         return np.zeros(0, dtype=bool)
@@ -120,7 +122,7 @@ def create_skymask(
                         np.exp(np.fmax(-2.77*(sep[close]*nsamp)**2/sobjs[iobj].FWHM**2, -9.0))
         skymask_objsnr &= np.interp(ximg_slit, xtmp, qobj) < skymask_snr_thresh
 
-    # Compute the FWHM mask directly on the slit pixels without full-frame tiling
+    # Compute the FWHM mask on the 1D slit pixels
     skymask_fwhm = np.ones(npix, dtype=bool)
     # Boxcar radius?
     if box_rad_pix is not None:

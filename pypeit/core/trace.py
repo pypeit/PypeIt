@@ -199,15 +199,19 @@ def identify_traces(edge_img, max_spatial_separation=4, follow_span=10, minimum_
     l_traceid = np.full_like(lx, -1)
     r_traceid = np.full_like(rx, -1)
 
+    # Because lx and rx are sorted, the left edges in row min_row+r are the
+    # contiguous elements l_bounds[r]:l_bounds[r+1]; same for the right edges.
     min_row = int(np.amin(x))
     max_row = int(np.amax(x))
     row_grid = np.arange(min_row, max_row + 2)
     l_bounds = np.searchsorted(lx, row_grid, side='left')
     r_bounds = np.searchsorted(rx, row_grid, side='left')
 
-    # Loop over spectral channels using O(1) row slices
+    # Loop over spectral channels
     last = 0
     for r in range(max_row - min_row + 1):
+        # Start and end indices of the left (ls, le) and right (rs, re) edges in
+        # this row
         ls, le = l_bounds[r], l_bounds[r+1]
         rs, re = r_bounds[r], r_bounds[r+1]
         n_l = le - ls
@@ -218,7 +222,8 @@ def identify_traces(edge_img, max_spatial_separation=4, follow_span=10, minimum_
             continue
 
         # Find the unique edge y positions in the selected set of
-        # previous rows and their trace IDs
+        # previous rows and their trace IDs.  The edges in the previous
+        # follow_span-1 rows are lps:lpe (left) and rps:rpe (right).
         pr = max(0, r - follow_span + 1)
         lps, lpe = l_bounds[pr], ls
         rps, rpe = r_bounds[pr], rs

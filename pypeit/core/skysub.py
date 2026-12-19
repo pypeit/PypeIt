@@ -772,6 +772,8 @@ def local_skysub_extract(sciimg, sciivar, tilts, waveimg, global_sky, thismask, 
         if c0 >= c1:
             c0, c1 = 0, nspat
         else:
+            # Include the columns within 2*BOX_R_PIX (the extraction region) and
+            # maskwidth of each trace, plus a 5-pixel margin.
             for iobj in range(nobj):
                 rad = 5.0
                 if sobjs[iobj].BOX_R_PIX is not None:
@@ -785,6 +787,9 @@ def local_skysub_extract(sciimg, sciivar, tilts, waveimg, global_sky, thismask, 
                 c0 = min(c0, obj_c0)
                 c1 = max(c1, obj_c1)
 
+    # NOTE: In what follows, arrays with the suffix _sub and all of the working
+    # images are cropped to columns c0:c1.  The slit edges, object traces, spat_img,
+    # and spat_pix are kept in the coordinates of the full detector.
     nc_slit = c1 - c0
     sciimg_sub = sciimg[:,c0:c1]
     sciivar_sub = sciivar[:,c0:c1]
@@ -896,10 +901,12 @@ def local_skysub_extract(sciimg, sciivar, tilts, waveimg, global_sky, thismask, 
         min_spat = np.fmax(np.floor(min(min_spat1)), imin)
         max_spat = np.fmin(np.ceil(max(max_spat1)), imax)
         nc = int(max_spat - min_spat + 1)
+        # Columns for this object group, relative to the cropped images
         g_c0 = int(min_spat) - c0
         g_c1 = g_c0 + nc
         obj_profiles = np.zeros((nspec, nc_slit, objwork), dtype=float)
         sigrej_eff = sigrej
+        # Flattened indices (in the cropped images) of the pixels to fit
         isub = np.flatnonzero(localmask)
         for iiter in range(1, niter + 1):
             log.info('--------------------------REDUCING: Iteration # ' + '{:2d}'.format(iiter) + ' of ' +
@@ -915,6 +922,9 @@ def local_skysub_extract(sciimg, sciivar, tilts, waveimg, global_sky, thismask, 
                     log.info("At x = {:5.2f}".format(sobjs[iobj].SPAT_PIXPOS) + " on slit # {:}".format(sobjs[iobj].slit_order))
                     log.info("------------------------------------------------------------------------------------------------------------")
 
+                    # The extraction methods use TRACE_SPAT to index the images, so
+                    # temporarily shift it to the coordinates of the cropped images.
+                    # The try/finally ensures the trace is always restored.
                     orig_trace = sobjs[iobj].TRACE_SPAT
                     try:
                         if c0 != 0:
@@ -939,6 +949,7 @@ def local_skysub_extract(sciimg, sciivar, tilts, waveimg, global_sky, thismask, 
                         & (spat_img <= (trace + 2.0 * sobjs[iobj].BOX_R_PIX))
                     )
                     ext_mask = outmask & objmask
+                    # Temporarily shift the trace to the cropped images (see above)
                     try:
                         if c0 != 0:
                             sobjs[iobj].TRACE_SPAT = orig_trace - c0
@@ -1100,6 +1111,7 @@ def local_skysub_extract(sciimg, sciivar, tilts, waveimg, global_sky, thismask, 
                 & (spat_img <= (trace + 2.0 * sobjs[iobj].BOX_R_PIX))
             )
             ext_mask = outmask_extract & objmask
+            # Temporarily shift the trace to the cropped images (see above)
             try:
                 if c0 != 0:
                     sobjs[iobj].TRACE_SPAT = orig_trace - c0

@@ -119,8 +119,9 @@ def ximg_and_edgemask(lord_in, rord_in, slitpix, trim_edg=(3,3), xshift=0.):
     edgemask : ndarray, bool
       True = Masked because it is too close to the edge
     """
-    # Generate the output image and edge-trimming mask (avoiding full-frame
-    # float64 pixleft/pixright temporaries)
+    # Generate the output image and edge-trimming mask.  Pixels outside the slit
+    # edges are treated as being 0 pixels from the edge, so they are flagged if any
+    # trimming is requested.
     ximg = np.zeros_like(slitpix, dtype=float)
     nspec, nspat = slitpix.shape
     default_edge = bool((0.0 < trim_edg[0]) or (0.0 < trim_edg[1]))
@@ -151,6 +152,7 @@ def ximg_and_edgemask(lord_in, rord_in, slitpix, trim_edg=(3,3), xshift=0.):
             log.warning('Proceed at your own risk, with a slit width of {}'.format(meds))
             log.warning('Or set meds to your liking')
 
+        # First and last (inclusive) column within the slit for each row
         ix1 = np.clip(np.ceil(l_col).astype(int), 0, nspat - 1)
         ix2 = np.clip(np.trunc(r_col).astype(int), 0, nspat - 1)
         valid_rows = ix1 <= ix2
@@ -162,6 +164,7 @@ def ximg_and_edgemask(lord_in, rord_in, slitpix, trim_edg=(3,3), xshift=0.):
         cols = np.arange(c0, c1, dtype=int)
         in_slit = (cols[None,:] >= ix1[:,None]) & (cols[None,:] <= ix2[:,None])
 
+        # Distance in pixels from the left and right edges
         pl = cols[None,:] - l_col[:,None]
         pr = (r_col[:,None] - ix2[:,None]) + (ix2[:,None] - cols[None,:])
         safe_xsize = np.where(valid_rows, xsize, 1.0)
