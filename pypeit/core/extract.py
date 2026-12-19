@@ -539,7 +539,9 @@ def extract_boxcar(
     # Fill in the boxcar extraction tags
     flux_box = moment1d(img_sub * mask_sub, trace_spat_sub, 2*box_radius, row=trace_spec)[0]
     # Denom is computed in case the trace goes off the edge of the image
-    box_denom = moment1d(wave_sub * mask_sub > 0.0, trace_spat_sub, 2*box_radius, row=trace_spec)[0]
+    box_denom = moment1d(
+        wave_sub * mask_sub > 0.0, trace_spat_sub, 2*box_radius, row=trace_spec
+    )[0]
     wave_box = moment1d(
         wave_sub * mask_sub, trace_spat_sub, 2*box_radius, row=trace_spec
     )[0] / (box_denom + (box_denom == 0.0))

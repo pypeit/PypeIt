@@ -758,6 +758,7 @@ class SlitTraceSet(calibframe.CalibFrame):
         # maximum spectral position.
         slitid_img = np.full((self.nspec, self.nspat), -1, dtype=int)
         for i in slitidx:
+            # Bounding box of the pixels strictly within the slit limits
             s0 = int(np.clip(np.floor(self.specmin[i]) + 1, 0, self.nspec))
             s1 = int(np.clip(np.ceil(self.specmax[i]), 0, self.nspec))
             if s0 >= s1:
@@ -886,6 +887,7 @@ class SlitTraceSet(calibframe.CalibFrame):
                 )
             return coo_img
 
+        # Single slit with a slitid_img that may have different padding or flexure
         if len(_slitidx) == 1:
             i = _slitidx[0]
             rows, cols = np.nonzero(slitid_img == self.spat_id[i])
@@ -904,6 +906,8 @@ class SlitTraceSet(calibframe.CalibFrame):
         order = np.argsort(slit_ids, kind='stable')
         sorted_ids = slit_ids[order]
         sorted_idx = _slitidx[order]
+        # Match each pixel to its slit; pixels in slits that were not selected are
+        # not valid.
         pos = np.searchsorted(sorted_ids, ids, side='right') - 1
         valid = (pos >= 0) & (sorted_ids[np.maximum(pos, 0)] == ids)
         if np.any(valid):

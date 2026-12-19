@@ -9,7 +9,6 @@ import inspect
 
 from IPython import embed
 from pathlib import Path
-import gc
 
 import numpy as np
 from matplotlib import pyplot as plt
@@ -161,7 +160,8 @@ class WaveTilts(calibframe.CalibFrame):
         spat_sorted = spat_all[order]
         gdslit_spat, starts = np.unique(ids_sorted, return_index=True)
         ends = np.append(starts[1:], ids_sorted.size)
-        # Loop
+        # Loop over slits.  The pixels are sorted by slit ID, so the pixels of slit
+        # k are the contiguous block starts[k]:ends[k].
         for k, slit_spat in enumerate(gdslit_spat.astype(int)):
             slit_idx = self.spatid_to_zero(slit_spat)
             coeff_out = self.coeffs[

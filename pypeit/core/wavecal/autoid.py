@@ -923,8 +923,8 @@ def map_fwhm(image, gpm, slits_left, slits_right, slitmask, npixel=None, nsample
         # Fraction along the slit in the spatial direction to sample the arc line width
         nmeas = int(0.5+slit_lengths[sl]/_npixel) if nsample is None else nsample
         slitsamp = np.linspace(0.05, 0.95, nmeas)
-        # Extract all spatial samples for this slit in one call so get_censpec
-        # builds its detector-wide mask once per slit instead of nmeas times.
+        # Extract all spatial samples for this slit in one call so that get_censpec
+        # only builds its detector-wide mask once per slit.
         spat_vecs = (
             (1.0 - slitsamp[None,:]) * slits_left[:,sl,None]
             + slitsamp[None,:] * slits_right[:,sl,None]

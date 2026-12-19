@@ -115,7 +115,9 @@ def _compact_obj_filter(sciframe, inv_err, sp, cosmics, objlim, batch_size=2048)
 
     When the candidates are sparse (fewer than 2% of pixels) and the image is
     at least 5x5, only the 9x9 ``'mirror'``-reflected patches around the
-    candidate pixels are evaluated instead of filtering the entire image.
+    candidate pixels are evaluated instead of filtering the entire image.  The
+    2% limit only affects the execution time; both approaches give the same
+    result.
 
     Parameters
     ----------
@@ -150,16 +152,21 @@ def _compact_obj_filter(sciframe, inv_err, sp, cosmics, objlim, batch_size=2048)
         cosmics &= sp / f > objlim
         return cosmics
 
+    # The 7x7 median of the 3x3 median-filtered image depends on the pixels within
+    # 3 + 1 = 4 pixels of the candidate, i.e., a 9x9 patch.
     offsets = np.arange(-4, 5)
     for start in range(0, ncr, batch_size):
         stop = min(start + batch_size, ncr)
         by = cy[start:stop]
         bx = cx[start:stop]
+        # Patch coordinates, reflected about the edge pixels (mode='mirror')
         ry = by[:,None] + offsets[None,:]
         ry = np.where(ry < 0, -ry, np.where(ry >= nspec, 2 * (nspec - 1) - ry, ry))
         rx = bx[:,None] + offsets[None,:]
         rx = np.where(rx < 0, -rx, np.where(rx >= nspat, 2 * (nspat - 1) - rx, rx))
         patches = sciframe[ry[:,:,None], rx[:,None,:]]
+        # 3x3 medians at the central 7x7 pixels of each patch; the candidate is the
+        # central element (24 of 49)
         win3 = sliding_window_view(patches, (3, 3), axis=(1, 2)).reshape(stop - start, 49, 9)
         m3_win = np.partition(win3, 4, axis=-1)[..., 4]
         m3_cen = m3_win[:,24]

@@ -800,9 +800,8 @@ def fit_tilts(trc_tilt_dict, thismask, slit_cen, spat_order=3, spec_order=4, max
     slit_cen_pad = interpolate.interp1d(spec_vec, slit_cen, bounds_error=False,
                                         fill_value='extrapolate')(spec_vec_pad)
     # Crop the padded mask to the slit's spatial bounding box plus pad_spat on
-    # each side.  The outer pad_spat columns of the cropped array are all False
-    # (just like the full padded array), so _grow_mask with mode='nearest'
-    # selects the exact same pixels in row-major order.
+    # each side.  The outer pad_spat columns of the cropped array are all False,
+    # so cropping does not change the pixels selected by _grow_mask.
     ind_spec, ind_spat = np.where(thismask)
     if ind_spec.size > 0:
         sub_lo = int(np.min(ind_spat))
@@ -836,7 +835,9 @@ def fit_tilts(trc_tilt_dict, thismask, slit_cen, spat_order=3, spec_order=4, max
 
     # JFH What I find confusing is that this last fit was actually what
     # Burles was doing on the raw tilts, so why was that failing?
-    # Note: sigma was previously constant at 10.0 across the grown mask.
+    # NOTE: All pixels have the same uncertainty (10 pixels), including those
+    # where the extrapolation is limited above.
+    # TODO: Should the uncertainty of the extrapolated pixels be increased?
     tilts_ivar1 = np.full(grow_spec.size, utils.inverse((10.0 / xnspecmin1) ** 2), dtype=float)
     # JFH Something appers wrong in this fit for LRIS-red with a
     # science frame as the tilt image. It appears to be rejecting too
@@ -909,7 +910,8 @@ def eval_tilts(shape, coeff2, func2d, spec_pix, spat_pix, spat_shift=None):
         Spatial pixel coordinates.
     spat_shift : :obj:`float`, optional
         Spatial shift to subtract from ``spat_pix`` before evaluating the
-        polynomial.
+        polynomial.  To account for flexure, this should be -1 times the
+        flexure shift.
 
     Returns
     -------
@@ -944,7 +946,8 @@ def fit2tilts(shape, coeff2, func2d, spat_shift=None, slit_mask=None):
     func2d : :obj:`str`
         Name of the 2D polynomial function.
     spat_shift : :obj:`float`, optional
-        Spatial shift to subtract before evaluating the polynomial.
+        Spatial shift to subtract before evaluating the polynomial.  To account
+        for flexure, this should be -1 times the flexure shift.
     slit_mask : :class:`numpy.ndarray`, optional
         Boolean mask with the same shape as the image.  If provided,
         tilts are evaluated only where ``slit_mask`` is ``True`` and

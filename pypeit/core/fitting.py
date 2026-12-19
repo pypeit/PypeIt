@@ -713,7 +713,9 @@ def robust_fit(xarray, yarray, order, x2=None, function='polynomial',
     if (iIter == maxiter) & (maxiter != 0) & verbose:
         log.warning(f'Maximum number of iterations maxiter={maxiter} reached in robust_polyfit_djs')
 
-    # Do the final fit if the mask changed on the last iteration (or maxiter == 0)
+    # If qdone is True, the last rejection iteration left the mask unchanged, so
+    # the fit from that iteration already used the final mask.  Otherwise (the
+    # iteration limit was reached or maxiter == 0), fit using the final mask.
     if not qdone:
         pypeitFit = PypeItFit(xval=_xarray, yval=_yarray,
                               func=function, order=np.atleast_1d(order),

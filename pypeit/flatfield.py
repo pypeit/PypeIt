@@ -392,6 +392,8 @@ class FlatImages(calibframe.CalibFrame):
             # Skip masked
             if slits.mask[slit_idx] != 0:
                 continue
+            # Bounding box of the pixels strictly within the slit limits; see
+            # SlitTraceSet.slit_img
             s0 = int(np.clip(np.floor(slits.specmin[slit_idx]) + 1, 0, slits.nspec))
             s1 = int(np.clip(np.ceil(slits.specmax[slit_idx]), 0, slits.nspec))
             if s0 >= s1:
@@ -1649,8 +1651,7 @@ class FlatField:
         # fitting to mask nearly all of the breakpoints.  This is fixed by
         # increasing the bspline spacing.
         # Every column in a given row of spat_coo has the same step 1 / slitwidth,
-        # so taking the difference between the first two columns avoids diffing
-        # and taking the median of the entire 2D detector image.
+        # so the difference between the first two columns gives the step for each row.
         spat_step = (
             np.median(spat_coo[:,1] - spat_coo[:,0]) if spat_coo.shape[1] >= 2 else 0.0
         )

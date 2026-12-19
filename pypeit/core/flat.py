@@ -245,6 +245,7 @@ def construct_illum_profile(
         ax.set_ylabel('Spectrally collapsed, normalized flux')
         plt.show()
 
+    # If no data were rejected, the profile constructed above is already final
     if np.all(spat_gpm_data_raw):
         return _spat_gpm, spat_srt, spat_coo_data, spat_flat_data_raw, spat_flat_data
 
