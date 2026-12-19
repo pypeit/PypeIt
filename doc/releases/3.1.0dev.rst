@@ -44,6 +44,21 @@ Functionality/Performance Improvements and Additions
   extrapolates) every row of a 2D array at once, giving the same result (to
   within rounding errors) as applying ``scipy.interpolate.interp1d`` to each
   row.
+- Sped up wavelength calibration by precomputing the quadratic interpolating
+  spline once per ``differential_evolution`` run in
+  :func:`~pypeit.core.wavecal.wvutils.xcorr_shift_stretch`, using a bounded
+  Gaussian window in :func:`~pypeit.core.wavecal.wvutils.get_xcorr_arc`,
+  fitting only the single highest cross-correlation peak in
+  :func:`~pypeit.core.wavecal.wvutils.xcorr_shift`, using ``numpy.interp`` for
+  linear :func:`~pypeit.core.wavecal.wvutils.shift_and_stretch`, hoisting and
+  caching invariant template/archive preprocessing in
+  :func:`~pypeit.core.wavecal.autoid.full_template`,
+  :func:`~pypeit.core.wavecal.autoid.reidentify`, and
+  :class:`~pypeit.core.wavecal.autoid.ArchiveReid`, batching tick-mark artists
+  in :func:`~pypeit.core.wavecal.autoid.arc_fit_qa`, vectorizing
+  :func:`~pypeit.core.wavecal.patterns.triangles` and
+  :func:`~pypeit.core.wavecal.patterns.quadrangles`, and reducing overhead in
+  unweighted 3-parameter :func:`~pypeit.core.fitting.fit_gauss`.
 
 
 Instrument-specific Updates
