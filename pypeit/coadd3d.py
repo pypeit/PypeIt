@@ -1481,7 +1481,7 @@ class SlicerIFUCoAdd3D(CoAdd3D):
             wvsrt = np.argsort(wave_ext, kind='stable')
             wave_sort = wave_ext[wvsrt]
             dwav_sort = dwav_ext[wvsrt]
-            # Here's an array to get back to the original ordering in O(N)
+            # Here's an array to get back to the original ordering
             resrt = np.empty(wvsrt.size, dtype=np.intp)
             resrt[wvsrt] = np.arange(wvsrt.size)
 

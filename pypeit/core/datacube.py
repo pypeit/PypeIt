@@ -17,7 +17,7 @@ from fast_histogram import histogramdd
 from IPython import embed
 import scipy.optimize as opt
 from scipy import signal, ndimage
-from scipy.interpolate import CloughTocher2DInterpolator, interp1d, griddata
+from scipy.interpolate import CloughTocher2DInterpolator, interp1d
 from scipy.spatial import cKDTree, Delaunay, QhullError
 import numpy as np
 
@@ -3140,7 +3140,8 @@ def subpixellate(
         this_sci = _sciImg[fr][this_onslit_gpm]
         this_var = utils.inverse(_ivarImg[fr][this_onslit_gpm])
         this_wav = _waveImg[fr][this_onslit_gpm]
-        # Validate that no slit is masked, matching SlitTraceSet.get_radec_image
+        # The RA/Dec are calculated below directly from the WCS, instead of using
+        # SlitTraceSet.get_radec_image, so check here that no slit is masked
         masked_slits = np.flatnonzero(this_slits.mask != 0)
         if masked_slits.size > 0:
             slit_idx = int(masked_slits[0])

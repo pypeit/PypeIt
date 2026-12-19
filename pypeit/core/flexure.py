@@ -68,6 +68,8 @@ def spat_flexure_shift(sciimg, slits, bpm=None, maxlag=20, sigdetect=10., debug=
     # mask (as much as possible) the objects on the slits to help the cross-correlation
     # need to copy the bpm to avoid changing the input bpm
     _bpm = np.zeros_like(_sciimg, dtype=int) if bpm is None else copy.deepcopy(bpm)
+    # Mask the region between the left and right edges, leaving a margin of maxlag
+    # pixels
     nspat_img = _sciimg.shape[1]
     cols = np.arange(nspat_img)
     for i in range(slits.nslits):
@@ -85,6 +87,10 @@ def spat_flexure_shift(sciimg, slits, bpm=None, maxlag=20, sigdetect=10., debug=
                 _bpm[:, c0:c1][
                     nonneg[:, None] & (c_slice >= lo[:, None]) & (c_slice < hi[:, None])
                 ] = 1
+        # NOTE: Negative limits (slits off the left side of the image) are treated as
+        # standard python slices, meaning they are relative to the right side of the
+        # image.
+        # TODO: This is likely unintended; should the limits be set to 0 instead?
         neg_rows = np.flatnonzero(valid & np.logical_not(nonneg))
         for j in neg_rows:
             _bpm[j, lo[j]:hi[j]] = 1

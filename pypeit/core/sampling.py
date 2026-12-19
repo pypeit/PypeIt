@@ -983,6 +983,7 @@ def rectify_image(img, col, bpm=None, ocol=None, max_ocol=None, extract_width=No
     # instead of having a function that provides the output column as a
     # function of the input column, we want a function that provies the
     # input column as a function of the output column.
+    # First try inverting and resampling all rows at once.
     fast_res = _rectify_image_step(
         _img.data, _img.mask, col, _ocol, _max_ocol, mask_threshold
     )

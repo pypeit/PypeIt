@@ -54,13 +54,17 @@ def scattered_light_model_pad(param, img, detpad=300):
         * param[3] = Lorentzian kernel width in the spatial direction
         * param[4] = Pixel shift of the scattered light in the spectral direction
         * param[5] = Pixel shift of the scattered light in the spatial direction
-        * param[6] = Zoom factor of the scattered light (~1)
-        * param[7] = constant offset for scattered light (independent of img)
-        * param[8] = Kernel angle
-        * param[9] = Relative importance of Gaussian vs Lorentzian.
+        * param[6] = Zoom factor of the scattered light in the spectral direction (~1)
+        * param[7] = Zoom factor of the scattered light in the spatial direction (~1)
+        * param[8] = constant offset for scattered light (independent of img)
+        * param[9] = Kernel angle
+        * param[10] = Relative importance of Gaussian vs Lorentzian.
                         0 < value < 1 means Lorentzian is weighted more
                         value > 1 means Gaussian is weighted more.
-        * param[10:] = Polynomial scaling coefficients
+        * param[11] = Linear polynomial coefficient in the spatial direction
+        * param[12] = Polynomial coefficient of the spatial-spectral cross term
+        * param[13:] = Polynomial coefficients in the spectral direction, in
+                        order of increasing degree
     img : `numpy.ndarray`_
         Image used to generate the scattered light model
     detpad : int
@@ -379,13 +383,17 @@ def scattered_light_model(param, img):
         * param[3] = Lorentzian kernel width in the spatial direction
         * param[4] = Pixel shift of the scattered light in the spectral direction
         * param[5] = Pixel shift of the scattered light in the spatial direction
-        * param[6] = Zoom factor of the scattered light (~1)
-        * param[7] = constant offset for scattered light (independent of img)
-        * param[8] = Kernel angle
-        * param[9] = Relative importance of Gaussian vs Lorentzian.
+        * param[6] = Zoom factor of the scattered light in the spectral direction (~1)
+        * param[7] = Zoom factor of the scattered light in the spatial direction (~1)
+        * param[8] = constant offset for scattered light (independent of img)
+        * param[9] = Kernel angle
+        * param[10] = Relative importance of Gaussian vs Lorentzian.
                         0 < value < 1 means Lorentzian is weighted more
                         value > 1 means Gaussian is weighted more.
-        * param[10:] = Polynomial scaling coefficients
+        * param[11] = Linear polynomial coefficient in the spatial direction
+        * param[12] = Polynomial coefficient of the spatial-spectral cross term
+        * param[13:] = Polynomial coefficients in the spectral direction, in
+                        order of increasing degree
     img : `numpy.ndarray`_
         Raw image that you want to compute the scattered light model.
         shape is (nspec, nspat)
@@ -616,6 +624,10 @@ def fine_correction(frame, bpm, offslitmask, method='median', polyord=2, debug=F
         xspat = np.linspace(0, 1, nspat)
         fit_mask = offslitmask & gpm
         ncoeff = polyord + 1
+        # Set up the normal equations for a polynomial fit to each row.  Element (i,j)
+        # of the matrix is the sum of x**(2*polyord - i - j) over the fitted pixels,
+        # so it only depends on i+j and all the elements can be pulled from the same
+        # set of moments.
         vand = np.vander(xspat, N=ncoeff)
         pows = np.vander(xspat, N=2 * polyord + 1)
         mask_f = fit_mask.astype(float)
@@ -626,6 +638,7 @@ def fine_correction(frame, bpm, offslitmask, method='median', polyord=2, debug=F
 
         # Solve all well-conditioned rows in one batch, falling back to
         # np.polyfit for any under-determined or ill-conditioned rows
+        # The last moment is the sum of x**0, i.e., the number of fitted pixels
         counts = moments[:, -1]
         good_rows = counts >= ncoeff
         cond_ok = np.zeros(nspec, dtype=bool)
