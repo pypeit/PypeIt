@@ -467,7 +467,10 @@ def reidentify(spec, spec_arxiv_in, wave_soln_arxiv_in, line_list,
 
     arxiv_cache : :obj:`dict`, optional
         Mutable dictionary used by callers (such as :class:`ArchiveReid`) to
-        cache invariant archive preprocessing across slits.
+        cache invariant archive preprocessing across slits.  The archive
+        spectra themselves are not used to identify the cached results, so a
+        given dictionary must only be used with a single set of archive spectra
+        and wavelength solutions.
 
         
     Returns
@@ -1861,7 +1864,8 @@ class ArchiveReid:
 #            orders, _ = self.spectrograph.slit2order(slit_spat_pos)
 
         ind_arxiv = np.arange(narxiv, dtype=int)
-        # Cache invariant archive preprocessing across slits when not echelle fixed-format
+        # Cache the archive preprocessing for use with all slits.  This cannot be done for
+        # fixed-format echelles because each order uses a different archive spectrum.
         arxiv_cache = None if ech_fixed_format else {}
         # These are the final outputs
         self.all_patt_dict = {}

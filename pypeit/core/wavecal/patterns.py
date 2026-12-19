@@ -417,16 +417,21 @@ def triangles(detlines, linelist, npixels, detsrch=5, lstsrch=10, pixtol=1.0):
     l_span = linelist[l2] - linelist[l0]
     lval = (linelist[l1] - linelist[l0]) / l_span
 
-    # Sort linelist ratios once and bracket each detected triangle with searchsorted
+    # Sort the linelist ratios and use a binary search to find the range that matches
+    # each detected triangle.  The range is slightly larger than the tolerance so that
+    # round-off error cannot exclude a match; the exact criterion is applied below.
+    pad = 4 * np.finfo(float).eps * (1. + tol)
     order = np.argsort(lval, kind='mergesort')
     lval_s = lval[order]
-    lo = np.searchsorted(lval_s, dval - tol, side='left')
-    hi = np.searchsorted(lval_s, dval + tol, side='right')
+    lo = np.searchsorted(lval_s, dval - tol - pad, side='left')
+    hi = np.searchsorted(lval_s, dval + tol + pad, side='right')
     counts = hi - lo
     matched_d = np.flatnonzero(counts > 0)
     if matched_d.size == 0:
         return dindex, lindex, wvcen, disps
 
+    # Expand the ranges into a list of all candidate pairs of detected (di_rep) and
+    # linelist (lj_idx) patterns
     c_m = counts[matched_d]
     di_rep = np.repeat(matched_d, c_m)
     starts_rep = np.repeat(lo[matched_d], c_m)
@@ -438,13 +443,14 @@ def triangles(detlines, linelist, npixels, detsrch=5, lstsrch=10, pixtol=1.0):
     within = np.arange(tot_m, dtype=np.intp) - np.repeat(grp_start, c_m)
     lj_idx = order[starts_rep + within]
 
-    # Exact tolerance check to guard floating-point rounding at dval +/- tol
+    # Apply the exact tolerance
     ok = np.abs(lval[lj_idx] - dval[di_rep]) <= tol[di_rep]
     di_rep = di_rep[ok]
     lj_idx = lj_idx[ok]
     if di_rep.size == 0:
         return dindex, lindex, wvcen, disps
 
+    # The output has one row for every pair of patterns, with zeros if they do not match
     flat = di_rep * nl + lj_idx
     lindex[flat, 0] = l0[lj_idx]
     lindex[flat, 1] = l1[lj_idx]
@@ -526,11 +532,15 @@ def quadrangles(detlines, linelist, npixels, detsrch=5, lstsrch=10, pixtol=1.0):
     laval = (linelist[la] - linelist[ll]) / l_span
     lbval = (linelist[lb] - linelist[ll]) / l_span
 
-    # Sort linelist quadrangles by the first ratio and bracket matches via searchsorted
+    # Sort the linelist quadrangles by the first ratio and use a binary search to find
+    # the range that matches each detected quadrangle.  The range is slightly larger
+    # than the tolerance so that round-off error cannot exclude a match; the exact
+    # criteria are applied below.
+    pad = 4 * np.finfo(float).eps * (1. + tol)
     order = np.argsort(laval, kind='mergesort')
     laval_s = laval[order]
-    lo = np.searchsorted(laval_s, daval - tol, side='left')
-    hi = np.searchsorted(laval_s, daval + tol, side='right')
+    lo = np.searchsorted(laval_s, daval - tol - pad, side='left')
+    hi = np.searchsorted(laval_s, daval + tol + pad, side='right')
     counts = hi - lo
     matched_d = np.flatnonzero(counts > 0)
     if matched_d.size == 0:
@@ -539,6 +549,8 @@ def quadrangles(detlines, linelist, npixels, detsrch=5, lstsrch=10, pixtol=1.0):
             np.zeros((0,), dtype=np.ulonglong), np.zeros((0,), dtype=np.ulonglong)
         )
 
+    # Expand the ranges into a list of all candidate pairs of detected (di_rep) and
+    # linelist (lj_idx) patterns
     c_m = counts[matched_d]
     di_rep = np.repeat(matched_d, c_m)
     starts_rep = np.repeat(lo[matched_d], c_m)
@@ -550,6 +562,7 @@ def quadrangles(detlines, linelist, npixels, detsrch=5, lstsrch=10, pixtol=1.0):
     within = np.arange(tot_m, dtype=np.intp) - np.repeat(grp_start, c_m)
     lj_idx = order[starts_rep + within]
 
+    # Apply the exact tolerance to both ratios
     ok = (
         (np.abs(laval[lj_idx] - daval[di_rep]) <= tol[di_rep])
         & (np.abs(lbval[lj_idx] - dbval[di_rep]) <= tol[di_rep])
@@ -571,6 +584,9 @@ def quadrangles(detlines, linelist, npixels, detsrch=5, lstsrch=10, pixtol=1.0):
     lindex = np.column_stack((ll[lj_idx], la[lj_idx], lb[lj_idx], lr[lj_idx]))
     tst = l_span[lj_idx] / d_span[di_rep]
     wvl = (npixels / 2.) * tst + (linelist[lr[lj_idx]] - tst * detlines[dr[di_rep]])
+    # TODO: Converting to integers truncates the central wavelengths and, more
+    # importantly, the dispersions (e.g., 1.7 becomes 1).  This is unlike triangles,
+    # which returns floats, and is likely a bug.
     wvcen = wvl.astype(np.ulonglong)
     disps = tst.astype(np.ulonglong)
     return dindex, lindex, wvcen, disps

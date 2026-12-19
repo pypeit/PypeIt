@@ -469,6 +469,12 @@ def _zerolag_shift_stretch_ppoly(theta, y1, y2, y1_norm2, u_grid, pp_x, c0, c1, 
     Fast objective for :func:`xcorr_shift_stretch` using a precomputed
     piecewise quadratic spline of ``y2``.
 
+    This is equivalent to :func:`zerolag_shift_stretch` to within round-off if
+    ``stretch2`` is 0.  Otherwise, it is a close approximation: the spline here
+    is constructed using the original pixel coordinates of ``y2``, whereas
+    :func:`zerolag_shift_stretch` constructs it using the transformed
+    coordinates.
+
     Inverts the monotone pixel mapping
     :math:`x(u) = s_2 u^2 + s_1 u + s_0` onto ``u_grid`` and evaluates the
     precomputed quadratic :class:`~scipy.interpolate.PPoly` directly over the
@@ -521,6 +527,9 @@ def _zerolag_shift_stretch_ppoly(theta, y1, y2, y1_norm2, u_grid, pp_x, c0, c1, 
     else:
         ub = (2.0 * dx) / (stretch + np.sqrt(stretch * stretch + 4.0 * stretch2 * dx))
 
+    # The breakpoints of the quadratic spline are at 0, 1.5, 2.5, ..., i.e.,
+    # half-way between pixels except at the ends, so the interval containing ub is
+    # floor(ub - 0.5), limited to the valid range.
     idx = (ub - 0.5).astype(np.intp)
     np.clip(idx, 0, c0.size - 1, out=idx)
     du = ub - pp_x[idx]
@@ -633,8 +642,8 @@ def get_xcorr_arc(inspec1, sigdetect=5.0, input_thresh=None,
         return np.zeros_like(inspec1)
 
     # Make a fake arc by plopping down Gaussians at the location of every centroided line we found.
-    # Evaluate each Gaussian only within +/- 38 sigma (beyond which exp(-0.5 * 38^2) underflows to
-    # exact 0.0 in float64).
+    # Evaluate each Gaussian only within +/- 38 sigma, beyond which it is negligible (<1e-313 of
+    # the peak).
     xcorr_arc = np.zeros_like(inspec1)
     nspec = inspec1.size
     spec_vec = np.arange(nspec)
@@ -663,7 +672,9 @@ def _xcorr_find_peak(corr_norm, cont_subtract=True):
     ``sigdetect=3.0, fit_frac_fwhm=1.5, fwhm=5.0, cont_frac_fwhm=1.0,
     cont_samp=30, nfind=1``, except that Gaussian centroiding via
     :func:`~pypeit.core.arc.fit_arcspec` is only performed on the single
-    highest-significance peak rather than every peak in ``corr_norm``.
+    highest-significance peak rather than every peak in ``corr_norm``.  Any
+    changes to the peak finding in :func:`~pypeit.core.arc.detect_lines` should
+    also be made here.
 
     Parameters
     ----------
@@ -990,6 +1001,8 @@ def xcorr_shift_stretch(inspec1, inspec2, cc_thresh=-1.0, percent_ceil=50.0, use
             x0_guess = np.array([shift_cc, 1.0, 0.0])        
         else:
             raise PypeItError('Unrecognized stretch_func')
+        # NOTE: The quadratic spline is used for both stretch functions.  For
+        # 'linear', the bounds force stretch2 to be 0.
         if nspec >= 3:
             u_grid, pp_x, c0, c1, c2 = _build_shift_stretch_ppoly(y2)
             y1_norm2 = float(np.dot(y1, y1))
