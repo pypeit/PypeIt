@@ -1003,26 +1003,23 @@ def occurrences_sorted(inarr):
     """
     n_rows, n_cols = inarr.shape
 
-    # Sort each row and find where values change
-    sorted_idx = np.argsort(inarr, axis=1, kind='stable')
+    # Sort each row and find where values change. Equal values receive the
+    # same run count, so an unstable sort produces identical counts.
+    sorted_idx = np.argsort(inarr, axis=1)
     sorted_vals = np.take_along_axis(inarr, sorted_idx, axis=1)
 
     # Detect boundaries between different values within each row
     boundaries = np.ones((n_rows, n_cols), dtype=bool)
     boundaries[:, 1:] = sorted_vals[:, 1:] != sorted_vals[:, :-1]
 
-    # Use cumsum trick to count occurrences
-    counts = np.diff(np.where(boundaries.ravel())[0],
-                     append=n_rows * n_cols)
+    # Count occurrences per run and repeat each count across its run
+    counts = np.diff(np.flatnonzero(boundaries), append=n_rows * n_cols)
+    result_sorted = np.repeat(counts, counts).reshape(n_rows, n_cols)
 
-    # Build output in sorted order, then unsort
-    result_sorted = np.repeat(counts, counts)  # each element gets its group's count
-
-    # Unsort back to original order
-    unsort_idx = np.argsort(sorted_idx, axis=1)
-    return np.take_along_axis(
-        result_sorted.reshape(n_rows, n_cols), unsort_idx, axis=1
-    ).ravel()
+    # Scatter back to original column order in O(N) without a second sort
+    result = np.empty((n_rows, n_cols), dtype=counts.dtype)
+    np.put_along_axis(result, sorted_idx, result_sorted, axis=1)
+    return result.ravel()
 
 
 def pyplot_rcparams():
