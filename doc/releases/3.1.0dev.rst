@@ -113,4 +113,9 @@ Bug Fixes
   arc lines by using a constant map of the configured FWHM.  Honor configured
   ``sigdetect`` and ``fwhm`` values when building FWHM maps, including
   validated per-slit detection thresholds (PR #2242).
+- Fixed a crash in ``pypeit_setup`` for MMT/Binospec frames taken with no target
+  loaded (e.g., afternoon calibrations), which have placeholder values for the
+  ``CATRA`` and ``CATDEC`` header cards.  The RA and DEC of these frames are now
+  ``None``; coordinates are only required for science and standard frames.  For
+  the IFU, frames without coordinates are never automatically combined.
 

@@ -408,10 +408,13 @@ class PypeItMetaData:
                 # Rest
                 # Allow for str RA, DEC (backwards compatability)
                 if key in ['ra', 'dec'] and not radec_done:
-                    ras, decs = meta.convert_radec(usrdata['ra'][~nones].data,
-                                                usrdata['dec'][~nones].data)
-                    usrdata['ra'][~nones] = ras.astype(dtype)
-                    usrdata['dec'][~nones] = decs.astype(dtype)
+                    # There is nothing to convert if no frame has coordinates
+                    # (e.g., only calibrations)
+                    if not np.all(nones):
+                        ras, decs = meta.convert_radec(usrdata['ra'][~nones].data,
+                                                    usrdata['dec'][~nones].data)
+                        usrdata['ra'][~nones] = ras.astype(dtype)
+                        usrdata['dec'][~nones] = decs.astype(dtype)
                     radec_done = True
                 else:
                     usrdata[key][~nones] = usrdata[key][~nones].astype(dtype)
