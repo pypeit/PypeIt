@@ -705,6 +705,20 @@ def test_ra_dec_meta_decimal_hours():
     np.testing.assert_allclose(dec, 16.57105833, atol=1e-6)
 
 
+@pytest.mark.parametrize('spec_name', ['mmt_binospec', 'mmt_binospec_ifu'])
+@pytest.mark.parametrize(
+    'catra,catdec', [('-1:00:00.0', '-100:00:00.0'), (-1.0, -100.0)]
+)
+def test_ra_dec_meta_placeholder_coords(spec_name, catra, catdec):
+    """Frames taken with no target loaded have placeholder coordinates."""
+    spec = load_spectrograph(spec_name)
+    hdr = Header()
+    hdr.update({'CATRA': catra, 'CATDEC': catdec, 'RA': catra, 'DEC': catdec})
+    for key in ['ra', 'dec']:
+        assert spec.get_meta_value([Header(), hdr], key) == 0.0, \
+            f'Placeholder catalog coordinates should give {key}=0, not raise an error'
+
+
 def _raw_headers(**kwargs):
     """
     Headers of a raw Binospec frame: the primary has only structural cards, and

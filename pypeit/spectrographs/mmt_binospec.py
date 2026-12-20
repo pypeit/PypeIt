@@ -173,7 +173,15 @@ class MMTBINOSPECSpectrograph(spectrograph.Spectrograph):
             binning = parse.binning2string(binspec, binspatial)
             return binning
         if meta_key in ['ra', 'dec']:
-            coord = self.catalog_coord(headarr[1])
+            try:
+                coord = self.catalog_coord(headarr[1])
+            except ValueError:
+                # Frames taken with no target loaded (e.g., daytime
+                # calibrations) have the placeholders CATRA=-1, CATDEC=-100.
+                # Use zeros, as done by the parent class for invalid
+                # coordinates.
+                log.warning('Invalid CATRA/CATDEC in header.  Setting RA and DEC to 0.')
+                return 0.0
             return coord.ra.deg if meta_key == 'ra' else coord.dec.deg
 
     @staticmethod
