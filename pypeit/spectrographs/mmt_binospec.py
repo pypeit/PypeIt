@@ -8,7 +8,7 @@ from pathlib import Path
 
 from astropy.io import fits
 from astropy.table import Table
-from astropy.coordinates import SkyCoord
+from astropy.coordinates import Angle, SkyCoord
 from astropy import units
 from astropy import wcs
 from astropy.time import Time
@@ -129,8 +129,14 @@ class MMTBINOSPECSpectrograph(spectrograph.Spectrograph):
         # RA/DEC cards are the rotator-axis pointing, which differs from the
         # target by the instrument offset (IAZOFF/IELOFF) used to place it on
         # the IFU or long slit; CATRA/CATDEC is the target itself.
-        self.meta['ra'] = dict(card=None, compound=True)
-        self.meta['dec'] = dict(card=None, compound=True)
+        # Not required for calibrations, which are often taken with no target
+        # loaded.
+        self.meta['ra'] = dict(
+            card=None, compound=True, required_ftypes=['science', 'standard']
+        )
+        self.meta['dec'] = dict(
+            card=None, compound=True, required_ftypes=['science', 'standard']
+        )
         self.meta['target'] = dict(ext=1, card='OBJECT')
         self.meta['decker'] = dict(ext=1, card='MASK')
 
@@ -173,15 +179,12 @@ class MMTBINOSPECSpectrograph(spectrograph.Spectrograph):
             binning = parse.binning2string(binspec, binspatial)
             return binning
         if meta_key in ['ra', 'dec']:
-            try:
-                coord = self.catalog_coord(headarr[1])
-            except ValueError:
-                # Frames taken with no target loaded (e.g., daytime
-                # calibrations) have the placeholders CATRA=-1, CATDEC=-100.
-                # Use zeros, as done by the parent class for invalid
-                # coordinates.
-                log.warning('Invalid CATRA/CATDEC in header.  Setting RA and DEC to 0.')
-                return 0.0
+            # Frames taken with no target loaded (e.g., daytime calibrations)
+            # have the placeholders CATRA=-1, CATDEC=-100; i.e., the cards are
+            # present but there are no coordinates to read.
+            if np.absolute(Angle(headarr[1]['CATDEC'], unit=units.deg).deg) > 90.:
+                return None
+            coord = self.catalog_coord(headarr[1])
             return coord.ra.deg if meta_key == 'ra' else coord.dec.deg
 
     @staticmethod
@@ -1504,7 +1507,7 @@ class MMTBINOSPECIFUSpectrograph(MMTBINOSPECSpectrograph):
         large sky-acquisition offset) forms its own cluster and reduces to its
         own spec1d/spec2d.  The Binospec IFU takes sky from dedicated sky
         fibers via a joint fit, so there is no nod partner and ``bkg_id`` is
-        never set.
+        never set.  Frames without coordinates are never combined.
 
         Two informational columns are filled for visibility in the pypeit
         file: ``dithoff`` (arcsec offset of each frame from its setup's
@@ -1542,13 +1545,28 @@ class MMTBINOSPECIFUSpectrograph(MMTBINOSPECSpectrograph):
         # across the whole table.  Combination never crosses a setup.
         next_comb = 1
         for s in np.unique(setup_col[sci_std]):
-            idx = np.where(sci_std & (setup_col == s))[0]
+            in_setup = np.where(sci_std & (setup_col == s))[0]
+            # Frames taken with no target loaded (e.g., twilight flats typed as
+            # standards) have no coordinates, so there is no pointing to match:
+            # each keeps a comb_id of its own.
+            has_coord = np.array([
+                ra is not None and dec is not None
+                for ra, dec in zip(fitstbl['ra'][in_setup], fitstbl['dec'][in_setup])
+            ])
+            for i in in_setup[np.logical_not(has_coord)]:
+                fitstbl['comb_id'][i] = next_comb
+                next_comb += 1
+            idx = in_setup[has_coord]
+            if len(idx) == 0:
+                continue
             # Cluster on the rotator-axis pointing, rebuilt as the target
             # (ra/dec, float degrees) plus the ra_off/dec_off offset, so that
             # instrument-offset dithers, which leave the target coordinates
             # unchanged, still separate.
-            target = SkyCoord(ra=fitstbl['ra'][idx], dec=fitstbl['dec'][idx],
-                              unit=units.deg)
+            target = SkyCoord(
+                ra=np.asarray(fitstbl['ra'][idx], dtype=float),
+                dec=np.asarray(fitstbl['dec'][idx], dtype=float), unit=units.deg
+            )
             coords = target.spherical_offsets_by(
                 np.asarray(fitstbl['ra_off'][idx], dtype=float) * units.arcsec,
                 np.asarray(fitstbl['dec_off'][idx], dtype=float) * units.arcsec)

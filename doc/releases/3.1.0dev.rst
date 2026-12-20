@@ -116,5 +116,6 @@ Bug Fixes
 - Fixed a crash in ``pypeit_setup`` for MMT/Binospec frames taken with no target
   loaded (e.g., afternoon calibrations), which have placeholder values for the
   ``CATRA`` and ``CATDEC`` header cards.  The RA and DEC of these frames are now
-  set to 0, with a warning.
+  ``None``; coordinates are only required for science and standard frames.  For
+  the IFU, frames without coordinates are never automatically combined.
 
