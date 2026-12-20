@@ -100,6 +100,9 @@ corrections as part of the spec2d block, including:
             [[process]]
                 use_specillum = False
 
+    You can also use the keywords ``none`` (do not correct this frame), ``image`` (use the relative
+    scaling of the science frame), or ``default`` (use the value set in the ``[[cube]]`` block).
+
 * ``grating_corr``: A grating correction file that is used to correct the grating relative sensitivity
     of individual spec2d files. It is unlikely that you will require this correction. This is only required
     if you are combining spec2d files that have very slightly different wavelength solutions *and* you only
@@ -226,6 +229,8 @@ There are several recommended steps of the coadd3d process that can be run separ
 
         pypeit_sensfunc spec1d_StandardStarName.fits -o sens_StandardStarName.fits
 
+    By default, the sensitivity function is made from the boxcar spectrum of the standard star, so the
+    aperture used in the previous step should contain all of its light; see :ref:`coadd3d_fluxing`.
     For further details, see :ref:`sensitivity_function`.
 
 #. Step 4 - Generate a datacube of the science exposures. This is done by running the following command:
@@ -236,6 +241,41 @@ There are several recommended steps of the coadd3d process that can be run separ
 
     Note that you will need to specify the sensitivity function file using the ``sensfile`` option in the
     :ref:`coadd3d_file` file. For further details, see :ref:`coadd3d_fluxing`.
+
+.. _coadd3d_warnings:
+
+Check the warnings
+==================
+
+After the datacubes are made, ``pypeit_coadd_datacube`` checks them and prints a list of
+warnings. The last message is the total number of warnings, including those that were printed
+while the datacubes were being made. **Please read all of them**, to make sure that the
+datacubes are prepared as you intend. All messages are also in the log file, whose name is given
+in the last message. For example:
+
+.. code-block:: console
+
+    [WARNING] - (1/2) Only 3400.6-9398.7 Angstrom can be flux calibrated with the sensitivity
+    function sens_STD.fits, but the datacube covers 3000.0-9781.5 Angstrom. The other voxels
+    (12% of the wavelength range) are MASKED.
+
+The list includes a warning if:
+
+- the RA, Dec, or wavelength range of the datacube (see the ``ra_min``, ``ra_max``, ``dec_min``,
+  ``dec_max``, ``wave_min`` and ``wave_max`` parameters in :ref:`cubepar`, or
+  the ``reference_image``) is larger than the range of the data, or if some of the field of view
+  is not in the datacube;
+
+- the sensitivity function does not cover the full wavelength range of the datacube (see
+  :ref:`coadd3d_fluxing`);
+
+- the datacube extends far beyond the arc lines used for the wavelength solution, i.e., by more
+  than 20% of the wavelength range of these lines. The wavelengths are extrapolated there. Voxels
+  that are masked because they cannot be flux calibrated are ignored.
+
+A spectrograph can have additional checks. For GTC/MAAT, you are told whether the second-order
+light is accounted for, and how to subtract it; see :ref:`gtc_maat_second_order`. Developers can add checks in the
+``warnings_coadd_datacube`` method of the spectrograph class.
 
 Combination options
 ===================
@@ -301,6 +341,35 @@ This algorithm takes each pixel on the spec2d frame and puts the flux of this pi
 in the datacube. Depending on the binning used, some voxels may be empty (zero flux) while a
 neighbouring voxel might contain the flux from two spec2d pixels.
 
+.. _coadd3d_native:
+
+Datacubes at the native sampling
+================================
+
+Set ``save_native = True`` to write one datacube for each spec2d frame, at the
+native sampling of the instrument:
+
+.. code-block:: ini
+
+    [reduce]
+        [[cube]]
+            save_native = True
+
+These datacubes contain the data of the spec2d frames (after the sky subtraction
+and the flux calibration), rearranged into a cube without further spatial
+processing.  Each column is one slice, and each row is one pixel along the
+slices.  In particular:
+
+- The axes are those of the instrument, so North is usually not up.  The WCS
+  contains the rotation and the pixel scales, which can be different along the
+  two axes.
+- The differential atmospheric refraction is not corrected, because this would
+  move light between slices.  A source therefore moves with wavelength.  To
+  extract the spectrum of a point source, it is better to use a datacube that is
+  corrected (``combine = True`` or ``save_separate = True``).
+- If the frames are aligned (see :ref:`coadd3d_offsets`), the offset of each
+  frame is applied to the WCS of its datacube, not to the data.
+
 .. _coadd3d_fluxing:
 
 Flux calibration
@@ -320,20 +389,45 @@ the name of the sensitivity function in your ``coadd3d`` file as follows:
         [[cube]]
             sensfile = my_sensfunc.fits
 
+For all ``SlicerIFU`` spectrographs, the sensitivity function is made from the boxcar
+spectrum of the standard star by default. The optimal extraction uses a Gaussian profile,
+which misses the light in the wings of the star, and the fluxes of the science datacube
+would be too high by the same factor. Make sure that the boxcar aperture contains all of the
+light of the standard star. Its radius (in arcseconds) can be set in the ``.extract`` file, or
+with the ``--boxcar_radius`` option of ``pypeit_extract_datacube``; by default, it is 4 times
+the standard deviation of a Gaussian fit to the star. To use the optimal extraction instead,
+call ``pypeit_sensfunc`` with ``--extr OPT``.
+
+The sensitivity function can cover a smaller wavelength range than the data. For example, for
+some gratings, PypeIt does not use the part of the standard star spectrum that can be
+contaminated by second-order light. The range can be extended by extrapolation, with
+``extrap_blu`` and ``extrap_red`` (see :ref:`sensfuncpar`). Outside this range, the data
+cannot be flux calibrated. If ``extrap_sens = True`` in the ``[fluxcalib]`` block (the default
+for GTC/MAAT), all voxels outside this range are masked in the datacube (the ``BPM`` extension
+is 1, and the flux is 0), and a warning gives the wavelength range that can be calibrated (see
+:ref:`coadd3d_warnings`). If ``extrap_sens = False``, an error is raised instead. For GTC/MAAT,
+see also :ref:`gtc_maat_second_order`.
+
+The flux calibration also corrects each science frame for atmospheric extinction
+(see :ref:`extinction_correction`). The correction depends on the algorithm of the
+sensitivity function:
+
+- ``UVIS``: the standard star is corrected for extinction when the sensitivity
+  function is generated, so the science frames are corrected at their full airmass.
+
+- ``IR``: the standard star is not corrected, so the sensitivity function includes the
+  extinction at the airmass of the standard star. The science frames are therefore
+  corrected only for the difference between their airmass and that of the standard star.
+
+A datacube of a standard star that is made without a sensitivity function is not
+corrected for extinction.
 
 Also, an important note for users that wish to combine multiple standard star exposures
-into a single datacube: PypeIt currently performs an extinction correction when
-generating the sensitivity function; this is perfectly fine for single exposures.
-However, if you are combining multiple standard star exposures into a single datacube,
-you should note that the extinction correction will be applied at the airmass of the
-first standard star exposure listed in the ``coadd3d`` file. This is because the
-extinction correction is currently not applied to each individual frame in the datacube.
-This control flow will be changed in a future release of PypeIt, but for now, to stay
-consistent with the current pipeline, the extinction correction is done in the sensitivity
-function algorithms, with the caveat that the standard star exposures are assumed to have
-similar airmasses. If you have standard star exposures with significantly different
-airmasses, then you should use just one of these exposures to generate the sensitivity
-function.
+into a single datacube: the sensitivity function uses the airmass of the first standard
+star exposure listed in the ``coadd3d`` file. The standard star exposures are therefore
+assumed to have similar airmasses. If you have standard star exposures with significantly
+different airmasses, then you should use just one of these exposures to generate the
+sensitivity function.
 
 
 .. _coadd3d_skysub:
@@ -357,7 +451,14 @@ the relative path+file of the spec2d file that you would like to
 use. If you need a different sky frame for different science frames,
 then you can specify the ``skysub_frame`` in the ``spec2d`` block of the
 ``.coadd3d`` file, similar to the way ``scale_corr`` is set in the example
-above. If you have dedicated sky frames, then it is generally
+above. In this column, you can also use the keywords ``none`` (do not subtract
+the sky of this frame), ``image`` (use the sky model of the science frame), or
+``default`` (use the value set in the ``[[cube]]`` block). The processed image of the sky frame is scaled to the exposure time
+of the science frame and subtracted pixel by pixel.  Its variance is added
+to the variance of the science frame, and its bad pixels (e.g., cosmic rays)
+are masked in the datacube; pixels with low counts (``MINCOUNTS``) are not
+masked, because they are valid measurements of a faint sky.  If you have
+dedicated sky frames, then it is generally
 recommended to reduce these frames as if they are regular science
 frames, but add the following keyword arguments at the top of your
 :ref:`coadd3d_file`:

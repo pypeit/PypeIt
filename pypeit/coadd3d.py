@@ -589,6 +589,14 @@ class CoAdd3D:
         self._save_separate = self.cubepar['save_separate']
         self.correct_dar = self.cubepar['correct_dar']
 
+        # Quick check to make sure the user wishes to save a datacube.
+        if not self._save_separate and not self.combine and not self._save_native:
+            raise PypeItError("All options to save a datacube are disabled. Please set at "
+                              "least one of 'save_native', 'save_separate', or 'combine' to True:\n"+
+                              "[reduce]\n    [[cube]]\n        " +
+                              "save_native = True\n        save_separate = True\n        combine = True"
+                              )
+
         # TODO: Only need one of show or debug probably
         self.show = show
         self.debug = debug
@@ -678,6 +686,9 @@ class CoAdd3D:
         self.ifu_ra, self.ifu_dec = np.array([]), np.array([])
         # - Others
         self.all_sci, self.all_ivar, self.all_wave, self.all_slitid, self.all_wghts = [], [], [], [], []
+        # - The same as all_slitid, but including the pixels outside the range
+        #   of the sensitivity function
+        self.all_slitid_range = []
         self.all_tilts, self.all_slits, self.all_align, self.all_header = [], [], [], []
         self.all_wcs, self.all_ra, self.all_dec, self.all_deltapix, self.all_dar = [], [], [], [], []
         # - The spatial flexure of each frame (None if no spatial flexure)
@@ -685,6 +696,14 @@ class CoAdd3D:
         # - Use the initial (instead of tweaked) slit edges?  This must be the
         #   same for all steps of the datacube construction.
         self.initial_slits = False
+        # - The wavelength range of each sensitivity function, and of the arc
+        #   lines used for the wavelength solution of each frame
+        self.sens_range, self.line_range = {}, []
+        # - The range of the datacube, and the size of its voxels
+        self.cube_range, self.voxel_size = {}, {}
+        # - The range of wavelengths at which the second-order light of each
+        #   frame has been subtracted
+        self.second_order_range = []
         # - Weights to use when combining cubes
         self.weights = np.ones(self.numfiles)
 
@@ -755,6 +774,9 @@ class CoAdd3D:
         self.skysub_default = "image"
         # This is the default behaviour (i.e. to use the "image" for the sky subtraction)
         self.skyImgDef, self.skySclDef = None, None
+        # The variance (in counts^2/s^2) and bad-pixel mask of the default sky
+        # frame (None, unless the default is a dedicated sky frame)
+        self.skyVarDef, self.skyBpmDef = None, None
         # The slits and spatial flexure of the default sky frame
         self.skySlitsDef, self.skySpatFlexureDef = None, None
         self.set_default_skysub()
@@ -1142,6 +1164,8 @@ class CoAdd3D:
                 self.skysub_default = self.cubepar['skysub_frame']
                 self.skyImgDef = spec2DObj.sciimg / skysub_exptime  # Sky counts/second
                 # self.skyImgDef = spec2DObj.skymodel/skysub_exptime  # Sky counts/second
+                self.skyVarDef = utils.inverse(spec2DObj.ivarraw) / skysub_exptime**2
+                self.skyBpmDef = sky_frame_bpm(spec2DObj)
                 self.skySclDef = spec2DObj.scaleimg
                 self.skySlitsDef = spec2DObj.slits
                 self.skySpatFlexureDef = spec2DObj.sci_spat_flexure
@@ -1167,22 +1191,32 @@ class CoAdd3D:
                     * none: Do not perform sky subtraction
 
         Returns:
-            :obj:`tuple`: Contains (this_skysub, skyImg, skyScl) where
-            this_skysub is a :obj:`str` that describes the sky subtration mode
-            to be used (see opts_skysub description), skyImg is a
+            :obj:`tuple`: Contains (this_skysub, skyImg, skyScl, skyVar,
+            skyBpm) where this_skysub is a :obj:`str` that describes the sky
+            subtration mode to be used (see opts_skysub description), skyImg
+            is a `numpy.ndarray`_ (2D, same shape as science frame) containing
+            the sky frame to be subtracted from the science frame, skyScl is a
             `numpy.ndarray`_ (2D, same shape as science frame) containing the
-            sky frame to be subtracted from the science frame, and skyScl is a
-            `numpy.ndarray`_ (2D, same shape as science frame) containing the
-            relative spectral scaling that has been applied to the returned sky
-            frame.  If the sky frame is a different frame, the returned images
-            are applied pixel by pixel, provided that the spatial flexure of
-            the two frames is the same, to within the ``spat_flexure_tol``
-            parameter (see :func:`check_spat_flexure`).
+            relative spectral scaling that has been applied to the returned
+            sky frame, skyVar is a `numpy.ndarray`_ (2D, same shape as science
+            frame) containing the variance of skyImg, and skyBpm is a boolean
+            `numpy.ndarray`_ (2D, same shape as science frame) that is True
+            for the pixels of the sky frame that cannot be used (see
+            :func:`sky_frame_bpm`).  skyVar and skyBpm are None, unless a
+            dedicated sky frame is used: the noise of the sky model of the
+            science frame is not included.  If the sky frame is a different
+            frame, the returned images are applied pixel by pixel, provided
+            that the spatial flexure of the two frames is the same, to within
+            the ``spat_flexure_tol`` parameter (see
+            :func:`check_spat_flexure`).
         """
         this_skysub = self.skysub_default
         # The slits and spatial flexure of the sky frame (None if the science
         # frame itself is used)
         src_slits, src_spat_flexure = None, None
+        # The variance and bad-pixel mask of the sky frame (None, unless a
+        # dedicated sky frame is used)
+        skyVar, skyBpm = None, None
         if self.skysub_default == "image":
             skyImg = spec2DObj.skymodel
             skyScl = spec2DObj.scaleimg
@@ -1190,6 +1224,9 @@ class CoAdd3D:
             skyImg = self.skyImgDef.copy() * exptime
             skyScl = self.skySclDef.copy()
             src_slits, src_spat_flexure = self.skySlitsDef, self.skySpatFlexureDef
+            if self.skyVarDef is not None:
+                skyVar = self.skyVarDef * exptime**2
+                skyBpm = self.skyBpmDef
         # See if there's any changes from the default behaviour
         if opts_skysub is not None:
             if opts_skysub.lower() == 'default':
@@ -1197,21 +1234,28 @@ class CoAdd3D:
                     skyImg = spec2DObj.skymodel
                     skyScl = spec2DObj.scaleimg
                     src_slits, src_spat_flexure = None, None
+                    skyVar, skyBpm = None, None
                     this_skysub = "image"  # Use the current spec2d for sky subtraction
                 else:
                     skyImg = self.skyImgDef.copy() * exptime
                     skyScl = self.skySclDef.copy()
                     src_slits, src_spat_flexure = self.skySlitsDef, self.skySpatFlexureDef
+                    skyVar, skyBpm = None, None
+                    if self.skyVarDef is not None:
+                        skyVar = self.skyVarDef * exptime**2
+                        skyBpm = self.skyBpmDef
                     this_skysub = self.skysub_default  # Use the global value for sky subtraction
             elif opts_skysub.lower() == 'image':
                 skyImg = spec2DObj.skymodel
                 skyScl = spec2DObj.scaleimg
                 src_slits, src_spat_flexure = None, None
+                skyVar, skyBpm = None, None
                 this_skysub = "image"  # Use the current spec2d for sky subtraction
             elif opts_skysub.lower() == 'none':
                 skyImg = np.array([0.0])
                 skyScl = np.array([1.0])
                 src_slits, src_spat_flexure = None, None
+                skyVar, skyBpm = None, None
                 this_skysub = "none"  # Don't do sky subtraction
             else:
                 # Load a user specified frame for sky subtraction
@@ -1225,6 +1269,8 @@ class CoAdd3D:
                         "Could not load skysub image from spec2d file:\n" + opts_skysub
                     )
                 skyImg = spec2DObj_sky.sciimg * exptime / skysub_exptime  # Sky counts
+                skyVar = utils.inverse(spec2DObj_sky.ivarraw) * (exptime / skysub_exptime)**2
+                skyBpm = sky_frame_bpm(spec2DObj_sky)
                 skyScl = spec2DObj_sky.scaleimg
                 src_slits, src_spat_flexure = spec2DObj_sky.slits, spec2DObj_sky.sci_spat_flexure
                 this_skysub = opts_skysub  # User specified spec2d for sky subtraction
@@ -1238,7 +1284,7 @@ class CoAdd3D:
                 spec2DObj, src_slits, src_spat_flexure, 'sky', this_skysub, 'skysub_frame'
             )
         # Return the skysub params for this frame
-        return this_skysub, skyImg, skyScl
+        return this_skysub, skyImg, skyScl, skyVar, skyBpm
 
     def add_grating_corr(self, flatfile, slits, initial=True):
         """
@@ -1481,8 +1527,8 @@ class SlicerIFUCoAdd3D(CoAdd3D):
         This function should be called in the __init__ method, and initialises multiple variables. The variables
         initialised by this function include:
 
-        * self.ifu_ra  -  The RA of the IFU pointing
-        * self.ifu_dec  -  The Dec of the IFU pointing
+        * self.ifu_ra  -  The RA of the IFU (the reference position of the WCS of each frame)
+        * self.ifu_dec  -  The Dec of the IFU (the reference position of the WCS of each frame)
         * self.mnmx_wv  -  The minimum and maximum wavelengths of every slit and frame.
         * self._spatscale  -  The native spatial scales of all spec2d frames.
         * self._specscale  -  The native spectral scales of all spec2d frames.
@@ -1498,6 +1544,7 @@ class SlicerIFUCoAdd3D(CoAdd3D):
         * self.all_ivar
         * self.all_wave
         * self.all_slitid
+        * self.all_slitid_range
         * self.all_wghts
         * self.all_tilts
         * self.all_slits
@@ -1521,11 +1568,9 @@ class SlicerIFUCoAdd3D(CoAdd3D):
             # Load the header
             hdr0 = spec2DObj.head0
             self.all_header.append(hdr0)
-            self.ifu_ra = np.append(self.ifu_ra, self.spectrograph.compound_meta([hdr0], 'ra'))
-            self.ifu_dec = np.append(self.ifu_dec, self.spectrograph.compound_meta([hdr0], 'dec'))
 
             # Get the exposure time
-            exptime = self.spectrograph.compound_meta([hdr0], 'exptime')
+            exptime = self.spectrograph.get_meta_value([hdr0], 'exptime')
 
             # Initialise the slit edges
             log.info("Constructing slit image")
@@ -1539,7 +1584,7 @@ class SlicerIFUCoAdd3D(CoAdd3D):
             #  (3) Apply relative scale correction to both science and ivar
 
             # Set the default behaviour if a global skysub frame has been specified
-            this_skysub, skyImg, skyScl = self.get_current_skysub(
+            this_skysub, skyImg, skyScl, skyVar, skyBpm = self.get_current_skysub(
                 spec2DObj, exptime, opts_skysub=self.skysub_frame[ff]
             )
 
@@ -1558,9 +1603,13 @@ class SlicerIFUCoAdd3D(CoAdd3D):
             # Extract the relevant information from the spec2d file
             # - Subtract sky and apply relative illumination
             sciImg = (spec2DObj.sciimg - skyImg * relSclSky) * relScale
-            ivar = spec2DObj.ivarraw / relScale ** 2
+            # - If a dedicated sky frame is subtracted, include its variance
+            ivar = spec2DObj.ivarraw if skyVar is None \
+                else sky_subtracted_ivar(spec2DObj.ivarraw, skyVar, relSclSky)
+            ivar = ivar / relScale ** 2
             waveimg = spec2DObj.waveimg
             bpmmask = spec2DObj.bpmmask
+            self.line_range.append(arc_line_range(spec2DObj.wavesol))
 
             # Mask the edges of the spectrum where the sky model is bad
             sky_is_good = datacube.make_good_skymask(slitid_img, spec2DObj.tilts)
@@ -1665,6 +1714,16 @@ class SlicerIFUCoAdd3D(CoAdd3D):
             # Construct a good pixel mask
             # TODO: This should use the mask function to figure out which elements are masked.
             onslit_gpm = (slitid_img > 0) & (bpmmask.mask == 0) & sky_is_good
+            if skyBpm is not None:
+                # Also mask the bad pixels of a dedicated sky frame
+                onslit_gpm &= np.logical_not(skyBpm)
+
+            # Subtract the second-order light
+            if self.cubepar['subtract_second_order']:
+                sciImg, ivar, onslit_gpm = self.subtract_second_order(
+                    hdr0, sciImg, ivar, onslit_gpm, waveimg, dwaveimg, slitid_img, slits,
+                    relScale, spat_flexure=spat_flexure
+                )
 
             # Generate the alignment splines, and then retrieve images of the RA
             # and Dec of every pixel, and the number of spatial pixels in each
@@ -1680,6 +1739,10 @@ class SlicerIFUCoAdd3D(CoAdd3D):
             self.all_wcs.append(self.spectrograph.get_wcs(
                 spec2DObj.head0, slits, detector.platescale, crval_wv, cd_wv
             ))
+            # The position of the IFU, which can be offset from the pointing of
+            # the telescope
+            self.ifu_ra = np.append(self.ifu_ra, self.all_wcs[ff].wcs.crval[0])
+            self.ifu_dec = np.append(self.ifu_dec, self.all_wcs[ff].wcs.crval[1])
             ra_img, dec_img, delta_pix = slits.get_radec_image(
                 self.all_wcs[ff], alignSplines, spec2DObj.tilts,
                 initial=initial, spat_flexure=spat_flexure
@@ -1706,11 +1769,13 @@ class SlicerIFUCoAdd3D(CoAdd3D):
             darcorr = DARcorrection(airmass, parangle, pressure, temperature, humidity, cosdec)
 
             # TODO: Need to make a note somewhere that the extinction correction
-            # cannot currently be done in the datacube because the sensitivity
-            # function algorithms correct the standard star for extinction when
-            # generating the sensitivity function. Including the extinction
-            # correction in the datacube would result in a double correction of
-            # the standard star for extinction.  This could be wrong when
+            # cannot currently be done in the datacube because the UVIS
+            # sensitivity function algorithm corrects the standard star for
+            # extinction when generating the sensitivity function (the IR
+            # algorithm does not; see SensFunc.extinction_airmass). Including
+            # the extinction correction in the datacube would result in a
+            # double correction of the standard star for extinction with the
+            # UVIS algorithm.  This could be wrong when
             # combining multiple standard star exposures if the airmass of the
             # standard star exposures is significantly different. For now, to
             # stay consistent with the current pipeline, the extinction
@@ -1744,6 +1809,7 @@ class SlicerIFUCoAdd3D(CoAdd3D):
             # calibration will not be applied, the sens_factor needs to be
             # scaled by the exposure time and the wavelength sampling
             sens_sort = 1.0/(exptime * dwav_sort)  # If no sensitivity function is provided
+            no_sens_sort = np.zeros(wave_sort.size, dtype=bool)
             if self.fluxcal:
                 log.info("Calculating the sensitivity function")
                 # Load the sensitivity function
@@ -1754,10 +1820,38 @@ class SlicerIFUCoAdd3D(CoAdd3D):
                 # TODO: Change the ['UVIS']['extinct_file'] here when the
                 # sensitivity function calculation is unified.
                 atmext = self.spectrograph.get_atmospheric_extinction(self.senspar['UVIS']['extinct_file'])
+                # The sensitivity function may already include the extinction
+                # at the airmass of the standard star
+                ext_airmass = sens.extinction_airmass(airmass)
+                log.info(
+                    f'Correcting for the extinction of {ext_airmass:.3f} airmasses (airmass of '
+                    f'the data: {airmass:.3f}; sensitivity function algorithm: {sens.algorithm})'
+                )
                 sens_sort = flux_calib.get_sensfunc_factor(
                     wave_sort, sens.wave[:, 0], sens.zeropoint[:, 0], exptime,
                     delta_wave=dwav_sort, atmext=atmext,
-                    airmass=airmass, extrap_sens=self.par['fluxcalib']['extrap_sens']
+                    airmass=ext_airmass, extrap_sens=self.par['fluxcalib']['extrap_sens']
+                )
+                # Pixels outside the wavelength range of the sensitivity
+                # function cannot be flux calibrated (the factor is zero)
+                no_sens_sort = np.logical_not(sens_sort > 0.0)
+                sens_sort[no_sens_sort] = 1.0  # Avoids a division by zero; masked below
+                if np.all(no_sens_sort):
+                    raise PypeItError(
+                        f'The wavelength range of {fil} does not overlap with that of the '
+                        f'sensitivity function, {self.sensfile[ff]}.'
+                    )
+                # The user is warned about these pixels at the end; see
+                # report_warnings
+                sens_wave = wave_sort[np.logical_not(no_sens_sort)]
+                log.info(
+                    f'The data cover {wave_sort[0]:.1f}-{wave_sort[-1]:.1f} Angstrom.  The range '
+                    f'that can be flux calibrated is {sens_wave[0]:.1f}-{sens_wave[-1]:.1f} '
+                    'Angstrom.'
+                )
+                valid = sens.wave[:, 0] > 0.0
+                self.sens_range[str(self.sensfile[ff])] = (
+                    np.min(sens.wave[valid, 0]), np.max(sens.wave[valid, 0])
                 )
 
             # Convert the flux units to counts/s, and correct for the relative
@@ -1783,6 +1877,12 @@ class SlicerIFUCoAdd3D(CoAdd3D):
             sciImg[onslit_gpm] /= scl_units
             ivar[onslit_gpm] *= scl_units ** 2
 
+            # Image of the pixels that cannot be flux calibrated
+            no_sens = np.zeros(onslit_gpm.shape, dtype=bool)
+            no_sens[onslit_gpm] = no_sens_sort[resrt]
+            sciImg[no_sens] = 0.0
+            ivar[no_sens] = 0.0
+
             # Calculate the weights relative to the zeroth cube
             # TODO: Weights are always uniform now, right?  Doesn't this mess up
             # the selection of the reference image when using a
@@ -1791,7 +1891,10 @@ class SlicerIFUCoAdd3D(CoAdd3D):
             wghts = self.weights[ff] * np.ones(sciImg.shape)
 
             # Get the slit image and then unset pixels in the slit image that are bad
-            slitid_img_gpm = slitid_img * onslit_gpm.astype(int)
+            # NOTE: The pixels that cannot be flux calibrated are kept to set the
+            # range of the datacube, so that their voxels are included (but masked).
+            self.all_slitid_range.append(slitid_img * onslit_gpm.astype(int))
+            slitid_img_gpm = slitid_img * (onslit_gpm & np.logical_not(no_sens)).astype(int)
 
             # Store the information if we are combining multiple frames
             self.all_sci.append(sciImg.copy())
@@ -1807,6 +1910,95 @@ class SlicerIFUCoAdd3D(CoAdd3D):
             self.all_spat_flexure.append(spat_flexure)
             self.all_align.append(alignSplines)
             self.all_dar.append(darcorr)
+
+    def subtract_second_order(
+        self, hdr, sciimg, ivar, gpm, waveimg, dwaveimg, slitid_img, slits, scale,
+        spat_flexure=None
+    ):
+        """
+        Subtract the second-order light from a frame.
+
+        The second-order light is predicted from the first-order light in the
+        same frame; see :func:`~pypeit.core.datacube.second_order_light`.  The
+        wavelength range of the correction is appended to
+        ``self.second_order_range``, and recorded in the header (``SECORDER``).
+
+        Parameters
+        ----------
+        hdr : :class:`astropy.io.fits.Header`
+            Header of the spec2d frame.  Edited in place.
+        sciimg : :class:`numpy.ndarray`
+            Sky-subtracted science image (counts)
+        ivar : :class:`numpy.ndarray`
+            Inverse variance of ``sciimg``
+        gpm : :class:`numpy.ndarray`
+            Good pixel mask of ``sciimg``
+        waveimg : :class:`numpy.ndarray`
+            Wavelength of each pixel (Angstrom)
+        dwaveimg : :class:`numpy.ndarray`
+            Width of each pixel (Angstrom)
+        slitid_img : :class:`numpy.ndarray`
+            Spatial ID of the slit of each pixel (0 if not on a slit)
+        slits : :class:`~pypeit.slittrace.SlitTraceSet`
+            The slits
+        scale : :class:`numpy.ndarray`, :obj:`float`
+            The relative scale correction that has been applied to ``sciimg``
+        spat_flexure : :class:`numpy.ndarray`, optional
+            Spatial flexure of the slit edges (pixels)
+
+        Returns
+        -------
+        sciimg_out : :class:`numpy.ndarray`
+            Science image without second-order light
+        ivar_out : :class:`numpy.ndarray`
+            Inverse variance of ``sciimg_out``
+        gpm_out : :class:`numpy.ndarray`
+            Good pixel mask.  The pixels are also masked if the correction is
+            not possible because of bad pixels.
+        """
+        dispname = self.spectrograph.get_meta_value([hdr], 'dispname')
+        onset = self.spectrograph.second_order_onset(dispname)
+        wave2, ratio = self.spectrograph.second_order_ratio(dispname, waveimg)
+        if onset is None or wave2 is None:
+            log.warning(
+                f'There is no correction for the second-order light of {self.specname} with '
+                f'{dispname}, so the "subtract_second_order" parameter is ignored.'
+            )
+            return sciimg, ivar, gpm
+
+        # The second-order light passes through the same slice as the first-order
+        # light at wave2, so predict it without the relative scale correction
+        _scale = np.broadcast_to(scale, sciimg.shape)
+        _gpm = gpm & (_scale > 0.0)
+        inv_scale = utils.inverse(_scale)
+        left, right, _ = slits.select_edges(initial=self.initial_slits, spat_flexure=spat_flexure)
+        model, model_var, predicted, bad = datacube.second_order_light(
+            sciimg * inv_scale, utils.inverse(ivar) * inv_scale**2, _gpm, waveimg, dwaveimg,
+            slitid_img, left, right, slits.spat_id, np.where(waveimg > onset, wave2, 0.0), ratio
+        )
+        sciimg_out = sciimg - model * _scale
+        ivar_out = np.where(
+            predicted, utils.inverse(utils.inverse(ivar) + model_var * _scale**2) * (ivar > 0.0),
+            ivar
+        )
+        if not np.any(predicted):
+            log.warning(
+                'The second-order light cannot be subtracted, because the data do not include the '
+                'wavelengths of the light that arrives in second order.'
+            )
+            return sciimg, ivar, gpm
+        wave_range = np.min(waveimg[predicted]), np.max(waveimg[predicted])
+        self.second_order_range.append(wave_range)
+        hdr['SECORDER'] = (True, 'Second-order light subtracted')
+        use = predicted & gpm
+        frac = np.sum((model * _scale)[use]) / np.sum(sciimg[use])
+        log.info(
+            f'Subtracted the second-order light at {wave_range[0]:.0f}-{wave_range[1]:.0f} '
+            f'Angstrom: {100 * frac:.1f}% of the (sky-subtracted) counts at these wavelengths.  '
+            f'{100 * np.mean(bad[gpm]):.2f}% of all pixels are masked, because they cannot be '
+            'corrected (they depend on bad pixels).'
+        )
+        return sciimg_out, ivar_out, gpm & np.logical_not(bad)
 
     def run_align(self, fwhm=1.5, show_qa=False):
         """
@@ -1930,23 +2122,38 @@ class SlicerIFUCoAdd3D(CoAdd3D):
         """
         If the user requests to store datacubes at the native sampling of the spectrograph,
         loop through all files and write them to disk.
+
+        These datacubes contain the data of the spec2d frames, rearranged into
+        a cube: each column is one slice, and each row is one pixel along the
+        slices.  The light is not moved between slices, so the differential
+        atmospheric refraction is not corrected.  The alignment offsets of the
+        frame are applied to the WCS, not to the data.
         """
         # Loop through all input spec2d files and save datacubes at a spectrographs native sampling.
         for ff, fil in enumerate(self.spec2d):
             # Get the output filename
             if self.numfiles == 1 and self.cubepar['output_filename'] != "":
                 outfile = datacube.get_output_filename(self.scidir, "", self.cubepar['output_filename'],
-                                                       False, native=True, idx=-1)
+                                                       False, native=True)
             else:
                 outfile = datacube.get_output_filename(self.scidir, fil, self.cubepar['output_filename'],
                                                        False, native=True, idx=ff+1)
             # Get the coordinate bounds
-            wave0 = self.all_wave[ff][self.all_wave[ff] != 0.0].min()
+            wave0 = self.cubepar['wave_min'] if self.cubepar['wave_min'] is not None \
+                else self.all_wave[ff][self.all_wave[ff] != 0.0].min()
             # NOTE: As for the WCS (see the get_wcs method of the spectrograph),
             # the slit length does not include the spatial flexure of the frame
             slitlength = int(np.round(np.median(self.all_slits[ff].get_slitlengths(median=True))))
             numwav = int((np.max(self.all_wave[ff]) - wave0) / self._specscale[ff])
             bins = self.spectrograph.get_datacube_bins(slitlength, self.all_deltapix[ff], numwav)
+            # The WCS of the datacube, including the alignment offsets (which
+            # are subtracted from the coordinates; see datacube.subpixellate).
+            # Its first pixels are the first bins.
+            cube_wcs = self.all_wcs[ff].deepcopy()
+            cube_wcs.wcs.crval = cube_wcs.wcs.crval \
+                - np.array([self.ra_offsets[ff], self.dec_offsets[ff], 0.])
+            cube_wcs.wcs.crpix = cube_wcs.wcs.crpix \
+                - np.array([bins[2][0] + 0.5, bins[1][0] + 0.5, 0.])
             # Set the default wavelength range of the white light image and extraction.
             wl_wvrng = datacube.get_whitelight_range(np.max(self.mnmx_wv[ff, :, 0]),
                                                      np.min(self.mnmx_wv[ff, :, 1]),
@@ -1960,16 +2167,16 @@ class SlicerIFUCoAdd3D(CoAdd3D):
                                                     self.all_wave[ff], self.all_slitid[ff], wghts,
                                                     self.all_wcs[ff], self.all_tilts[ff], self.all_slits[ff],
                                                     self.all_align[ff], self.all_dar[ff],
-                                                    self.ra_offsets[ff], self.dec_offsets[ff],
+                                                    0.0, 0.0,
                                                     spec_subpixel=self.spec_subpixel,
                                                     spat_subpixel=self.spat_subpixel,
                                                     slice_subpixel=self.slice_subpixel,
                                                     skip_subpix_weights=self.skip_subpix_weights,
-                                                    correct_dar=self.correct_dar,
+                                                    correct_dar=False,
                                                     spat_flexure=self.all_spat_flexure[ff],
                                                     initial=self.initial_slits)
                 # Prepare the header
-                hdr = self.all_wcs[ff].to_header()
+                hdr = cube_wcs.to_header()
                 if self.fluxcal:
                     hdr['FLUXUNIT'] = (flux_calib.PYPEIT_FLUX_SCALE, "Flux units -- erg/s/cm^2/Angstrom/arcsec^2")
                 else:
@@ -1992,7 +2199,7 @@ class SlicerIFUCoAdd3D(CoAdd3D):
                 ivarcube = utils.inverse(np.square(sigcube))
                 if self.cubepar['save_whitelight']:
                     datacube.make_whitelight(
-                        self.all_wcs[ff], flxcube, ivarcube, np.logical_not(bpmcube),
+                        cube_wcs, flxcube, ivarcube, np.logical_not(bpmcube),
                         wave, self.scidir, outfile, whitelight_range=wl_wvrng, overwrite=self.overwrite)
 
     def compute_pixel_weights(self, show_qa=False):
@@ -2082,13 +2289,16 @@ class SlicerIFUCoAdd3D(CoAdd3D):
 
         # Generate the WCS, and the voxel edges
         cube_wcs, vox_edges, _ = \
-            datacube.create_wcs(self.all_ra, self.all_dec, self.all_wave, self.all_slitid, self._dspat, self._dwv,
+            datacube.create_wcs(self.all_ra, self.all_dec, self.all_wave, self.all_slitid_range,
+                                self._dspat, self._dwv,
                                 ra_offsets=self.ra_offsets, dec_offsets=self.dec_offsets,
                                 ra_min=self.cubepar['ra_min'], ra_max=self.cubepar['ra_max'],
                                 dec_min=self.cubepar['dec_min'], dec_max=self.cubepar['dec_max'],
                                 wave_min=self.cubepar['wave_min'], wave_max=self.cubepar['wave_max'],
                                 reference=self.cubepar['reference_image'], collapse=False, equinox=2000.0,
                                 specname=self.specname)
+
+        self.cube_range, self.voxel_size = datacube.cube_extent(cube_wcs, vox_edges)
 
         wl_wvrng = datacube.get_whitelight_range(np.max(self.mnmx_wv[:, :, 0]),
                                                  np.min(self.mnmx_wv[:, :, 1]),
@@ -2186,7 +2396,7 @@ class SlicerIFUCoAdd3D(CoAdd3D):
             combined_ivar = utils.inverse(var_list_out[0])
             combined_bpm = np.logical_not(combined_gpm)
             combined_outfile = datacube.get_output_filename(
-                self.scidir, "", self.cubepar['output_filename'], True, idx=-1
+                self.scidir, "", self.cubepar['output_filename'], True, idx=0
             )
             log.info(f"Saving combined datacube as: {str(combined_outfile)}")
             final_combined_cube = DataCube(
@@ -2276,6 +2486,158 @@ class SlicerIFUCoAdd3D(CoAdd3D):
         # Do we need to generate individual datacubes or a single combined datacube on a single WCS?
         if self._save_separate or self.combine:
             self.make_datacubes()
+
+        # Finally, let the user know about anything they should be aware of
+        self.report_warnings()
+
+    def report_warnings(self):
+        """
+        Check the datacubes, and print a list of warnings.
+
+        The checks are performed by the spectrograph; see
+        :func:`~pypeit.spectrographs.spectrograph.Spectrograph.warnings_coadd_datacube`.
+
+        Returns
+        -------
+        messages : :obj:`list`
+            The warnings (:obj:`str`).  An empty list if there are none.
+        """
+        data_range = dict(zip(['ra', 'dec', 'wave'], np.reshape(
+            datacube.wcs_bounds(
+                self.all_ra, self.all_dec, self.all_wave, self.all_slitid_range,
+                ra_offsets=self.ra_offsets, dec_offsets=self.dec_offsets
+            ), (3, 2)
+        )))
+        cube_range, voxel_size = dict(self.cube_range), self.voxel_size
+        if 'ra' in cube_range:
+            # Make sure the RA of the datacube and the data are in the same turn
+            turn = 360.0 * np.round((np.mean(data_range['ra']) - np.mean(cube_range['ra'])) / 360.0)
+            cube_range['ra'] = tuple(ra + turn for ra in cube_range['ra'])
+        if len(cube_range) == 0:
+            # There are only datacubes at the native sampling, which include
+            # the full field of view
+            wave_min = self.cubepar['wave_min']
+            cube_range = {
+                'wave': (data_range['wave'][0] if wave_min is None else wave_min,
+                         data_range['wave'][1])
+            }
+            voxel_size = {'wave': np.max(self._specscale)}
+        # The range of arc lines that is common to all frames
+        line_range = [rng for rng in self.line_range if rng is not None]
+        line_range = None if len(line_range) == 0 else (
+            max(rng[0] for rng in line_range), min(rng[1] for rng in line_range)
+        )
+        # The range of the second-order light subtracted from all frames
+        second_order_range = None
+        if len(self.second_order_range) == self.numfiles:
+            second_order_range = (
+                max(rng[0] for rng in self.second_order_range),
+                min(rng[1] for rng in self.second_order_range)
+            )
+        messages = self.spectrograph.warnings_coadd_datacube(
+            self.spectrograph.get_meta_value([self.all_header[0]], 'dispname'), cube_range,
+            data_range, voxel_size, sens_range=self.sens_range if self.fluxcal else None,
+            line_range=line_range, second_order_range=second_order_range
+        )
+        if len(messages) > 0:
+            log.info(f'Datacubes complete.  Please check these {len(messages)} warning(s):')
+        for i, message in enumerate(messages):
+            log.warning(f'({i+1}/{len(messages)}) {message}')
+        return messages
+
+
+SKY_FRAME_IGNORED_BITS = ['MINCOUNTS', 'EXTRACT']
+"""
+The bits of the bad-pixel mask of a dedicated sky frame that are not
+propagated to the science frame (see :func:`sky_frame_bpm`).
+"""
+
+
+def arc_line_range(wavesol):
+    """
+    Find the wavelength range of the arc lines used for the wavelength
+    solutions of a frame.
+
+    Parameters
+    ----------
+    wavesol : :class:`astropy.table.Table`
+        Diagnostics of the wavelength solutions of all slits (see
+        :func:`~pypeit.wavecalib.WaveCalib.wave_diagnostics`).  Can be None.
+
+    Returns
+    -------
+    line_range : :obj:`tuple`
+        The minimum and maximum wavelength, in Angstrom, covered by the arc
+        lines of all slits with a wavelength solution.  None if this is not
+        known.
+    """
+    if wavesol is None or 'IDs_Wave_range' not in wavesol.colnames:
+        return None
+    ranges = np.array([
+        [float(wave) for wave in str(rng).split(' - ')] for rng in wavesol['IDs_Wave_range']
+    ])
+    # The range is zero if there is no wavelength solution
+    ranges = ranges[ranges[:, 1] > ranges[:, 0]]
+    if len(ranges) == 0:
+        return None
+    return np.max(ranges[:, 0]), np.min(ranges[:, 1])
+
+
+def sky_frame_bpm(spec2DObj_sky):
+    """
+    Find the pixels of a dedicated sky frame that cannot be subtracted from a
+    science frame.
+
+    The processed image of the sky frame (``sciimg``) is subtracted from the
+    science frame pixel by pixel, so the pixels where this image is bad (e.g.,
+    cosmic rays, bad pixels, or pixels with an undefined inverse variance) must
+    also be masked in the science frame.  The bits in
+    :data:`SKY_FRAME_IGNORED_BITS` are not propagated: ``MINCOUNTS`` flags the
+    pixels with low counts, which are valid sky measurements (masking them
+    would bias the sky-subtracted science frame wherever the sky is faint),
+    and ``EXTRACT`` refers to the sky model and the extraction of the sky
+    frame, not to its processed image.
+
+    Parameters
+    ----------
+    spec2DObj_sky : :class:`~pypeit.spec2dobj.Spec2DObj`
+        2D PypeIt spectra object of the sky frame.
+
+    Returns
+    -------
+    `numpy.ndarray`_
+        Boolean array, with the same shape as the sky frame, that is True for
+        the pixels that cannot be used.
+    """
+    bpmmask = spec2DObj_sky.bpmmask
+    flags = [bit for bit in bpmmask.bit_keys() if bit not in SKY_FRAME_IGNORED_BITS]
+    return bpmmask.flagged(flag=flags) | np.logical_not(spec2DObj_sky.ivarraw > 0)
+
+
+def sky_subtracted_ivar(ivar, sky_var, sky_scale):
+    """
+    Calculate the inverse variance of a science frame after a dedicated sky
+    frame has been subtracted from it.
+
+    Parameters
+    ----------
+    ivar : `numpy.ndarray`_
+        Inverse variance of the science frame.
+    sky_var : `numpy.ndarray`_
+        Variance of the sky frame, in the units of the science frame (i.e.,
+        scaled to the exposure time of the science frame).
+    sky_scale : `numpy.ndarray`_, :obj:`float`
+        The factor that the sky frame is multiplied by before it is
+        subtracted from the science frame.
+
+    Returns
+    -------
+    `numpy.ndarray`_
+        Inverse variance of the sky-subtracted science frame.  It is zero
+        wherever ``ivar`` is zero.
+    """
+    var = utils.inverse(ivar) + sky_var * sky_scale**2
+    return np.where(ivar > 0, utils.inverse(var), 0.0)
 
 
 def _spat_flexure_range(spat_flexure):

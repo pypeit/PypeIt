@@ -101,16 +101,8 @@ def airmass(ra, dec, obstime, longitude, latitude, elevation, exptime=None):
     location = coordinates.EarthLocation.from_geodetic(
         lon=longitude*units.deg, lat=latitude*units.deg,
         height=elevation*units.m)
-    # Interpret the observation time: MJD float, parseable string, or Time
-    if isinstance(obstime, Time):
-        time = obstime
-    elif isinstance(obstime, (int, float, np.integer, np.floating)):
-        time = Time(obstime, format='mjd')
-    else:
-        time = Time(obstime)
-    # Compute at the midpoint of the exposure, if the exposure time is given
-    if exptime is not None:
-        time = time + (exptime/2.)*units.s
+    # Observation time, at the exposure midpoint if the exposure time is given
+    time = _observation_time(obstime, exptime=exptime)
     # Target coordinate and its altitude/azimuth as seen from the site
     coord = coordinates.SkyCoord(ra*units.deg, dec*units.deg)
     altaz = coord.transform_to(
@@ -120,6 +112,120 @@ def airmass(ra, dec, obstime, longitude, latitude, elevation, exptime=None):
         return np.nan
     # AltAz.secz is the airmass (sec of the zenith distance)
     return float(altaz.secz)
+
+
+def parallactic_angle(ra, dec, obstime, longitude, latitude, elevation, exptime=None):
+    """
+    Compute the parallactic angle of an observation from its pointing, time,
+    and the observatory location, using `astropy`.
+
+    This is intended for instruments whose raw headers do not record the
+    parallactic angle, which is needed, e.g., for the differential atmospheric
+    refraction (DAR) correction of IFU data (see
+    :class:`~pypeit.coadd3d.DARcorrection`).  Spectrographs should normally
+    call it through
+    :func:`~pypeit.spectrographs.spectrograph.Spectrograph.compute_parangle`,
+    which reads the required values from the headers and the telescope
+    parameters.
+
+    The parallactic angle is the position angle of the zenith as seen from
+    the target, measured from North through East.  Atmospheric refraction
+    displaces blue light toward the zenith (i.e., along this angle) relative
+    to red light.  The angle is positive for targets west of the meridian
+    (positive hour angle) and negative for targets east of it.  On the
+    meridian, it is 0 for targets south of the zenith (declination less than
+    the observatory latitude) and :math:`\\pm\\pi` for targets north of it.
+
+    The zenith of the observatory is transformed to the ICRS frame, and the
+    angle is measured relative to ICRS North; i.e., the frame of the (J2000)
+    coordinates that the DAR correction is applied to.  This is equivalent to
+    the usual expression,
+
+    .. math::
+
+        \\tan q = \\frac{\\sin H}{\\tan\\phi\\cos\\delta - \\sin\\delta\\cos H},
+
+    where :math:`H` is the hour angle, :math:`\\delta` is the declination, and
+    :math:`\\phi` is the latitude of the observatory, except that the latter
+    measures the angle relative to North of the equator of date.  The two
+    differ by the precession of the pole since J2000, which is :math:`\\sim
+    0.1` deg in the 2020s at moderate declinations (larger close to the
+    celestial poles).
+
+    Args:
+        ra (:obj:`float`):
+            Target right ascension in decimal degrees (ICRS).
+        dec (:obj:`float`):
+            Target declination in decimal degrees (ICRS).
+        obstime (:obj:`float`, :obj:`str`, or `astropy.time.Time`_):
+            UT of the *start* of the observation.  A :obj:`float` is
+            interpreted as an MJD, a :obj:`str` is parsed by
+            `astropy.time.Time`_ (e.g. an ISOT string), and an
+            `astropy.time.Time`_ is used directly.
+        longitude (:obj:`float`):
+            East longitude of the observatory in decimal degrees.
+        latitude (:obj:`float`):
+            Latitude of the observatory in decimal degrees.
+        elevation (:obj:`float`):
+            Elevation of the observatory in meters.
+        exptime (:obj:`float`, optional):
+            Exposure time in seconds.  If provided, ``obstime`` is taken to
+            be the *start* of the exposure and the parallactic angle is
+            computed at the exposure midpoint (``obstime + exptime/2``).  If
+            None, the parallactic angle is computed at ``obstime``.
+
+    Returns:
+        :obj:`float`: The parallactic angle (North through East) of the
+        observation in radians, in the range :math:`[-\\pi, \\pi)`.  The angle
+        is undefined for a target exactly at the zenith.
+    """
+    # Observatory location on the Earth
+    location = coordinates.EarthLocation.from_geodetic(
+        lon=longitude*units.deg, lat=latitude*units.deg,
+        height=elevation*units.m)
+    # Observation time, at the exposure midpoint if the exposure time is given
+    time = _observation_time(obstime, exptime=exptime)
+    # Target coordinate
+    coord = coordinates.SkyCoord(ra*units.deg, dec*units.deg, frame='icrs')
+    # The zenith of the observatory at this time, in the frame of the target
+    zenith = coordinates.SkyCoord(
+        alt=90*units.deg, az=0*units.deg,
+        frame=coordinates.AltAz(obstime=time, location=location)
+    ).transform_to(coordinates.ICRS())
+    # The parallactic angle is the position angle of the zenith from the target
+    parangle = coord.position_angle(zenith).wrap_at(180*units.deg)
+    return float(parangle.to_value(units.rad))
+
+
+def _observation_time(obstime, exptime=None):
+    """
+    Interpret an observation time, optionally shifted to the exposure
+    midpoint.
+
+    Args:
+        obstime (:obj:`float`, :obj:`str`, or `astropy.time.Time`_):
+            UT of the *start* of the observation.  A :obj:`float` is
+            interpreted as an MJD, a :obj:`str` is parsed by
+            `astropy.time.Time`_ (e.g. an ISOT string), and an
+            `astropy.time.Time`_ is used directly.
+        exptime (:obj:`float`, optional):
+            Exposure time in seconds.  If provided, the returned time is the
+            exposure midpoint (``obstime + exptime/2``).
+
+    Returns:
+        `astropy.time.Time`_: The observation time.
+    """
+    # Interpret the observation time: MJD float, parseable string, or Time
+    if isinstance(obstime, Time):
+        time = obstime
+    elif isinstance(obstime, (int, float, np.integer, np.floating)):
+        time = Time(obstime, format='mjd')
+    else:
+        time = Time(obstime)
+    # Shift to the midpoint of the exposure, if the exposure time is given
+    if exptime is not None:
+        time = time + (exptime/2.)*units.s
+    return time
 
 
 def define_core_meta():

@@ -6,6 +6,7 @@ Module for guiding 1D Wavelength Calibration
 """
 import inspect
 import json
+from multiprocessing.context import assert_spawning
 
 import numpy as np
 from matplotlib import pyplot as plt
@@ -885,7 +886,6 @@ class BuildWaveCalib:
                 autoid.arc_fwhm_qa(self.wv_calib.fwhm_map[slit_idx],
                                    self.slits.slitord_id[slit_idx], self.slits.slitord_txt,
                                    outfile=outfile_fwhm)
-
         # Return
         self.steps.append(inspect.stack()[0][3])
         return self.wv_calib

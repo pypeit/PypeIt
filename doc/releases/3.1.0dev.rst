@@ -209,6 +209,26 @@ Functionality/Performance Improvements and Additions
   threshold are masked (``BADWVCALIB``).  Previously, a ``full_template``
   solution was accepted regardless of its RMS, which is still the default.
   See :ref:`wvcalib-rms-threshold`.
+- Added the ``skip_objfind`` parameter (``[reduce][[findobj]]``), which skips
+  object finding, and the chi-squared statistics saved in the spec2d file, for
+  reductions that skip extraction (e.g., IFU data that are combined into
+  datacubes).
+- Vectorised the construction of the alignment splines used by
+  ``pypeit_coadd_datacube`` (:class:`~pypeit.alignframe.AlignmentSplines`).
+  The results are the same (to within rounding errors), and the splines are
+  built ~40 times faster.
+- Added :func:`~pypeit.utils.interp1d_rows`, which linearly interpolates (and
+  extrapolates) every row of a 2D array at once, giving the same result (to
+  within rounding errors) as applying ``scipy.interpolate.interp1d`` to each
+  row.
+- Added the reusable :func:`~pypeit.core.meta.parallactic_angle` helper and the
+  :func:`~pypeit.spectrographs.spectrograph.Spectrograph.compute_parangle`
+  method, which compute the parallactic angle (North through East, relative to
+  ICRS North) at the exposure midpoint from the pointing, observation time, and
+  observatory location, for instruments whose raw headers do not record it.
+  The matching
+  :func:`~pypeit.spectrographs.spectrograph.Spectrograph.compute_airmass`
+  method computes the airmass at the exposure midpoint.
 
 
 Instrument-specific Updates
@@ -221,6 +241,86 @@ Instrument-specific Updates
   ``[calibrations][[slitedges]] add_missed_orders = True`` by default, so
   orders that are not detected (e.g., the faint bluest orders) are inserted at
   their archived positions.
+- GTC/MAAT: The parallactic angle used for the differential atmospheric
+  refraction correction of the datacubes is now computed at the exposure
+  midpoint, because the OSIRIS headers do not record it (it was previously set
+  to 0).  The airmass is now also computed at the exposure midpoint (the
+  ``AIRMASS`` card is the value at the start of the exposure), except for
+  pointings below the horizon (e.g., calibrations taken with the telescope
+  parked).  The exposure start is taken from ``DATE-OBS``, which matches the
+  shutter opening and the ``LST`` card, rather than ``MJD-OBS``.
+- GTC/MAAT: ``pypeit_setup`` now identifies MAAT frames by their observing
+  mode (``OBSMODE``), and selects the calibrations of each setup:
+
+  - ``arc,tilt``: the most recent arc of each lamp.
+  - ``pixelflat``: the internal lamp flats with the exposure time of the most
+    recent one.
+  - ``illumflat``: the dome flats, selected in the same way.
+  - ``trace``: a single twilight flat, or the dome flats if there are none.
+
+  Biases are typed whatever their mask.  All other frames taken through the
+  MAAT mask, including standard stars and sky frames, are typed ``science``,
+  whatever their exposure time.  Frames taken with other masks or in
+  ``OsirisDark`` mode are not typed.  See :doc:`../spectrographs/gtc_osiris`.
+- GTC/MAAT: The astrometry of the datacubes has been corrected, using on-sky
+  data from May, October and December 2026.  All datacubes should be remade from
+  the spec2d files.  See :ref:`gtc_maat_wcs`.
+
+  - The WCS now includes the position angle of the instrument (the ``IPA``
+    card, or the rotator and parallactic angles if the rotator was held at a
+    fixed angle).  Previously, the position angle was always 0, which is only
+    right for ``IPA = 127.215``.  At any other angle, the datacubes were not
+    aligned with North and East, the differential atmospheric refraction
+    correction was applied along the wrong direction, and frames taken at
+    different angles could not be combined.
+  - The WCS also includes the measured rotation of the slices (1.87 degrees),
+    and the measured distance between the slices is used (0.313 arcsec;
+    previously 0.305 arcsec).  This is also the default spaxel size.
+  - The coordinates are now those of MAAT, instead of the pointing of the
+    telescope, which is about 2 arcmin away.
+  - The refraction correction now uses the airmass and parallactic angle at the
+    midpoint of the exposure, even for existing spec2d files, which contain the
+    airmass at the start of the exposure.
+
+- Keck/KCWI, Keck/KCRM, Gemini/GNIRS IFU and GTC/MAAT: the sensitivity function
+  is now made from the boxcar spectrum of the standard star by default
+  (``[sensfunc] extr = BOX``).  The optimal extraction of a datacube misses the
+  light in the wings of the star (9--25 percent for GTC/MAAT), so the fluxes of
+  the datacubes were too high by the same factor.  The sensitivity functions
+  need to be remade, with a boxcar aperture that contains all of the light of
+  the standard star.  See :ref:`coadd3d_fluxing`.
+- GTC/OSIRIS+ and GTC/MAAT: for the R300B and R1000B grisms, the second-order
+  light is now subtracted from the spectrum of the standard star.  The
+  sensitivity function therefore covers 3400--9400 Angstrom with R300B (was
+  3400--6500 Angstrom), and 3500--7750 Angstrom with R1000B (was 3500--6300
+  Angstrom).  The sensitivity functions need to be remade to flux calibrate the
+  red wavelengths.  The default ``polyorder`` of the sensitivity function of
+  R300B is now 18 (was 13).  See :ref:`gtc_maat_second_order`.
+- GTC/OSIRIS+ and GTC/MAAT: for the R1000R grism, the sensitivity function now
+  stops at 9100 Angstrom.  Larger wavelengths are contaminated by second-order
+  light, which made the flux calibration wrong by a factor of ~2 or more above
+  9500 Angstrom.  They are now masked in flux calibrated datacubes, and have a
+  flux of 0 in flux calibrated spectra.  See :ref:`gtc_maat_second_order`.
+- GTC/MAAT: the second-order light of the science targets can be subtracted from
+  the datacubes, for the R300B and R1000B grisms, with the new
+  ``subtract_second_order`` parameter (in ``[reduce][[cube]]``).  This is off by
+  default, and there is a warning if the data are contaminated.  See
+  :ref:`gtc_maat_second_order`.
+- GTC/OSIRIS+: The parallactic angle is now also computed (at the exposure
+  midpoint) for ``gtc_osiris_plus``.  For both ``gtc_osiris_plus`` and
+  ``gtc_maat``, the ``PARANGLE`` card of a spec2d header is never read; this
+  card is 0 in spec2d files written by earlier versions.  Arcs and flats are
+  now identified by an ``OBJECT`` card that contains ``ArcLamp`` or
+  ``SpectralFlat`` (e.g. ``ICMSpectralFlat``), rather than one that starts with
+  ``ArcLamp`` or equals ``SpectralFlat``.  These frames, and frames whose
+  ``OBJECT`` contains ``Bias``, are not typed as ``science`` or ``standard``.
+- GTC/OSIRIS, GTC/OSIRIS+ and GTC/MAAT: pixels with low counts are no longer
+  masked (``mincounts`` is now -1e10, as for most spectrographs; it was 0).
+  Every processed pixel with a value of zero or less was flagged
+  ``MINCOUNTS`` and excluded, so that, wherever the sky is faint, the noise
+  was only masked on its low side.  This biased the sky model, the extracted
+  spectra and the datacubes of faint sources upwards.  For example, 22% of
+  the pixels of a short MAAT sky frame were masked.
 - Keck/LRIS: the traced slit edges of long-slit observations are now refined
   to the steepest flux gradient (``refine_edges = True``), since the spatial
   flexure of such frames (with one slit edge on each detector) is measured
@@ -268,8 +368,13 @@ Instrument-specific Updates
 Script Changes
 --------------
 
-- placeholder
-
+- ``pypeit_coadd_datacube``: After the datacubes are made, a list of warnings is
+  printed; e.g., if the datacube is larger than the data, or if some wavelengths
+  cannot be flux calibrated or are far beyond the arc lines.  The last message is
+  the total number of warnings.  The checks are in the new
+  ``warnings_coadd_datacube`` method of the spectrographs, which can be
+  overloaded to add checks that are specific to an instrument.  See
+  :ref:`coadd3d_warnings`.
 
 Testing
 -------
@@ -291,6 +396,48 @@ Under-the-hood Improvements
 Bug Fixes
 ---------
 
+- ``pypeit_coadd_datacube``: The ``ra_min``, ``ra_max``, ``dec_min``,
+  ``dec_max``, ``wave_min`` and ``wave_max`` parameters are now used
+  independently.  Previously, a limit was ignored if the other limit of the same
+  coordinate was not set (e.g., ``wave_min`` without ``wave_max``), except for
+  ``wave_min`` in datacubes at the native sampling.
+- ``pypeit_coadd_datacube``: The white-light images used to align the frames and
+  to compute their weights now include the full ``whitelight_range``.
+  Previously, they only included its red half; or a smaller part (or nothing) if
+  both ``wave_min`` and ``wave_max`` were set.  The alignment offsets can change
+  slightly.  The white-light images written to disk are not affected.
+- ``pypeit_coadd_datacube``: Voxels outside the wavelength range of the
+  sensitivity function are now masked, and a warning gives the wavelength range
+  that can be flux calibrated.  Previously, these voxels had a flux of zero but
+  were not masked.  This also affected the white-light images, and the images
+  used to align the datacubes.  See :ref:`coadd3d_fluxing`.
+- ``pypeit_coadd_datacube``: The ``none``, ``image`` and ``default`` keywords
+  can now be used in the ``skysub_frame`` and ``scale_corr`` columns of the
+  ``spec2d`` block of a :ref:`coadd3d_file`, to select the sky subtraction and
+  the relative scale correction of each frame.  Previously, they were treated as
+  file names, which raised an error.
+- ``pypeit_coadd_datacube``: Fixed the datacubes at the native sampling of all
+  ``SlicerIFU`` spectrographs (``save_native = True``); see
+  :ref:`coadd3d_native`.
+
+  - Each row is now one pixel along the slices, as in the WCS.  Previously, the
+    rows were up to ~7% larger than in the WCS.
+  - The alignment offsets are now applied to the WCS instead of the data.
+    Previously, the data were shifted relative to the WCS, and the datacube was
+    empty if the offset was larger than the field of view.
+  - The differential atmospheric refraction is no longer corrected, so that each
+    column only contains the light of one slice.
+  - The wavelength range is now complete if ``wave_min`` is set to a wavelength
+    below the range of the data.
+  - Gemini/GNIRS: the datacubes now contain all slices.  Previously, 11 of the
+    21 slices were missing.
+- ``pypeit_setup``: Frames assigned only the ``standard`` type no longer lose
+  it (and are left untyped) when another frame, assigned both the ``science``
+  and ``standard`` types, is found to be a standard star.  Only the frames
+  assigned both types are now resolved (see
+  :func:`~pypeit.spectrographs.spectrograph.Spectrograph.vet_assigned_ftypes`).
+  For example, short GTC/OSIRIS+ acquisition images of a standard star were
+  left untyped.
 - MMT/Binospec IFU: Fixed the spatial scale of the fiber positions, which was 3
   times too large.  This changes the dimensions and WCS of all Binospec IFU
   datacubes, the fiber coordinates used by ``pypeit_binospec_ifu_extract``, and
@@ -397,6 +544,15 @@ Bug Fixes
   using the spatial flexure and wavelength image of the pixel flat, so it no
   longer depends on which science frame first used the Flat calibration file.
   See :ref:`coadd3d_spatflex`.
+- ``pypeit_coadd_datacube``: when a dedicated sky frame (``skysub_frame``) is
+  subtracted from a science frame, the variance of the sky frame is now added
+  to the variance of the science frame, and the bad pixels of the sky frame
+  (e.g., its cosmic rays) are now masked.  Before, the error cubes only
+  included the noise of the science frame, so they were too small (by up to a
+  factor of :math:`\sqrt{2}` where the sky dominates the noise), and the
+  cosmic rays of the sky frame were left in the datacube.  Pixels flagged
+  ``MINCOUNTS`` or ``EXTRACT`` in the sky frame are not masked (see
+  :func:`~pypeit.coadd3d.sky_frame_bpm`).
 - The spatial flexure is now measured relative to the unpadded traced slit
   edges.  For spectrographs that pad the slit edges (the ``pad`` parameter of
   :ref:`edgetracepar`; e.g., APF/Levy and ARC/ARCES), the cross-correlation

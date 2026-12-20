@@ -170,3 +170,22 @@ def test_log_overwrite():
     # Close the log so that we can delete the file
     log.close_file()
     lf.unlink()
+
+
+def test_count_warnings():
+    """The warnings are counted at all logging levels, and only the warnings."""
+    logst = io.StringIO()
+    log.init(level=logging.ERROR, stream=logst)
+    assert log.n_warnings == 0, 'There should be no warnings after the logger is initialized'
+    log.info('test')
+    log.warning('test')
+    log.error('test')
+    assert log.n_warnings == 1, 'Only the warning should be counted'
+    # NOTE: pytest captures the calls to warnings.warn, so use the logger of the warnings package
+    logging.getLogger('py.warnings').warning('test')
+    assert log.n_warnings == 2, 'The warnings of other packages should also be counted'
+    assert 'WARNING' not in logst.getvalue(), 'Warnings should not be printed at this level'
+    log.init(level=logging.INFO, stream=logst)
+    assert log.n_warnings == 0, 'The count should be reset when the logger is initialized'
+    log.warning('test')
+    assert log.n_warnings == 1, 'Warnings should be counted once'

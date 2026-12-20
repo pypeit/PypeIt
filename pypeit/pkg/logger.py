@@ -157,6 +157,32 @@ class FileFormatter(logging.Formatter):
         logging.Formatter.__init__(self, fmt, datefmt='%Y-%m-%d %H:%M:%S')
 
 
+class WarningCounter(logging.Handler):
+    """
+    Handler that counts the warnings that are logged.
+
+    Attributes
+    ----------
+    count : :obj:`int`
+        Number of warnings
+    """
+    def __init__(self):
+        super().__init__(level=logging.WARNING)
+        self.count = 0
+
+    def emit(self, record):
+        """
+        Count the record if it is a warning (and not an error).
+
+        Parameters
+        ----------
+        record : :class:`logging.LogRecord`
+            The logged record
+        """
+        if record.levelno == logging.WARNING:
+            self.count += 1
+
+
 class PypeItLogger(logging.Logger):
     """
     Custom logging system for pypeit.
@@ -164,6 +190,7 @@ class PypeItLogger(logging.Logger):
     This borrows heavily from implementations in astropy and sdsstools.
     """
     _excepthook_orig = None
+    _warning_counter = None
 
     def init(self,
         level: int = logging.INFO,
@@ -228,6 +255,10 @@ class PypeItLogger(logging.Logger):
         self.sh.setLevel(level)
         self.addHandler(self.sh)
 
+        # Count the warnings issued from now on
+        self._warning_counter = WarningCounter()
+        self.addHandler(self._warning_counter)
+
         # Get the file handler
         if log_file is None:
             self.fh = None
@@ -255,6 +286,16 @@ class PypeItLogger(logging.Logger):
 
             if self.fh is not None:
                 self.warnings_logger.addHandler(self.fh)
+
+            self.warnings_logger.addHandler(self._warning_counter)
+
+    @property
+    def n_warnings(self):
+        """
+        The number of warnings issued since the logger was initialized,
+        including those that are not printed because of the logging level.
+        """
+        return 0 if self._warning_counter is None else self._warning_counter.count
 
     def _excepthook(self, etype, value, trace):
         """

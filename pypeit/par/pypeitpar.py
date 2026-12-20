@@ -1738,7 +1738,7 @@ class CubePar(ParSet):
                  spatial_delta=None, wave_delta=None, astrometric=None, scale_corr=None,
                  skysub_frame=None, spat_flexure_tol=None, spec_subpixel=None, spat_subpixel=None,
                  slice_subpixel=None, correct_dar=None, weights_init_obj_pos=None,
-                 sn_smooth_npix=None):
+                 sn_smooth_npix=None, subtract_second_order=None):
 
         # Grab the parameter names and values from the function
         # arguments
@@ -1791,8 +1791,15 @@ class CubePar(ParSet):
 
         defaults['save_native'] = False
         dtypes['save_native'] = [bool]
-        descr['save_native'] = ('If set to True, PypeIt will write spec3d datacube files for each of the '
-                                'input spec2d files, at the native sampling of the instrument.')
+        descr['save_native'] = (
+            'If set to True, PypeIt will write spec3d datacube files for each of the '
+            'input spec2d files, at the native sampling of the instrument. These '
+            'datacubes contain the data of the spec2d files without further '
+            'spatial processing: each column is one slice, and each row is one '
+            'pixel along the slices. The differential atmospheric refraction is '
+            'not corrected (see ``correct_dar``), and any alignment offsets are '
+            'applied to the WCS.'
+        )
 
         defaults['save_separate'] = False
         dtypes['save_separate'] = [bool]
@@ -1960,7 +1967,22 @@ class CubePar(ParSet):
 
         defaults['correct_dar'] = True
         dtypes['correct_dar'] = bool
-        descr['correct_dar'] = 'If True, the data will be corrected for differential atmospheric refraction (DAR).'
+        descr['correct_dar'] = (
+            'If True, the data will be corrected for differential atmospheric refraction '
+            '(DAR). This does not apply to the datacubes at the native sampling '
+            '(``save_native``).'
+        )
+
+        defaults['subtract_second_order'] = False
+        dtypes['subtract_second_order'] = bool
+        descr['subtract_second_order'] = (
+            'If True, the second-order light is subtracted from the data.  This light comes from '
+            'the target at shorter wavelengths, and is predicted from the same frame, so it can '
+            'only be subtracted where these shorter wavelengths are in the data.  Currently, this '
+            'is only available for GTC/MAAT, with the R300B and R1000B grisms.  If you use this '
+            'option for the science frames, the sensitivity function must also account for the '
+            'second-order light, which is done automatically by ``pypeit_sensfunc``.'
+        )
 
         defaults['skysub_frame'] = 'image'
         dtypes['skysub_frame'] = str
@@ -2029,7 +2051,8 @@ class CubePar(ParSet):
                    'ra_min', 'ra_max', 'dec_min', 'dec_max',
                    'wave_min', 'wave_max', 'spatial_delta', 'wave_delta', 'weight_method', 'alignment_method', 'combine',
                    'astrometric', 'scale_corr', 'skysub_frame', 'spat_flexure_tol',
-                   'whitelight_range', 'correct_dar', 'weights_init_obj_pos', 'sn_smooth_npix']
+                   'whitelight_range', 'correct_dar', 'weights_init_obj_pos', 'sn_smooth_npix',
+                   'subtract_second_order']
 
         badkeys = np.array([pk not in parkeys for pk in k])
         if np.any(badkeys):
@@ -2269,11 +2292,15 @@ class FluxCalibratePar(ParSet):
 
         defaults['extrap_sens'] = False
         dtypes['extrap_sens'] = bool
-        descr['extrap_sens'] = "If False (default), the code will crash if one tries to use " \
-                               "sensfunc at wavelengths outside its defined domain. By changing the " \
-                               "par['sensfunc']['extrap_blu'] and par['sensfunc']['extrap_red'] this domain " \
-                               "can be extended. If True the code will blindly extrapolate."
-
+        descr['extrap_sens'] = (
+            "If False (default), the code will crash if one tries to use sensfunc at wavelengths "
+            "outside its defined domain. By changing the par['sensfunc']['extrap_blu'] and "
+            "par['sensfunc']['extrap_red'] this domain can be extended: the sensitivity function "
+            "is extrapolated when it is made. If True, the code will not crash, but the data "
+            "outside this domain are not flux calibrated (there is no further extrapolation): "
+            "the flux and inverse variance of spectra are set to zero, and the voxels of "
+            "datacubes are masked."
+        )
 
         defaults['extinct_correct'] = None
         dtypes['extinct_correct'] = bool

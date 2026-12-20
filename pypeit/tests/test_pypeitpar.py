@@ -374,6 +374,22 @@ def test_spat_flexure_minfrac():
     pypeitpar.ProcessImagesPar(use_overscan=False, spat_flexure_minfrac=0)
 
 
+def test_sensfunc_extraction():
+    # The sensitivity functions are made from the boxcar extraction for the
+    # SlicerIFU spectrographs
+    from pypeit.spectrographs.util import available_spectrographs, load_spectrograph
+    specs = [load_spectrograph(name) for name in available_spectrographs]
+    slicers = [spec for spec in specs if spec.pypeline == 'SlicerIFU']
+    assert len(slicers) >= 4, 'expected at least KCWI, KCRM, GNIRS and MAAT'
+    for spec in slicers:
+        assert spec.default_pypeit_par()['sensfunc']['extr'] == 'BOX', \
+            f'{spec.name} should use the boxcar extraction for its sensitivity function'
+    # The parent spectrographs of the IFUs must not change
+    for name in ['gtc_osiris_plus', 'gemini_gnirs_echelle']:
+        assert load_spectrograph(name).default_pypeit_par()['sensfunc']['extr'] == 'OPT', \
+            f'{name} should use the optimal extraction for its sensitivity function'
+
+
 def test_edge_spat_flexure_frames():
     # The slit edges are refined by default for the SlicerIFU spectrographs
     # only, and the frames with an edge-based spatial flexure method are found

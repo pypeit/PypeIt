@@ -1961,6 +1961,100 @@ class Spectrograph:
         # Return
         return retvalue
 
+    def compute_parangle(self, headarr, obstime=None):
+        """
+        Compute the parallactic angle at the midpoint of an exposure.
+
+        This is intended for spectrographs whose raw headers do not record
+        the parallactic angle; e.g., it can be called by the
+        :func:`~pypeit.spectrographs.spectrograph.Spectrograph.compound_meta`
+        method of any derived class to construct the ``parangle`` metadata.
+        The pointing (``ra``, ``dec``), exposure start (``mjd``), and exposure
+        time (``exptime``) are read from the headers using
+        :func:`~pypeit.spectrographs.spectrograph.Spectrograph.get_meta_value`,
+        and the observatory location is taken from ``telescope``.  See
+        :func:`~pypeit.core.meta.parallactic_angle` for the definition of the
+        angle.
+
+        Args:
+            headarr (:obj:`list`):
+                List of `astropy.io.fits.Header`_ objects for the raw frame.
+            obstime (:obj:`float`, :obj:`str`, or `astropy.time.Time`_, optional):
+                UT of the *start* of the exposure, used instead of the
+                ``mjd`` metadata; e.g., when another header card gives a more
+                accurate start time.  A :obj:`float` is interpreted as an MJD,
+                a :obj:`str` is parsed by `astropy.time.Time`_ (e.g. an ISOT
+                string), and an `astropy.time.Time`_ is used directly.  If
+                None, the ``mjd`` metadata is used.
+
+        Returns:
+            :obj:`float`: The parallactic angle (North through East) at the
+            midpoint of the exposure in radians, in the range
+            :math:`[-\\pi, \\pi)`.
+        """
+        ra, dec, obstime, exptime = self._exposure_pointing(headarr, obstime=obstime)
+        return meta.parallactic_angle(ra, dec, obstime, self.telescope['longitude'],
+                                      self.telescope['latitude'],
+                                      self.telescope['elevation'], exptime=exptime)
+
+    def compute_airmass(self, headarr, obstime=None):
+        """
+        Compute the airmass at the midpoint of an exposure.
+
+        This is intended for spectrographs whose raw headers do not record
+        the airmass, or record it only at the start of the exposure; e.g., it
+        can be called by the
+        :func:`~pypeit.spectrographs.spectrograph.Spectrograph.compound_meta`
+        method of any derived class to construct the ``airmass`` metadata.
+        The headers are read and the observatory location is set as for
+        :func:`~pypeit.spectrographs.spectrograph.Spectrograph.compute_parangle`.
+        See :func:`~pypeit.core.meta.airmass`.
+
+        Args:
+            headarr (:obj:`list`):
+                List of `astropy.io.fits.Header`_ objects for the raw frame.
+            obstime (:obj:`float`, :obj:`str`, or `astropy.time.Time`_, optional):
+                UT of the *start* of the exposure, used instead of the
+                ``mjd`` metadata; see
+                :func:`~pypeit.spectrographs.spectrograph.Spectrograph.compute_parangle`.
+
+        Returns:
+            :obj:`float`: The airmass at the midpoint of the exposure, or
+            `numpy.nan` if the pointing is below the horizon.
+        """
+        ra, dec, obstime, exptime = self._exposure_pointing(headarr, obstime=obstime)
+        return meta.airmass(ra, dec, obstime, self.telescope['longitude'],
+                            self.telescope['latitude'], self.telescope['elevation'],
+                            exptime=exptime)
+
+    def _exposure_pointing(self, headarr, obstime=None):
+        """
+        Read the pointing, start time, and exposure time of a raw frame.
+
+        Used by
+        :func:`~pypeit.spectrographs.spectrograph.Spectrograph.compute_parangle`
+        and
+        :func:`~pypeit.spectrographs.spectrograph.Spectrograph.compute_airmass`.
+
+        Args:
+            headarr (:obj:`list`):
+                List of `astropy.io.fits.Header`_ objects for the raw frame.
+            obstime (:obj:`float`, :obj:`str`, or `astropy.time.Time`_, optional):
+                UT of the start of the exposure.  If None, the ``mjd``
+                metadata is used.
+
+        Returns:
+            :obj:`tuple`: The RA and Dec (decimal degrees), the start of the
+            exposure, and the exposure time (s).
+        """
+        self._check_telescope()
+        ra = self.get_meta_value(headarr, 'ra', required=True)
+        dec = self.get_meta_value(headarr, 'dec', required=True)
+        exptime = self.get_meta_value(headarr, 'exptime', required=True)
+        if obstime is None:
+            obstime = self.get_meta_value(headarr, 'mjd', required=True)
+        return ra, dec, obstime, exptime
+
     def get_wcs(self, hdr, slits, platescale, wave0, dwv, spatial_scale=None):
         """
         Construct/Read a World-Coordinate System for a frame.
@@ -1993,17 +2087,41 @@ class Spectrograph:
         log.warning("No WCS setup for spectrograph: {0:s}".format(self.name))
         return None
 
+    @staticmethod
+    def slice_pixel_bins(minmax):
+        """
+        Calculate the edges of the bins along the slices of a datacube at the
+        native sampling of the spectrograph.
+
+        Every bin is one pixel wide, and it is centered on an integer pixel
+        coordinate, so that the bins match the pixels of the WCS of the frame.
+
+        Parameters
+        ----------
+        minmax : :class:`numpy.ndarray`
+            The minimum and maximum pixel coordinate along each slice; see
+            :func:`get_datacube_bins`.  The shape is (nslits, 2).
+
+        Returns
+        -------
+        bins : :class:`numpy.ndarray`
+            The bin edges.  They cover the full extent of all pixels.
+        """
+        first, last = np.floor(np.min(minmax[:,0])), np.ceil(np.max(minmax[:,1]))
+        return np.arange(first, last + 2) - 0.5
+
     def get_datacube_bins(self, slitlength, minmax, num_wave):
         r"""
         Calculate the bin edges to be used when making a datacube.
 
         Args:
             slitlength (:obj:`int`):
-                Length of the slit in pixels
+                Length of the slit in pixels.  Not used: the number of bins
+                along the slices is set by ``minmax``.
             minmax (`numpy.ndarray`_):
                 An array with the minimum and maximum pixel locations on each
-                slit relative to the reference location (usually the centre
-                of the slit). Shape must be :math:`(N_{\rm slits},2)`, and is
+                slit, in the spatial pixel coordinates of the WCS of the
+                frame. Shape must be :math:`(N_{\rm slits},2)`, and is
                 typically the array returned by
                 :func:`~pypeit.slittrace.SlitTraceSet.get_radec_image`.
             num_wave (:obj:`int`):
@@ -2232,16 +2350,13 @@ class Spectrograph:
                         standard.get_archive_standard(ra, dec, tol=10., check=True)
                     )
 
+            # Of the frames assigned both types, turn off the science flag for those that are
+            # found to be standard stars, and the standard flag for the others.  Frames assigned
+            # only one of the two types are left unchanged.
             foundstd = indx & is_std
-            # turn off the science flag for frames that are found to be standard stars and
-            # turn off the standard flag for frames that are not
-            if np.any(foundstd):
-                type_bits[foundstd] = fitstbl.type_bitmask.turn_off(type_bits[foundstd], flag='science')
-                type_bits[np.logical_not(foundstd)] = \
-                    fitstbl.type_bitmask.turn_off(type_bits[np.logical_not(foundstd)], flag='standard')
-            else:
-                # if no standard stars are found, turn off the standard flag for all frames
-                type_bits[indx] = fitstbl.type_bitmask.turn_off(type_bits[indx], flag='standard')
+            notstd = indx & np.logical_not(is_std)
+            type_bits[foundstd] = fitstbl.type_bitmask.turn_off(type_bits[foundstd], flag='science')
+            type_bits[notstd] = fitstbl.type_bitmask.turn_off(type_bits[notstd], flag='standard')
 
         return type_bits
 
@@ -2559,6 +2674,175 @@ class Spectrograph:
                 log10_blaze_function_out = log10_blaze_function_out * trim_gpm
 
         return wave_out, counts_out, counts_ivar_out, gpm_out, log10_blaze_function_out
+
+    def second_order_onset(self, dispname):
+        """
+        The wavelength above which the first-order spectrum can be contaminated
+        by second-order light.
+
+        Overload this method for the spectrographs that are known to have
+        second-order light.
+
+        Parameters
+        ----------
+        dispname : :obj:`str`
+            Name of the disperser
+
+        Returns
+        -------
+        onset : :obj:`float`
+            Wavelength in Angstrom, or None if no second-order light is known
+            for this disperser.
+        """
+        return None
+
+    def second_order_ratio(self, dispname, wave):
+        """
+        The second-order light of a disperser, relative to its first-order
+        light.
+
+        Overload this method for the dispersers whose second-order light has
+        been measured.  This is needed to subtract the second-order light from
+        datacubes; see :func:`~pypeit.core.datacube.second_order_light`.
+
+        Parameters
+        ----------
+        dispname : :obj:`str`
+            Name of the disperser
+        wave : :obj:`float`, :obj:`numpy.ndarray`
+            First-order wavelengths in Angstrom
+
+        Returns
+        -------
+        wave2 : :obj:`float`, :obj:`numpy.ndarray`
+            Wavelength of the second-order light that falls on each first-order
+            wavelength.  None if this has not been measured.
+        ratio : :obj:`float`, :obj:`numpy.ndarray`
+            The second-order counts per Angstrom at ``wave``, divided by the
+            first-order counts per Angstrom at ``wave2``.  None if this has not
+            been measured.
+        """
+        return None, None
+
+    def warnings_coadd_datacube(
+        self, dispname, cube_range, data_range, voxel_size, sens_range=None, line_range=None,
+        second_order_range=None
+    ):
+        """
+        Check the datacubes made by ``pypeit_coadd_datacube``, and list
+        anything that the user should be aware of.
+
+        The checks performed here are common to all spectrographs: the range of
+        the datacube is compared to the range of the data, of the sensitivity
+        function, and of the arc lines used for the wavelength solution.
+        Overload this method to add checks that are specific to a spectrograph.
+
+        Parameters
+        ----------
+        dispname : :obj:`str`
+            Name of the disperser
+        cube_range : :obj:`dict`
+            The minimum and maximum of the ``wave`` (Angstrom), ``ra`` and
+            ``dec`` (degrees) of the datacube.  Any of these can be missing;
+            e.g., datacubes at the native sampling always include the full
+            field of view.
+        data_range : :obj:`dict`
+            The same as ``cube_range``, for all of the data.
+        voxel_size : :obj:`dict`
+            The size of the voxels in each dimension, with the same keys and
+            units as ``cube_range``.
+        sens_range : :obj:`dict`, optional
+            The minimum and maximum wavelength (Angstrom) of each sensitivity
+            function; the keys are the names of the files.  If None, the
+            datacubes are not flux calibrated.
+        line_range : :obj:`tuple`, optional
+            The minimum and maximum wavelength (Angstrom) of the arc lines used
+            for the wavelength solution.  If None, this is not known.
+        second_order_range : :obj:`tuple`, optional
+            The minimum and maximum wavelength (Angstrom) at which the
+            second-order light has been subtracted from the datacube.  If None,
+            it has not been subtracted.
+
+        Returns
+        -------
+        messages : :obj:`list`
+            The warnings (:obj:`str`).  An empty list if there are none.
+        """
+        messages = []
+
+        # Field of view
+        for key, name in [('ra', 'RA'), ('dec', 'Dec')]:
+            if key not in cube_range:
+                continue
+            (cube_min, cube_max), (data_min, data_max) = cube_range[key], data_range[key]
+            tol = 2 * voxel_size[key]
+            # Convert to arcsec on the sky
+            scale = 3600.0
+            if key == 'ra':
+                scale *= np.cos(np.radians(np.mean(data_range['dec'])))
+            beyond = max(data_min - cube_min, cube_max - data_max)
+            if beyond > tol:
+                messages += [
+                    f'The {name} range of the datacube ({cube_min:.6f} to {cube_max:.6f} deg) is '
+                    f'larger than that of the data ({data_min:.6f} to {data_max:.6f} deg), by up '
+                    f'to {beyond * scale:.1f} arcsec.  The voxels without data are masked.'
+                ]
+            missing = max(cube_min - data_min, data_max - cube_max)
+            if missing > tol:
+                messages += [
+                    f'The {name} range of the datacube ({cube_min:.6f} to {cube_max:.6f} deg) is '
+                    f'smaller than that of the data ({data_min:.6f} to {data_max:.6f} deg).  Up '
+                    f'to {missing * scale:.1f} arcsec of the data are not in the datacube.'
+                ]
+
+        if 'wave' not in cube_range:
+            return messages
+
+        # Wavelengths without data
+        (cube_min, cube_max), (data_min, data_max) = cube_range['wave'], data_range['wave']
+        if max(data_min - cube_min, cube_max - data_max) > 0.05 * (data_max - data_min):
+            messages += [
+                f'The wavelength range of the datacube ({cube_min:.1f}-{cube_max:.1f} Angstrom) '
+                f'is larger than that of the data ({data_min:.1f}-{data_max:.1f} Angstrom).  The '
+                'voxels without data are masked.'
+            ]
+
+        wave_min, wave_max = max(cube_min, data_min), min(cube_max, data_max)
+        if wave_min >= wave_max:
+            # There are no data in the datacube
+            return messages
+
+        # Wavelengths that cannot be flux calibrated
+        if sens_range is not None:
+            tol = 2 * voxel_size['wave']
+            for name, (sens_min, sens_max) in sens_range.items():
+                if sens_min <= wave_min + tol and sens_max >= wave_max - tol:
+                    continue
+                used = max(min(sens_max, wave_max) - max(sens_min, wave_min), 0.0)
+                messages += [
+                    f'Only {sens_min:.1f}-{sens_max:.1f} Angstrom can be flux calibrated with the '
+                    f'sensitivity function {name}, but the datacube covers {wave_min:.1f}-'
+                    f'{wave_max:.1f} Angstrom.  The other voxels '
+                    f'({100 * (1 - used / (wave_max - wave_min)):.0f}% of the wavelength range) '
+                    'are MASKED.'
+                ]
+            wave_min = max(wave_min, min(rng[0] for rng in sens_range.values()))
+            wave_max = min(wave_max, max(rng[1] for rng in sens_range.values()))
+
+        # Wavelengths far beyond the arc lines (ignoring the masked voxels): more
+        # than 20% of the range of these lines.  Most datacubes extend a little
+        # beyond the arc lines, which is not a concern.
+        if line_range is not None:
+            line_min, line_max = line_range
+            if max(line_min - wave_min, wave_max - line_max) > 0.2 * (line_max - line_min):
+                messages += [
+                    'The wavelength solution is based on arc lines between '
+                    f'{line_min:.1f} and {line_max:.1f} Angstrom, but the datacube covers '
+                    f'{wave_min:.1f}-{wave_max:.1f} Angstrom.  The wavelengths far beyond the arc '
+                    'lines are extrapolated, and may not be reliable.'
+                ]
+
+        return messages
 
     def calc_pattern_freq(self, frame, rawdatasec_img, oscansec_img, hdu):
         """

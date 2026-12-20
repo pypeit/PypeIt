@@ -1693,7 +1693,8 @@ def make_good_skymask(slitimg, tilts):
     return gpm
 
 
-def get_output_filename(output_dir, fil, par_outfile, combine, native=False, idx=1):
+def get_output_filename(output_dir, fil, par_outfile, combine,
+                        native=False, idx=None):
     """
     Get the output filename of a datacube, given the input
 
@@ -1711,7 +1712,8 @@ def get_output_filename(output_dir, fil, par_outfile, combine, native=False, idx
         If the cube is saved at the native sampling of the spectrograph,
         add 'native' to the filename to indicate this.
     idx : int, optional
-        Index of filename to be saved. Required if combine=False.
+        Index of filename to be saved when combine=False. If idx is None and combine=False,
+        no index is added to the filename (this function then assumes that there is only one file).
 
     Returns
     -------
@@ -1729,8 +1731,9 @@ def get_output_filename(output_dir, fil, par_outfile, combine, native=False, idx
         return par_outfile if '.fits' in par_outfile else f'{par_outfile}.fits'
     if par_outfile == '':
         return fil.replace('spec2d_', f'spec3d{native_txt}_')
-    # Finally, if nothing else, use the output filename as a prefix, and a numerical suffix
-    return os.path.join(output_dir, os.path.splitext(par_outfile)[0] + f'{native_txt}_{idx:03}.fits')
+    # Finally, if nothing else, use the output filename as a prefix, and a numerical suffix if idx is provided
+    idx_txt = f'_{idx:03}' if idx is not None else ''
+    return os.path.join(output_dir, os.path.splitext(par_outfile)[0] + f'{native_txt}{idx_txt}.fits')
 
 
 def get_output_whitelight_filename(output_dir, outfile):
@@ -2179,7 +2182,9 @@ def wcs_bounds(raImg, decImg, waveImg, slitid_img_gpm, ra_offsets=None, dec_offs
                ra_min=None, ra_max=None, dec_min=None, dec_max=None, wave_min=None, wave_max=None):
     """
     Calculate the bounds of the WCS and the expected edges of the voxels, based
-    on user-specified parameters or the extremities of the data. 
+    on user-specified parameters or the extremities of the data.  Each limit is
+    treated separately: those that are not specified by the user (None) are set
+    by the data.
 
     Parameters
     ----------
@@ -2236,41 +2241,32 @@ def wcs_bounds(raImg, decImg, waveImg, slitid_img_gpm, ra_offsets=None, dec_offs
     # Check the inputs
     _raImg, _decImg, _waveImg, _slitid_img_gpm, _ra_offsets, _dec_offsets = \
         check_inputs([raImg, decImg, waveImg, slitid_img_gpm, ra_offsets, dec_offsets])
-    numframes = len(_raImg)
-
-    # Loop over the frames and get the bounds - start by setting the default values
-    _ra_min, _ra_max = ra_min, ra_max
-    _dec_min, _dec_max = dec_min, dec_max
-    _wave_min, _wave_max = wave_min, wave_max
-    for fr in range(numframes):
-        # Only do calculations if the min/max inputs are not specified
-        # Get the RA, Dec, and wavelength of the pixels on the slit
-        if ra_min is None or ra_max is None:
-            this_ra = _raImg[fr][_slitid_img_gpm[fr] > 0]
-            tmp_min = np.min(this_ra) - _ra_offsets[fr]
-            tmp_max = np.max(this_ra) - _ra_offsets[fr]
-            if fr == 0 or tmp_min < _ra_min:
-                _ra_min = tmp_min
-            if fr == 0 or tmp_max > _ra_max:
-                _ra_max = tmp_max
-        if dec_min is None or dec_max is None:
-            this_dec = _decImg[fr][_slitid_img_gpm[fr] > 0]
-            tmp_min = np.min(this_dec) - _dec_offsets[fr]
-            tmp_max = np.max(this_dec) - _dec_offsets[fr]
-            if fr == 0 or tmp_min < _dec_min:
-                _dec_min = tmp_min
-            if fr == 0 or tmp_max > _dec_max:
-                _dec_max = tmp_max
-        if wave_min is None or wave_max is None:
-            this_wave = _waveImg[fr][_slitid_img_gpm[fr] > 0]
-            tmp_min = np.min(this_wave)
-            tmp_max = np.max(this_wave)
-            if fr == 0 or tmp_min < _wave_min:
-                _wave_min = tmp_min
-            if fr == 0 or tmp_max > _wave_max:
-                _wave_max = tmp_max
-    # Return the bounds
-    return _ra_min, _ra_max, _dec_min, _dec_max, _wave_min, _wave_max
+    # Each limit that is not set by the user is set by the pixels on the slits
+    bounds = []
+    for name, imgs, offsets, user_min, user_max in [
+        ('RA', _raImg, _ra_offsets, ra_min, ra_max),
+        ('Dec', _decImg, _dec_offsets, dec_min, dec_max),
+        ('wavelength', _waveImg, [0.0]*len(_waveImg), wave_min, wave_max)
+    ]:
+        this_min, this_max = user_min, user_max
+        if user_min is None:
+            this_min = min(
+                np.min(img[gpm > 0]) - offset
+                for img, gpm, offset in zip(imgs, _slitid_img_gpm, offsets)
+            )
+        if user_max is None:
+            this_max = max(
+                np.max(img[gpm > 0]) - offset
+                for img, gpm, offset in zip(imgs, _slitid_img_gpm, offsets)
+            )
+        if this_min >= this_max:
+            raise PypeItError(
+                f'The minimum {name} of the datacube ({this_min}) must be less than the maximum '
+                f'({this_max}).  Check the limits set by the user, and that they include some of '
+                'the data (and of the white light range, if the frames are aligned or weighted).'
+            )
+        bounds += [this_min, this_max]
+    return tuple(bounds)
 
 
 def create_wcs(raImg, decImg, waveImg, slitid_img_gpm, dspat, dwave,
@@ -2352,12 +2348,17 @@ def create_wcs(raImg, decImg, waveImg, slitid_img_gpm, dspat, dwave,
     numwav = int(np.ceil((_wave_max - _wave_min) / dwave))
 
     # If a white light WCS is being generated, make sure there's only 1 wavelength bin
+    wave0 = _wave_min
     if collapse:
         dwave = _wave_max - _wave_min
         numwav = 1
+        # The WCS puts the center of the first bin at wave0 + dwave (see
+        # generate_WCS).  Center the bin on the wavelength range; otherwise,
+        # half of the range is not included in the white light image.
+        wave0 = _wave_min - 0.5*dwave
 
     # Generate a master WCS to register all frames
-    coord_min = [_ra_min, _dec_min, _wave_min]
+    coord_min = [_ra_min, _dec_min, wave0]
     coord_dlt = [-dspat, dspat, dwave]
 
     # If a reference image is being used and a white light image is requested (collapse=True) update the celestial parts
@@ -2393,6 +2394,42 @@ def create_wcs(raImg, decImg, waveImg, slitid_img_gpm, dspat, dwave,
     spec_bins = np.arange(1 + numwav) - 0.5
     voxedges = (spec_bins, ybins, xbins)
     return cubewcs, voxedges, reference_image
+
+
+def cube_extent(cubewcs, voxedges):
+    """
+    Get the range of coordinates covered by a datacube.
+
+    Parameters
+    ----------
+    cubewcs : :class:`astropy.wcs.WCS`
+        WCS of the datacube; see :func:`create_wcs`
+    voxedges : :obj:`tuple`
+        Edges of the voxels in each dimension (wavelength, Dec, RA); see
+        :func:`create_wcs`
+
+    Returns
+    -------
+    cube_range : :obj:`dict`
+        The minimum and maximum ``ra`` and ``dec`` (degrees) and ``wave``
+        (Angstrom) of the datacube.
+    voxel_size : :obj:`dict`
+        The size of the voxels, with the same keys and units.
+    """
+    # Coordinates of the corners
+    spec_bins, ybins, xbins = voxedges
+    corners = np.array([
+        [x, y, z] for x in xbins[[0, -1]] for y in ybins[[0, -1]] for z in spec_bins[[0, -1]]
+    ])
+    world = cubewcs.wcs_pix2world(corners, 0)
+    world[:, 2] *= (1.0 * cubewcs.spectral.wcs.cunit[0]).to(units.Angstrom).value
+    # The field of view can include RA=0
+    world[:, 0] = world[0, 0] + (world[:, 0] - world[0, 0] + 180.0) % 360.0 - 180.0
+    cube_range, voxel_size = {}, {}
+    for i, (key, bins) in enumerate([('ra', xbins), ('dec', ybins), ('wave', spec_bins)]):
+        cube_range[key] = (np.min(world[:, i]), np.max(world[:, i]))
+        voxel_size[key] = (cube_range[key][1] - cube_range[key][0]) / (bins.size - 1)
+    return cube_range, voxel_size
 
 
 def generate_WCS(crval, cdelt, numra, equinox=2000.0, name="PYP_SPEC"):
@@ -2857,6 +2894,132 @@ def spat_flexure_per_frame(spat_flexure, numframes):
     return [spat_flexure] * numframes
 
 
+def second_order_light(
+    image, var, gpm, wave, dwave, slitid_img, left, right, spat_id, wave2, ratio
+):
+    """
+    Predict the second-order light in an image of the slices.
+
+    Light with the wavelength ``wave2`` is also diffracted in second order,
+    where it falls on the first-order light of a larger wavelength, at the same
+    position along the same slice.  It is therefore predicted, pixel by pixel,
+    from the first-order light at ``wave2`` in the same image.  This does not
+    depend on the shape of the target or on the atmospheric refraction.
+
+    The image is evaluated at the position of ``wave2`` by a linear
+    interpolation of the (up to) four adjacent good pixels.
+
+    Parameters
+    ----------
+    image : :class:`numpy.ndarray`
+        Image of the slices (counts), with shape (nspec, nspat), without
+        correction for the relative transmission of the slices
+    var : :class:`numpy.ndarray`
+        Variance of ``image``
+    gpm : :class:`numpy.ndarray`
+        Good pixel mask of ``image``
+    wave : :class:`numpy.ndarray`
+        First-order wavelength of each pixel (Angstrom)
+    dwave : :class:`numpy.ndarray`
+        Width of each pixel (Angstrom)
+    slitid_img : :class:`numpy.ndarray`
+        The spatial ID of the slit of each pixel (0 if not on a slit)
+    left, right : :class:`numpy.ndarray`
+        Left and right edges of the slits (pixels), with shape (nspec, nslits)
+    spat_id : :class:`numpy.ndarray`
+        The spatial ID of each slit, with shape (nslits,)
+    wave2 : :class:`numpy.ndarray`
+        Wavelength (Angstrom) of the second-order light that falls on each
+        pixel, with the same shape as ``image``.  Set to zero for the pixels
+        without second-order light.
+    ratio : :class:`numpy.ndarray`
+        The second-order counts per Angstrom in each pixel, divided by the
+        first-order counts per Angstrom at ``wave2``
+
+    Returns
+    -------
+    model : :class:`numpy.ndarray`
+        The predicted second-order light (counts)
+    model_var : :class:`numpy.ndarray`
+        Variance of ``model``
+    predicted : :class:`numpy.ndarray`
+        Selects the pixels with a prediction
+    bad : :class:`numpy.ndarray`
+        Selects the pixels without a prediction, only because the pixels at
+        ``wave2`` are bad.  The pixels for which ``wave2`` is not in the image
+        are not included.
+    """
+    nspec, nspat = image.shape
+    irows = np.arange(nspec)
+    rows = irows.astype(float)
+    model, model_var = np.zeros(image.shape), np.zeros(image.shape)
+    predicted, bad = np.zeros(image.shape, dtype=bool), np.zeros(image.shape, dtype=bool)
+    for s, spat in enumerate(spat_id):
+        onslit = (slitid_img == spat) & (wave > 0.0)
+        spec1, spat1 = np.where(onslit & (wave2 > 0.0))
+        if spec1.size == 0:
+            continue
+        length = right[:,s] - left[:,s]
+        frac = (spat1 - left[spec1,s]) / length[spec1]
+        # Positions along the slit (as a fraction of its length) at which the
+        # wavelength solution is inverted.  They must be inside the slit, also
+        # if it is short.
+        margin = min(max(0.1, 1.5 / np.min(length)), 0.4)
+        nodes = np.linspace(margin, 1 - margin, 5)
+
+        # Find the row of wave2 at the nodes, and then at the position of each pixel
+        row2 = np.full((nodes.size, spec1.size), -1.0)
+        for n, node in enumerate(nodes):
+            # Wavelengths along a line with a constant position on the slit
+            col = left[:,s] + node * length
+            col0 = np.clip(np.floor(col).astype(int), 0, nspat - 2)
+            use = onslit[irows,col0] & onslit[irows,col0+1]
+            if np.sum(use) < 2:
+                continue
+            node_wave = (
+                wave[irows,col0] + (col - col0) * (wave[irows,col0+1] - wave[irows,col0])
+            )[use]
+            srt = np.argsort(node_wave, kind='stable')
+            row2[n] = np.interp(
+                wave2[spec1,spat1], node_wave[srt], rows[use][srt], left=-1.0, right=-1.0
+            )
+        inside = np.all(row2 >= 0.0, axis=0)
+        if not np.any(inside):
+            continue
+        spec1, spat1, frac, row2 = spec1[inside], spat1[inside], frac[inside], row2[:,inside]
+        # The wavelength varies smoothly along the slit: use a quadratic function
+        basis = np.polynomial.polynomial.polyvander(nodes, 2)
+        coeff = np.linalg.lstsq(basis, row2, rcond=None)[0]
+        row = np.clip(coeff[0] + coeff[1] * frac + coeff[2] * frac**2, 0, nspec - 1)
+        length2 = np.interp(row, rows, length)
+        col = np.interp(row, rows, left[:,s]) + frac * length2
+
+        # Interpolate linearly, with the good pixels of this slit
+        row0, col0 = np.floor(row).astype(int), np.floor(col).astype(int)
+        norm, flux, flux_var = np.zeros(row.size), np.zeros(row.size), np.zeros(row.size)
+        for i in range(2):
+            for j in range(2):
+                ii, jj = np.clip(row0 + i, 0, nspec - 1), np.clip(col0 + j, 0, nspat - 1)
+                weight = np.abs(1 - i - (row - row0)) * np.abs(1 - j - (col - col0)) \
+                    * (gpm[ii,jj] & onslit[ii,jj] & (dwave[ii,jj] > 0.0))
+                # Counts per Angstrom
+                width = np.where(dwave[ii,jj] > 0.0, dwave[ii,jj], 1.0)
+                norm += weight
+                flux += weight * image[ii,jj] / width
+                flux_var += weight**2 * var[ii,jj] / width**2
+        # All of these pixels are closer than one pixel, so one good pixel is enough
+        good = norm > 0.01
+        bad[spec1[~good],spat1[~good]] = True
+        spec1, spat1, norm = spec1[good], spat1[good], norm[good]
+        # The second factor is the relative number of pixels along the slit
+        scale = ratio[spec1,spat1] * dwave[spec1,spat1] * length2[good] / length[spec1] / norm
+        model[spec1,spat1] = scale * flux[good]
+        model_var[spec1,spat1] = scale**2 * flux_var[good]
+        predicted[spec1,spat1] = True
+
+    return model, model_var, predicted, bad
+
+
 def spat_flexure_header(hdr, spat_flexure, index):
     """
     Record the spatial flexure of an input frame in a datacube header.
@@ -3097,12 +3260,15 @@ def generate_cube_subpixel(
         (``slice_subpixel``). The default value is 5, which divides each IFU
         slice into 5 subslices in the slice direction.
     skip_subpix_weights : bool, optional
-        If True, the computationally expensive step to calculate the
-        subpixellation weights will be skipped. If set the True, note that the
-        variance cubes returned will not be accurate. However, if you are not
-        interested in the variance cubes, this can save a lot of time, and this
-        is an example where you might consider setting this variable to True.
-        The flux datacube is unaffected by this variable.  The default is False.
+        If True, the computationally expensive step that counts the number of
+        subpixels of each detector pixel that fall in the same voxel will be
+        skipped. This count is only used to propagate the variance, because
+        these subpixels carry the same noise. If set to True, the subpixels
+        are treated as independent, and the variance cube returned will be
+        underestimated. However, if you are not interested in the variance
+        cube, this can save a lot of time, and this is an example where you
+        might consider setting this variable to True. The flux datacube is
+        unaffected by this variable.  The default is False.
     correct_dar : bool, optional
         If True, the DAR correction will be applied to the datacube. If the DAR
         correction is not available, the datacube will not be corrected.
@@ -3177,13 +3343,27 @@ def subpixellate(
     Alternatively, when spec_subpixel = spat_subpixel = slice_subpixel = 1, this
     corresponds to the nearest grid point (NGP) algorithm.
 
+    Every subpixel carries the value of its parent detector pixel, and all
+    subpixels are given equal weight (times the pixel weight in ``wghtImg``),
+    so the value of a voxel is the weighted mean of the subpixels that fall
+    in it.  If :math:`n_i` subpixels of detector pixel :math:`i` (with weight
+    :math:`w_i` and variance :math:`\sigma_i^2`) fall in the same voxel, these
+    subpixels carry exactly the same noise, so the variance of the voxel is
+
+    .. math::
+
+        \sigma^2 = \frac{\sum_i n_i^2 w_i^2 \sigma_i^2}{\left(\sum_i n_i w_i\right)^2}.
+
     .. important::
 
         If ``spec_subpixel > 1`` or ``spat_subpixel > 1`` or ``slice_subpixel >
-        1``, the errors will be correlated, and the covariance is not being
-        tracked, so the errors will not be (quite) right. There is a tradeoff
-        one has to make between sampling and better looking cubes, versus no
-        sampling and better behaved errors.
+        1``, a detector pixel contributes to several adjacent voxels, so the
+        errors of adjacent voxels are correlated. The error of each voxel is
+        correct, but the covariance between voxels is not tracked, so the
+        error of a sum of adjacent voxels (e.g., an extracted spectrum) will
+        be underestimated. There is a tradeoff one has to make between
+        sampling and better looking cubes, versus no sampling and better
+        behaved errors.
 
     Parameters
     ----------
@@ -3247,12 +3427,15 @@ def subpixellate(
         (``slice_subpixel``). The default value is 5, which divides each IFU
         slice into 5 subslices in the slice direction.
     skip_subpix_weights : bool, optional
-        If True, the computationally expensive step to calculate the
-        subpixellation weights will be skipped. If set the True, note that the
-        variance cubes returned will not be accurate. However, if you are not
-        interested in the variance cubes, this can save a lot of time, and this
-        is an example where you might consider setting this variable to True.
-        The flux datacube is unaffected by this variable.  The default is False.
+        If True, the computationally expensive step that counts the number of
+        subpixels of each detector pixel that fall in the same voxel will be
+        skipped. This count is only used to propagate the variance, because
+        these subpixels carry the same noise. If set to True, the subpixels
+        are treated as independent, and the variance cube returned will be
+        underestimated. However, if you are not interested in the variance
+        cube, this can save a lot of time, and this is an example where you
+        might consider setting this variable to True. The flux datacube is
+        unaffected by this variable.  The default is False.
     correct_dar : bool, optional
         If True, the DAR correction will be applied to the datacube. The default
         is True.
@@ -3425,9 +3608,9 @@ def subpixellate(
             # Reshape the voxel coordinates
             vox_coord = vox_coord.reshape(numpix * num_all_subpixels, 3)
             # Use the "fast histogram" algorithm, that assumes regular bin spacing
-            flxcube += histogramdd(vox_coord, bins=outshape, range=binrng, weights=np.repeat(this_sci[this_sl] * this_wght_subpix[this_sl], num_all_subpixels) * subpix_wght)
-            varcube += histogramdd(vox_coord, bins=outshape, range=binrng, weights=np.repeat(this_var[this_sl] * this_wght_subpix[this_sl]**2, num_all_subpixels) * subpix_wght**2)  # NOTE :: This was changed from subpix_wght**3 to subpix_wght**2 by RJC on 2024-12-18
-            normcube += histogramdd(vox_coord, bins=outshape, range=binrng, weights=np.repeat(this_wght_subpix[this_sl], num_all_subpixels) * subpix_wght)
+            flxcube += histogramdd(vox_coord, bins=outshape, range=binrng, weights=np.repeat(this_sci[this_sl] * this_wght_subpix[this_sl], num_all_subpixels))
+            varcube += histogramdd(vox_coord, bins=outshape, range=binrng, weights=np.repeat(this_var[this_sl] * this_wght_subpix[this_sl]**2, num_all_subpixels) * subpix_wght)  # NOTE :: The subpix_wght subpixels of a detector pixel in a voxel are perfectly correlated
+            normcube += histogramdd(vox_coord, bins=outshape, range=binrng, weights=np.repeat(this_wght_subpix[this_sl], num_all_subpixels))
 
     # Normalise the datacube and variance cube
     nc_inverse = utils.inverse(normcube)

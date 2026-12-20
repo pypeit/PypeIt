@@ -460,7 +460,7 @@ def reidentify(spec, spec_arxiv_in, wave_soln_arxiv_in, line_list,
         Fraction of the total spectral pixels used to determine the range of lags
         to search over.  The range of lags will be [-nspec*max_lag_frac +1, nspec*max_lag_frac].
 
-        
+
     Returns
     -------
     (detections, spec_cont_sub, patt_dict)
@@ -578,7 +578,7 @@ def reidentify(spec, spec_arxiv_in, wave_soln_arxiv_in, line_list,
     stretch_vec = np.zeros(narxiv)
     stretch2_vec = np.zeros(narxiv)
     ccorr_vec = np.zeros(narxiv)
-    
+
     for iarxiv in range(narxiv):
         log.info('Cross-correlating with arxiv slit # {:d}'.format(iarxiv))
         this_det_arxiv = det_arxiv[str(iarxiv)]
@@ -1126,8 +1126,8 @@ def full_template(spec, lamps, par, ok_mask, det, binspectral, nsnippet=2, slit_
         temp_spec_og = template_dict['spec']
         temp_bin = template_dict['bin']
         order = template_dict['order']
-        lines_pix = template_dict['lines_pix'] 
-        lines_wav = template_dict['lines_wav'] 
+        lines_pix = template_dict['lines_pix']
+        lines_wav = template_dict['lines_wav']
         lines_fit_ord = template_dict['lines_fit_ord']
 
     temp_wv = np.copy(temp_wv_og)
@@ -1190,7 +1190,7 @@ def full_template(spec, lamps, par, ok_mask, det, binspectral, nsnippet=2, slit_
             if lines_pix[slit] is not None:
                 log.info(f'An arxived solution exists! Loading those line IDs for slit {slit+1}/{nslits}')
                 log.info('Checking for possible shifts')
-                shift_cc, corr_cc = wvutils.xcorr_shift(temp_spec_og[slit,:], obs_spec_i, debug=debug, fwhm=fwhm, 
+                shift_cc, corr_cc = wvutils.xcorr_shift(temp_spec_og[slit,:], obs_spec_i, debug=debug, fwhm=fwhm,
                                                         percent_ceil=50.0,  #par['cc_percent_ceil'])
                                                         cc_synth_arc=par['cc_synth_arc'],
                                                         lag_range=par['cc_shift_range'])
@@ -1208,7 +1208,7 @@ def full_template(spec, lamps, par, ok_mask, det, binspectral, nsnippet=2, slit_
                     continue
                 # Fit
                 xnspecmin1 = (float(len(obs_spec_i))-1)
-                pypeitFit = fitting.robust_fit(dets[gd_det]/(float(len(obs_spec_i))-1), IDs[gd_det], lines_fit_ord[slit], 
+                pypeitFit = fitting.robust_fit(dets[gd_det]/(float(len(obs_spec_i))-1), IDs[gd_det], lines_fit_ord[slit],
                                                 function=par['func'], maxiter=gd_det.size - lines_fit_ord[slit] - 2,
                             lower=2.0, upper=2.0, maxrej=1, sticky=True,
                             minx=0.0, maxx=1.0, weights=np.ones(dets.size))
@@ -1241,7 +1241,7 @@ def full_template(spec, lamps, par, ok_mask, det, binspectral, nsnippet=2, slit_
                     ion_bits[kk] = wv_fitting.WaveFit.bitmask.turn_on(ion_bits[kk], ion.replace(' ', ''))
                 # DataContainer time
 
-                try:        
+                try:
                     # spat_id is set to an arbitrary -1 here and is updated in wavecalib.py
                     final_fit = wv_fitting.WaveFit(-1, pypeitfit=pypeitFit, pixel_fit=dets[gd_det], wave_fit=IDs[gd_det],
                                         ion_bits=ion_bits, xnorm=(float(len(obs_spec_i))-1),
@@ -1318,7 +1318,7 @@ def full_template(spec, lamps, par, ok_mask, det, binspectral, nsnippet=2, slit_
                                                               cc_shift_range=par['cc_shift_range'],
                                                               cc_thresh=0.1, fwhm=fwhm,
                                                               stretch_func=par['stretch_func'])
-            
+
             # Deal with IDs
             sv_det.append(j0 + detections)
             try:
@@ -1352,7 +1352,7 @@ def full_template(spec, lamps, par, ok_mask, det, binspectral, nsnippet=2, slit_
             wvcalib[str(slit)] = None
         else:
             wvcalib[str(slit)] = copy.deepcopy(final_fit)
-        
+
     # Finish
     return wvcalib, order
 

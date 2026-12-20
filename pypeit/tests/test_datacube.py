@@ -2,7 +2,11 @@
 Module to run tests on datacube generation
 """
 
+from types import SimpleNamespace
+
+from astropy.table import Table
 from astropy.wcs import WCS
+from astropy.wcs.utils import proj_plane_pixel_scales
 from astropy.io import fits
 import astropy.units as u
 from astropy.coordinates import SkyCoord
@@ -10,13 +14,19 @@ from IPython import embed
 import numpy as np
 import pytest
 
+from pypeit import log
 from pypeit import PypeItError
 from pypeit import utils
 from pypeit import slittrace
 from pypeit import alignframe
+from pypeit import sensfunc
+from pypeit import spec2dobj
 from pypeit.core import datacube
+from pypeit.core import flux_calib
 from pypeit.core.flexure import calculate_image_phase
-from pypeit.coadd3d import DataCube, SlicerIFUCoAdd3D
+from pypeit.coadd3d import arc_line_range, CoAdd3D, DataCube, SlicerIFUCoAdd3D
+from pypeit.scripts.coadd_datacube import CoAddDataCube
+from pypeit.spectrographs.util import load_spectrograph
 
 
 def make_test_datacube(whitelight_range=None):
@@ -715,6 +725,64 @@ def test_wcs_bounds_subtracts_offsets():
         'wave_max should be unaffected by ra_offsets/dec_offsets'
 
 
+@pytest.mark.parametrize('limit', [
+    'ra_min', 'ra_max', 'dec_min', 'dec_max', 'wave_min', 'wave_max'
+])
+def test_wcs_bounds_single_limit(limit):
+    """Each limit set by the user must be used, also if it is the only one.
+    The other limits are set by the data, of all frames.
+    """
+    raImg = [np.array([[150.0, 150.4]]), np.array([[150.2, 150.6]])]
+    decImg = [np.array([[10.0, 10.4]]), np.array([[10.2, 10.6]])]
+    waveImg = [np.array([[4000.0, 5000.0]]), np.array([[4500.0, 5500.0]])]
+    gpm = [np.ones((1, 2), dtype=int)]*2
+    names = ['ra_min', 'ra_max', 'dec_min', 'dec_max', 'wave_min', 'wave_max']
+    expected = dict(zip(names, [150.0, 150.6, 10.0, 10.6, 4000.0, 5500.0]))
+
+    bounds = datacube.wcs_bounds(raImg, decImg, waveImg, gpm)
+    assert np.allclose(bounds, list(expected.values()), rtol=0, atol=1e-9), \
+        'without user limits, the bounds should be those of the data'
+
+    # One limit inside the range of the data, and one outside
+    middle = {'ra': 150.3, 'dec': 10.3, 'wave': 4800.0}[limit.split('_')[0]]
+    beyond = expected[limit] + (expected[limit] - middle)
+    for value in [middle, beyond]:
+        bounds = datacube.wcs_bounds(raImg, decImg, waveImg, gpm, **{limit: value})
+        assert np.allclose(bounds, list({**expected, limit: value}.values()), rtol=0, atol=1e-9), \
+            f'{limit}={value} should be used, and the other bounds should be those of the data'
+
+
+def test_wcs_bounds_without_data():
+    """Limits that exclude all of the data must give a clear error."""
+    img = np.array([[4000.0, 5000.0]])
+    gpm = np.ones((1, 2), dtype=int)
+    with pytest.raises(PypeItError, match='minimum wavelength'):
+        datacube.wcs_bounds(img, img, img, gpm, wave_min=6000.0)
+
+
+@pytest.mark.parametrize('limits', [
+    {}, {'wave_min': 3000.0}, {'wave_max': 9700.0}, {'wave_min': 3000.0, 'wave_max': 9700.0}
+])
+def test_create_wcs_white_light_range(limits):
+    """The single wavelength bin of a white light image must include all of the
+    data, whatever the wavelength limits of the datacube.
+
+    The center of this bin used to be at the end of the wavelength range, so
+    the blue half of the range (or all of it) was not in the image.
+    """
+    wave = np.linspace(4000.0, 6000.0, 201)[:, None] * np.ones((1, 3))
+    ra = 150.0 + 1e-3 * np.arange(3) * np.ones_like(wave)
+    dec = 10.0 + 1e-5 * np.arange(201)[:, None] * np.ones_like(wave)
+    cubewcs, voxedges, _ = datacube.create_wcs(
+        ra, dec, wave, np.ones(wave.shape, dtype=int), 1e-4, 2000.0, collapse=True, **limits
+    )
+    assert voxedges[0].size == 2, 'a white light image should have one wavelength bin'
+    coord = np.column_stack([ra.ravel(), dec.ravel(), 1e-10 * wave.ravel()])
+    pix = cubewcs.wcs_world2pix(coord, 0)[:, 2]
+    assert np.all((pix > voxedges[0][0] - 1e-6) & (pix < voxedges[0][1] + 1e-6)), \
+        'all wavelengths should be in the single bin of the white light image'
+
+
 def test_create_wcs_voxedges_axis_order():
     """`create_wcs` must return `voxedges` ordered `(spec_bins, ybins,
     xbins)`, i.e. (wavelength, Dec, RA), matching the cube's
@@ -1172,6 +1240,99 @@ def test_generate_cube_subpixel_recovers_injected_source_position():
         "amplitude relative to the bright source"
 
 
+class _ShiftedDAR:
+    """
+    A refraction correction that moves the light by several slices.
+    """
+    @staticmethod
+    def correction(waves):
+        return np.full(waves.shape, 2.*SYNTH_SLICE_SCALE_DEG), np.zeros(waves.shape)
+
+
+def _save_synthetic_native_cube(tmp_path, sciImg, ra_offset, dec_offset):
+    """
+    Run `SlicerIFUCoAdd3D.save_native` on the synthetic three-slit detector,
+    with a rotated WCS, and return the file and the RA/Dec images of the frame.
+    """
+    slits, tilts, astrom_trans, _, ivarImg, _, waveImg, wave0, dwv, _, _ = \
+        _make_synthetic_three_slit_detector()
+    slitid = slits.slit_img(pad=0)
+    slitid[slitid < 0] = 0
+    frame_wcs = _make_synthetic_frame_wcs(150., 10., wave0, dwv)
+    ang = np.radians(35.)
+    rot = np.array([
+        [np.cos(ang), np.sin(ang), 0.], [-np.sin(ang), np.cos(ang), 0.], [0., 0., 1.]
+    ])
+    frame_wcs.wcs.cd = rot @ frame_wcs.wcs.cd
+    raimg, decimg, deltapix = slits.get_radec_image(frame_wcs, astrom_trans, tilts)
+
+    coadd = SimpleNamespace(
+        spec2d=['spec2d_test.fits'], numfiles=1, scidir=tmp_path,
+        cubepar={
+            'output_filename': 'test.fits', 'wave_min': None, 'whitelight_range': [None, None],
+            'save_whitelight': False
+        },
+        spectrograph=load_spectrograph('gtc_maat'), specname='gtc_maat', method='subpixel',
+        all_header=[fits.Header()], all_sci=[sciImg], all_ivar=[ivarImg], all_wave=[waveImg],
+        all_slitid=[slitid], all_wcs=[frame_wcs], all_tilts=[tilts], all_slits=[slits],
+        all_align=[astrom_trans], all_dar=[_ShiftedDAR()], all_deltapix=[deltapix],
+        all_spat_flexure=[None], initial_slits=False, ra_offsets=[ra_offset],
+        dec_offsets=[dec_offset], _specscale=[dwv],
+        mnmx_wv=np.array([[[waveImg.min(), waveImg.max()]]*3]), spec_subpixel=3, spat_subpixel=3,
+        slice_subpixel=3, skip_subpix_weights=False, correct_dar=True, fluxcal=False,
+        blaze_wave=None, blaze_spec=None, overwrite=True
+    )
+    SlicerIFUCoAdd3D.save_native(coadd)
+    return tmp_path / 'test_native.fits', raimg, decimg
+
+
+def test_save_native_one_slice_per_column(tmp_path):
+    # Every pixel of a slice has the same flux, which is different in each slice
+    slits = _make_synthetic_three_slit_detector()[0]
+    sciImg = np.zeros((slits.nspec, slits.nspat))
+    for i, spat_id in enumerate(slits.spat_id):
+        sciImg[slits.slit_img(pad=0) == spat_id] = i + 1.
+    # The alignment offset is much larger than the field
+    ofile = _save_synthetic_native_cube(tmp_path, sciImg, 100./3600., -50./3600.)[0]
+    with fits.open(ofile) as hdu:
+        flux, bpm = hdu['FLUX'].data, hdu['BPM'].data
+    for i in range(slits.nslits):
+        good = bpm[:,:,i] == 0
+        assert np.mean(good) > 0.5, f'Slice {i} is missing from the native datacube'
+        assert np.allclose(flux[:,:,i][good], i + 1., rtol=0., atol=1e-5), \
+            f'Column {i} of the native datacube should only contain the light of slice {i}'
+    assert np.all(bpm[:,:,slits.nslits:] != 0), 'There should only be one column for each slice'
+
+
+def test_save_native_wcs(tmp_path):
+    # The WCS of the native datacube should give the position of each source,
+    # including the alignment offset.  The offsets are subtracted.
+    sciImg, bright, faint = [
+        _make_synthetic_three_slit_detector()[i] for i in [3, 9, 10]
+    ]
+    for ra_offset, dec_offset in [(0., 0.), (100./3600., -50./3600.)]:
+        ofile, raimg, decimg = _save_synthetic_native_cube(
+            tmp_path, sciImg, ra_offset, dec_offset
+        )
+        with fits.open(ofile) as hdu:
+            flux, bpm = hdu['FLUX'].data, hdu['BPM'].data
+            wcs = WCS(hdu['FLUX'].header)
+        image = np.sum(flux*(bpm == 0), axis=0)
+        scales = proj_plane_pixel_scales(wcs.celestial)*3600.
+        assert np.allclose(scales, 0.5, rtol=1e-6), \
+            'The pixel scales of the native datacube should be those of the instrument'
+        for col, src in [(0, bright), (2, faint)]:
+            row = np.argmax(image[:,col])
+            measured = wcs.celestial.pixel_to_world(col, row)
+            expected = SkyCoord(
+                raimg[src['row'],src['col']] - ra_offset,
+                decimg[src['row'],src['col']] - dec_offset, unit='deg', frame='fk5'
+            )
+            assert measured.separation(expected).arcsec < 0.3, \
+                'The WCS of the native datacube should give the position of the source, ' \
+                'including the alignment offset'
+
+
 def test_shift_alignment_traces():
     """The alignment traces are shifted by the spatial flexure, linearly
     interpolated between the left and right slit edges."""
@@ -1540,6 +1701,527 @@ def test_generate_cube_subpixel_combines_genuine_dither_with_zero_offset():
         'source-level peak, but at two SEPARATE positions rather than co-registering ' \
         f'(flux at frame 1 position = {flux_at_pos1}, at frame 2 position = {flux_at_pos2}, ' \
         f'peak = {whitelight_wrong.max()})'
+
+
+# ---------------------------------------------------------------------------
+# Subpixel weights. Each detector pixel is divided into
+# spec_subpixel x spat_subpixel x slice_subpixel subpixels, and several
+# subpixels of the same detector pixel can fall in the same voxel. These
+# subpixels carry the same noise, so their number must enter the variance,
+# but every subpixel must have the same weight in the flux.
+# ---------------------------------------------------------------------------
+
+def _build_synthetic_white_noise_cubes():
+    """
+    Build subpixel (5x5x5) datacubes of pure white noise on the synthetic
+    3-slit detector, with and without the subpixel weights.
+
+    The detector pixels have different variances and different weights, and
+    the cube spaxel (0.35 arcsec) and wavelength step (1.3 Angstrom) do not
+    match the slice width (0.5 arcsec) or the detector dispersion
+    (2 Angstrom/pixel), so the number of subpixels of a detector pixel that
+    fall in a voxel changes from voxel to voxel.
+
+    Returns
+    -------
+    cubes : dict
+        The output of `generate_cube_subpixel`, (flxcube, sigcube, bpmcube,
+        normcube, wave), keyed by the value of `skip_subpix_weights`.
+    """
+    slits, tilts, astrom_trans, _, _, _, waveImg, wave0, dwv, _, _ = \
+        _make_synthetic_three_slit_detector()
+    slitid_img_gpm = slits.slit_img(pad=0)
+    slitid_img_gpm[slitid_img_gpm < 0] = 0
+    frame_wcs = _make_synthetic_frame_wcs(150.0, 10.0, wave0, dwv)
+    raimg, decimg, _ = slits.get_radec_image(frame_wcs, astrom_trans, tilts)
+    cube_wcs, voxedges, _ = datacube.create_wcs(
+        raimg, decimg, waveImg, slitid_img_gpm, 0.35 / 3600.0, 1.3)
+
+    rng = np.random.default_rng(12345)
+    sigma = rng.uniform(0.5, 2.0, waveImg.shape)
+    sciImg = rng.normal(0.0, sigma)
+    ivarImg = 1.0 / sigma**2
+    wghtImg = rng.uniform(0.5, 1.5, waveImg.shape)
+
+    cubes = {}
+    for skip in [False, True]:
+        cubes[skip] = datacube.generate_cube_subpixel(
+            cube_wcs, voxedges, sciImg, ivarImg, waveImg, slitid_img_gpm, wghtImg,
+            frame_wcs, tilts, slits, astrom_trans, all_dar=None, ra_offset=0.0,
+            dec_offset=0.0, spec_subpixel=5, spat_subpixel=5, slice_subpixel=5,
+            skip_subpix_weights=skip, correct_dar=False
+        )
+    return cubes
+
+
+def test_subpixellate_white_noise_errors():
+    """The error cube of the subpixel algorithm must describe the noise in
+    each voxel: for a cube of pure white noise, flux/error must have a mean
+    of 0 and a standard deviation of 1.
+
+    The weights used by PypeIt versions 1.18.0 to 3.0.1 give a standard
+    deviation of ~4.3 for this test.
+    """
+    flxcube, sigcube, bpmcube, _, _ = _build_synthetic_white_noise_cubes()[False]
+    gpm = np.logical_not(bpmcube)
+    assert gpm.sum() > 1000, 'too few good voxels for a reliable test'
+    resid = flxcube[gpm] / sigcube[gpm]
+    assert abs(np.mean(resid)) < 0.2, \
+        f'flux/error of a white-noise cube should have a mean of 0, not {np.mean(resid):.3f}'
+    assert abs(np.std(resid) - 1) < 0.1, \
+        f'flux/error of a white-noise cube should have a standard deviation of 1, ' \
+        f'not {np.std(resid):.3f}'
+
+
+def test_subpixellate_flux_independent_of_subpix_weights():
+    """The subpixel weights must only enter the variance: the flux cube must
+    be the same whether or not they are calculated, and the error cube must
+    be larger with them, because the subpixels of a detector pixel in the
+    same voxel carry the same noise.
+    """
+    cubes = _build_synthetic_white_noise_cubes()
+    flx, sig, bpm, _, _ = cubes[False]
+    flx_skip, sig_skip, bpm_skip, _, _ = cubes[True]
+    assert np.array_equal(bpm, bpm_skip), \
+        'the bad-pixel cube should not depend on skip_subpix_weights'
+    assert np.allclose(flx, flx_skip, rtol=1e-12, atol=0.0), \
+        'the flux cube should not depend on skip_subpix_weights'
+    gpm = np.logical_not(bpm)
+    assert np.all(sig[gpm] >= sig_skip[gpm] * (1 - 1e-12)), \
+        'the error cube should not be smaller with the subpixel weights than without them'
+    assert np.median(sig[gpm] / sig_skip[gpm]) > 2, \
+        'the subpixel weights should increase the error of most voxels'
+
+
+# ---------------------------------------------------------------------------
+# Loading spec2d frames for a datacube, with a synthetic frame.
+# ---------------------------------------------------------------------------
+
+SYNTH_EXPTIME = 100.0
+SYNTH_PLATESCALE = 0.15
+
+
+def _make_synthetic_coadd(instrument, tmp_path, monkeypatch, nlam, airmass, sens=None,
+                          output_filename='test_load_data', wave_range=None, dispname='R300B',
+                          **cubepar):
+    """
+    Prepare the construction of a datacube from a synthetic spec2d frame of a
+    uniform source, between 3600 and 3678 Angstrom.
+
+    Parameters
+    ----------
+    instrument : str
+        Name of the PypeIt spectrograph.
+    tmp_path, monkeypatch
+        The pytest fixtures.
+    nlam : callable
+        Function that returns the observed counts/s/Angstrom per pixel at each
+        wavelength.
+    airmass : float
+        Airmass of the observation.
+    sens : :class:`~pypeit.sensfunc.SensFunc`, optional
+        Sensitivity function. If None, the frame is not flux calibrated.
+    output_filename : str, optional
+        Name of the output datacube.
+    wave_range : tuple, optional
+        The wavelength range of the frame, if it is not 3600-3678 Angstrom.
+    dispname : str, optional
+        Name of the disperser.
+    **cubepar
+        Other parameters of the datacube.
+
+    Returns
+    -------
+    :class:`~pypeit.coadd3d.SlicerIFUCoAdd3D`
+    """
+    slits, tilts, _, _, _, _, waveimg, _, dwv, _, _ = _make_synthetic_three_slit_detector()
+    waveimg = waveimg - 1400.0  # 3600 Angstrom, where the extinction is large
+    if wave_range is not None:
+        scale = (wave_range[1] - wave_range[0]) / np.ptp(waveimg)
+        waveimg = wave_range[0] + (waveimg - np.min(waveimg)) * scale
+        dwv *= scale
+    shape = waveimg.shape
+    hdr = fits.Header(dict(
+        PIPELINE='PYPEIT', RA=150.0, DEC=10.0, EXPTIME=SYNTH_EXPTIME, ELAPTIME=SYNTH_EXPTIME,
+        AIRMASS=airmass, PARANGLE=0.0, PRESSURE=611.0, HUMIDITY=20.0,
+        SLITWID=0.35/3600.0, BINNING='1,1', BNASNAM='Open', RNASNAM='Open',
+        PONAME='IFU', IFUNUM=3, EQUINOX=2000.0, DISPNAME=dispname
+    ))
+    hdr['DATE-OBS'] = '2026-01-15T04:00:00'
+    hdr['HIERARCH TEMPERATURE'] = 1.5
+    spec2d = SimpleNamespace(
+        detector=SimpleNamespace(platescale=SYNTH_PLATESCALE, binning='1,1'), head0=hdr,
+        slits=slits, tilts=tilts, waveimg=np.where(slits.slit_img(pad=0) > 0, waveimg, 0.0),
+        sciimg=nlam(waveimg) * SYNTH_EXPTIME * dwv, ivarraw=np.ones(shape),
+        skymodel=np.zeros(shape), scaleimg=np.ones(shape), calibs={}, sci_spat_flexure=None,
+        bpmmask=SimpleNamespace(mask=np.zeros(shape, dtype=int)),
+        wavesol=Table({'IDs_Wave_range': [' 3601.000 -  3675.000', ' 3602.000 -  3676.000']})
+    )
+    monkeypatch.setattr(spec2dobj.Spec2DObj, 'from_file', lambda *args, **kwargs: spec2d)
+    monkeypatch.setattr(sensfunc.SensFunc, 'from_file', lambda *args, **kwargs: sens)
+
+    spectrograph = load_spectrograph(instrument)
+    par = spectrograph.default_pypeit_par()
+    par['reduce']['cube']['output_filename'] = output_filename
+    par['reduce']['cube']['combine'] = True
+    par['reduce']['cube']['astrometric'] = False
+    par['reduce']['cube']['save_native'] = True
+    for key, value in cubepar.items():
+        par['reduce']['cube'][key] = value
+    return SlicerIFUCoAdd3D(
+        ['spec2d_test.fits'], par, redux_path=tmp_path, skysub_frame=['none'],
+        sensfile=None if sens is None else ['sens_test.fits'], scale_corr=['none'],
+        spectrograph=spectrograph
+    )
+
+
+def _load_synthetic_frame(*args, **kwargs):
+    """
+    Load a synthetic spec2d frame with
+    :func:`~pypeit.coadd3d.SlicerIFUCoAdd3D.load_data`.
+
+    Parameters
+    ----------
+    *args, **kwargs
+        Passed directly to :func:`_make_synthetic_coadd`.
+
+    Returns
+    -------
+    coadd : :class:`~pypeit.coadd3d.SlicerIFUCoAdd3D`
+    flux : `numpy.ndarray`_
+        The calibrated values of the good pixels, per pixel instead of per
+        square arcsecond.
+    """
+    coadd = _make_synthetic_coadd(*args, **kwargs)
+    coadd.load_data()
+    good = coadd.all_slitid[0] > 0
+    assert good.sum() > 500, 'too few good pixels for a reliable test'
+    # Area of a pixel (square arcsec)
+    area = np.abs(np.linalg.det(coadd.all_wcs[0].wcs.cd[:2,:2])) * 3600.0**2
+    return coadd, coadd.all_sci[0][good] * area
+
+
+@pytest.mark.parametrize('instrument', [
+    'keck_kcwi', 'keck_kcrm', 'gemini_gnirs_ifu', 'gtc_maat'
+])
+def test_load_data_all_slicers(tmp_path, monkeypatch, instrument):
+    """The RA, Dec and exposure time of a spec2d frame must be read for all
+    slicer spectrographs.
+
+    Before version 3.0.2, this only worked for KCWI and KCRM, so no datacubes
+    could be made for GNIRS and MAAT.
+    """
+    coadd, flux = _load_synthetic_frame(
+        instrument, tmp_path, monkeypatch, lambda wave: np.full(wave.shape, 7.0), 1.2
+    )
+    assert np.allclose(flux, 7.0, rtol=1e-3), \
+        f'{instrument}: expected 7.0 counts/s/Angstrom, not {np.median(flux):.3f}'
+    assert np.allclose([coadd.ifu_ra[0], coadd.ifu_dec[0]], [150.0, 10.0], atol=1e-6, rtol=0), \
+        f'{instrument}: wrong coordinates, {coadd.ifu_ra[0]}, {coadd.ifu_dec[0]}'
+
+
+@pytest.mark.parametrize('dispname, onset', [('R300B', 6500.0), ('R1000B', 6300.0)])
+def test_load_data_second_order(tmp_path, monkeypatch, caplog, dispname, onset):
+    """The second-order light must be subtracted only if this is requested, and
+    this must be recorded in the header.
+    """
+    spectrograph = load_spectrograph('gtc_maat')
+
+    def first(wave):
+        # Fainter in the near-UV, as for real data because of the throughput
+        return 50.0 * (wave / 5000.0)**2
+
+    def total(wave):
+        wave2, ratio = spectrograph.second_order_ratio(dispname, wave)
+        return first(wave) + np.where(wave > onset, ratio * first(wave2), 0.0)
+
+    ivar = {}
+    for subtract, expected in [(False, total), (True, first)]:
+        caplog.clear()
+        with caplog.at_level('WARNING', logger='pypeit'):
+            coadd = _make_synthetic_coadd(
+                'gtc_maat', tmp_path, monkeypatch, total, 1.2, wave_range=(3300.0, 9300.0),
+                output_filename=f'{dispname}_{subtract}', subtract_second_order=subtract,
+                dispname=dispname
+            )
+            coadd.run()
+        good = coadd.all_slitid[0] > 0
+        area = np.abs(np.linalg.det(coadd.all_wcs[0].wcs.cd[:2,:2])) * 3600.0**2
+        ratio = (coadd.all_sci[0] * area)[good] / expected(coadd.all_wave[0])[good]
+        # NOTE: The pixels of this frame are 150 Angstrom wide
+        assert np.all(np.abs(ratio - 1) < 0.03), \
+            f'subtract_second_order={subtract}: the flux is wrong by {np.max(np.abs(ratio - 1))}'
+        hdr = fits.getheader(tmp_path / 'Science_cube' / f'{dispname}_{subtract}.fits')
+        assert hdr.get('SECORDER', False) == subtract, \
+            'the header should record if the second-order light has been subtracted'
+        text = 'has been subtracted from' if subtract else '"subtract_second_order = True"'
+        assert text in caplog.messages[-1], f'wrong warning: {caplog.messages[-1]}'
+        ivar[subtract] = coadd.all_ivar[0][good]
+    assert np.all(ivar[True] <= ivar[False]) and np.any(ivar[True] < ivar[False]), \
+        'the errors should include those of the second-order light'
+
+
+@pytest.mark.parametrize('instrument, expected', [
+    ('keck_kcwi', 'There is no correction'), ('gtc_maat', 'do not include the wavelengths')
+])
+def test_load_data_no_second_order(tmp_path, monkeypatch, caplog, instrument, expected):
+    """If the second-order light cannot be subtracted, there must be a warning,
+    and the data must not change.
+    """
+    with caplog.at_level('WARNING', logger='pypeit'):
+        coadd, flux = _load_synthetic_frame(
+            instrument, tmp_path, monkeypatch, lambda wave: np.full(wave.shape, 7.0), 1.2,
+            subtract_second_order=True
+        )
+    assert any(expected in m for m in caplog.messages), f'"{expected}" should be in a warning'
+    assert np.allclose(flux, 7.0, rtol=1e-3), 'the data should not change'
+    assert 'SECORDER' not in coadd.all_header[0], 'nothing has been subtracted'
+
+
+# ---------------------------------------------------------------------------
+# Flux calibration. The UVIS algorithm corrects the standard star for
+# atmospheric extinction, but the IR algorithm does not, so its zeropoints
+# include the extinction at the airmass of the standard star. In both cases,
+# the extinction of the science data must be corrected exactly once.
+# ---------------------------------------------------------------------------
+
+STD_AIRMASS = 1.3
+
+
+def _make_synthetic_sensfunc(algorithm, flam, sens_factor, atmext, wave_min=3500., wave_max=3800.):
+    """
+    Build the sensitivity function of a standard star that is observed at an
+    airmass of STD_AIRMASS, with the functions used by the UVIS and IR
+    algorithms.
+
+    Parameters
+    ----------
+    algorithm : str
+        Algorithm of the sensitivity function (UVIS or IR).
+    flam : float
+        True flux of the standard star, the same at all wavelengths.
+    sens_factor : float
+        Flux (F_lam) per count/s/Angstrom above the atmosphere.
+    atmext : :class:`~pypeit.core.atmextinction.AtmosphericExtinction`
+        Atmospheric extinction.
+    wave_min, wave_max : float, optional
+        Wavelength range of the sensitivity function.
+
+    Returns
+    -------
+    :class:`~pypeit.sensfunc.SensFunc`
+    """
+    wave = np.arange(wave_min, wave_max + 1., 2.)
+    exptime = 10.
+    gpm = np.ones(wave.size, dtype=bool)
+    nlam = flam / sens_factor / atmext.correction_factor(wave, airmass=STD_AIRMASS)
+    if algorithm == 'UVIS':
+        nlam, _, _ = flux_calib.counts2Nlam(
+            wave, nlam * exptime * 2., np.ones(wave.size), gpm, exptime, STD_AIRMASS, atmext
+        )
+    zeropoint, _ = flux_calib.compute_zeropoint(wave, nlam, gpm, np.full(wave.size, flam))
+    return sensfunc.SensFunc.from_dict(dict(
+        algorithm=algorithm, airmass=STD_AIRMASS, wave=wave[:,None], zeropoint=zeropoint[:,None]
+    ))
+
+
+@pytest.mark.parametrize('algorithm', ['UVIS', 'IR'])
+@pytest.mark.parametrize('airmass', [STD_AIRMASS, 1.05, 1.9])
+def test_load_data_corrects_extinction_once(tmp_path, monkeypatch, algorithm, airmass):
+    """A source of known flux must be recovered by the flux calibration of a
+    datacube, whichever sensitivity function algorithm is used, and whether it
+    is observed at the same, a lower, or a higher airmass than the standard.
+
+    Before version 3.0.2, the IR algorithm gave a flux that was too high by the
+    extinction at the airmass of the standard star.
+    """
+    atmext = load_spectrograph('keck_kcwi').get_atmospheric_extinction('closest')
+    flam, sens_factor = 3.0, 0.02
+    sens = _make_synthetic_sensfunc(algorithm, flam, sens_factor, atmext)
+    _, flux = _load_synthetic_frame(
+        'keck_kcwi', tmp_path, monkeypatch,
+        lambda wave: flam / sens_factor / atmext.correction_factor(wave, airmass=airmass),
+        airmass, sens=sens
+    )
+    assert np.allclose(flux, flam, rtol=1e-3), \
+        f'{algorithm} algorithm: the flux of a source at airmass {airmass} should be {flam}, ' \
+        f'not {np.median(flux):.3f}'
+
+
+@pytest.mark.parametrize('native', [True, False])
+def test_voxels_outside_sensfunc_range_are_masked(tmp_path, monkeypatch, caplog, native):
+    """The voxels outside the wavelength range of the sensitivity function must
+    be masked, with a warning, and the rest of the datacube must not change.
+    """
+    atmext = load_spectrograph('gtc_maat').get_atmospheric_extinction('closest')
+    sens = _make_synthetic_sensfunc('IR', 3.0, 0.02, atmext, wave_min=3620., wave_max=3650.)
+    cubes = {}
+    for name, this_sens in [('nosens', None), ('sens', sens)]:
+        coadd = _make_synthetic_coadd(
+            'gtc_maat', tmp_path, monkeypatch, lambda wave: np.full(wave.shape, 7.0), 1.2,
+            sens=this_sens, output_filename=name
+        )
+        caplog.clear()
+        with caplog.at_level('WARNING', logger='pypeit'):
+            coadd.run()
+        # The warning must be in the list printed after the datacubes are made
+        warned = 'Only 3620.0-3650.0 Angstrom can be flux calibrated' in caplog.messages[-1]
+        assert warned == (this_sens is not None), \
+            'the warning should be printed only if there are voxels that cannot be calibrated'
+        outfile = tmp_path / 'Science_cube' / (f'{name}_native.fits' if native else f'{name}.fits')
+        assert outfile.is_file(), f'{outfile} was not written'
+        cubes[name] = DataCube.from_file(str(outfile))
+    nosens, cube = cubes['nosens'], cubes['sens']
+    assert np.array_equal(cube.wave, nosens.wave), \
+        'the wavelength range of the datacube should not depend on the sensitivity function'
+    assert cube.flux.shape == nosens.flux.shape, 'the size of the datacube should not change'
+    dwave = np.median(np.diff(cube.wave))
+    outside = (cube.wave < 3620. - dwave) | (cube.wave > 3650. + dwave)
+    inside = (cube.wave > 3620. + dwave) & (cube.wave < 3650. - dwave)
+    assert np.sum(outside) > 10 and np.sum(inside) > 10, 'the test needs both types of voxels'
+    assert np.any(nosens.bpm[outside] == 0), 'these voxels are good without flux calibration'
+    assert np.all(cube.bpm[outside] == 1), 'voxels outside the range should be masked'
+    assert np.all(cube.flux[outside] == 0), 'masked voxels should have zero flux'
+    assert np.array_equal(cube.bpm[inside], nosens.bpm[inside]), \
+        'the mask of the calibrated voxels should not change'
+    good = cube.bpm == 0
+    assert np.all(cube.flux[good] > 0) and np.all(cube.sig[good] > 0), \
+        'all unmasked voxels should be flux calibrated'
+    assert np.all(np.isfinite(cube.sig)), 'the errors should be finite'
+
+
+def test_sensfunc_without_overlap(tmp_path, monkeypatch):
+    """A sensitivity function that does not overlap with the data is an error."""
+    atmext = load_spectrograph('gtc_maat').get_atmospheric_extinction('closest')
+    sens = _make_synthetic_sensfunc('IR', 3.0, 0.02, atmext, wave_min=5000., wave_max=6000.)
+    with pytest.raises(PypeItError, match='does not overlap'):
+        _load_synthetic_frame(
+            'gtc_maat', tmp_path, monkeypatch, lambda wave: np.full(wave.shape, 7.0), 1.2,
+            sens=sens
+        )
+
+
+# ---------------------------------------------------------------------------
+# Warnings printed after the datacubes are made
+# ---------------------------------------------------------------------------
+
+def _run_synthetic_coadd(tmp_path, monkeypatch, caplog, **kwargs):
+    """
+    Make the datacubes of a synthetic KCWI frame, which covers 3600-3678
+    Angstrom.
+
+    Returns
+    -------
+    coadd : :class:`~pypeit.coadd3d.SlicerIFUCoAdd3D`
+    messages : list
+        The messages of the final list of warnings.
+    """
+    coadd = _make_synthetic_coadd(
+        'keck_kcwi', tmp_path, monkeypatch, lambda wave: np.full(wave.shape, 7.0), 1.2, **kwargs
+    )
+    caplog.clear()
+    with caplog.at_level('WARNING', logger='pypeit'):
+        coadd.run()
+    return coadd, [m for m in caplog.messages if m.startswith('(')]
+
+
+def test_no_datacube_warnings(tmp_path, monkeypatch, caplog):
+    """There should be no warnings if the datacube has the range of the data."""
+    coadd, messages = _run_synthetic_coadd(tmp_path, monkeypatch, caplog)
+    assert len(messages) == 0, f'no warnings were expected, not {messages}'
+    cube = DataCube.from_file(str(tmp_path / 'Science_cube' / 'test_load_data.fits'))
+    assert abs(coadd.cube_range['wave'][0] - cube.wave[0]) <= coadd.voxel_size['wave'] \
+        and abs(coadd.cube_range['wave'][1] - cube.wave[-1]) <= coadd.voxel_size['wave'], \
+        'the recorded wavelength range should be that of the datacube'
+    # Only native cubes
+    coadd, messages = _run_synthetic_coadd(
+        tmp_path, monkeypatch, caplog, combine=False, output_filename='native'
+    )
+    assert len(messages) == 0, f'no warnings were expected for native cubes, not {messages}'
+
+
+@pytest.mark.parametrize('limits, expected', [
+    ({'wave_min': 3630.0}, []),
+    ({'wave_min': 3000.0}, ['wavelength range of the datacube']),
+    ({'wave_max': 3900.0}, ['wavelength range of the datacube']),
+    ({'dec_max': 10.1}, ['Dec range of the datacube']),
+    ({'dec_min': 9.9}, ['Dec range of the datacube']),
+    ({'dec_min': 9.9, 'wave_min': 3000.0},
+     ['Dec range of the datacube', 'wavelength range of the datacube'])
+])
+def test_datacube_larger_than_data(tmp_path, monkeypatch, caplog, limits, expected):
+    """A datacube that is larger than the data must give a warning.  The limits
+    set by the user must be used, also if only one limit is set.
+    """
+    coadd, messages = _run_synthetic_coadd(tmp_path, monkeypatch, caplog, **limits)
+    assert len(messages) == len(expected), f'expected {len(expected)} warnings, not {messages}'
+    for i, (message, text) in enumerate(zip(messages, expected)):
+        assert message.startswith(f'({i+1}/{len(expected)}) The {text}'), \
+            f'wrong warning: {message}'
+        assert 'larger than that of the data' in message, f'wrong warning: {message}'
+    for key, value in limits.items():
+        coord, side = key.split('_')
+        limit = coadd.cube_range[coord][0 if side == 'min' else 1]
+        assert abs(limit - value) <= 1.5 * coadd.voxel_size[coord], \
+            f'the datacube should have {key}={value}, not {limit}'
+
+
+def test_datacube_smaller_than_data(tmp_path, monkeypatch, caplog):
+    """A datacube that does not include all spaxels must give a warning."""
+    coadd, _ = _run_synthetic_coadd(tmp_path, monkeypatch, caplog)
+    dec_min, dec_max = coadd.cube_range['dec']
+    _, messages = _run_synthetic_coadd(
+        tmp_path, monkeypatch, caplog, output_filename='small', dec_min=0.5*(dec_min + dec_max)
+    )
+    assert len(messages) == 1, f'one warning was expected, not {messages}'
+    assert 'The Dec range of the datacube' in messages[0] and 'smaller than' in messages[0], \
+        f'wrong warning: {messages[0]}'
+
+
+def test_datacube_beyond_arc_lines():
+    """Wavelengths far beyond the arc lines must give a warning, unless they
+    are masked because they cannot be flux calibrated.
+    """
+    spectrograph = load_spectrograph('keck_kcwi')
+    kwargs = dict(line_range=(3651.0, 9151.0))
+    wave = {'wave': (1724.0, 9782.0)}
+    for sens_range, expected in [
+        (None, ['based on arc lines']),
+        ({'sens.fits': (1000.0, 10000.0)}, ['based on arc lines']),
+        ({'sens.fits': (3400.0, 9400.0)}, ['26% of the wavelength range'])
+    ]:
+        messages = spectrograph.warnings_coadd_datacube(
+            'BL', wave, wave, {'wave': 2.5}, sens_range=sens_range, **kwargs
+        )
+        assert len(messages) == len(expected) and \
+            all(text in message for text, message in zip(expected, messages)), \
+            f'expected {expected} with a sensitivity function that covers {sens_range}, ' \
+            f'not {messages}'
+    # Most datacubes extend a little beyond the arc lines
+    wave = {'wave': (3951.0, 4468.0)}
+    messages = spectrograph.warnings_coadd_datacube(
+        'BH2', wave, wave, {'wave': 0.1}, line_range=(4006.0, 4416.0)
+    )
+    assert len(messages) == 0, f'no warnings were expected for a small difference, not {messages}'
+
+
+def test_arc_line_range():
+    """The range of the arc lines is the one common to all slits, without those
+    that have no wavelength solution.
+    """
+    wavesol = Table({'IDs_Wave_range': [
+        ' 3651.198 -  9151.183', '    0.000 -     0.000', ' 3660.000 -  9204.284'
+    ]})
+    assert arc_line_range(wavesol) == (3660.0, 9151.183), 'wrong range of arc lines'
+    assert arc_line_range(wavesol[1:2]) is None, 'there are no lines without a solution'
+    assert arc_line_range(None) is None, 'old spec2d files can have no wavelength diagnostics'
+
+
+def test_extinction_airmass_unknown_algorithm():
+    """The extinction cannot be corrected if the algorithm is not known."""
+    sens = sensfunc.SensFunc.from_dict(dict(airmass=STD_AIRMASS))
+    with pytest.raises(PypeItError, match='algorithm is None'):
+        sens.extinction_airmass(1.1)
 
 
 # ---------------------------------------------------------------------------
@@ -1932,6 +2614,83 @@ def test_check_spat_flexure_different_slits(caplog):
         'A warning should be printed for frames with different slits'
 
 
+def test_sky_frame_bpm():
+    # The bad pixels of a dedicated sky frame are masked in the science
+    # frame, except for the pixels with low counts (MINCOUNTS) and the pixels
+    # masked during the extraction of the sky frame (EXTRACT)
+    from types import SimpleNamespace
+    from pypeit.coadd3d import sky_frame_bpm
+    from pypeit.images.imagebitmask import ImageBitMaskArray
+    shape = (5, 5)
+    bpmmask = ImageBitMaskArray(shape)
+    bpmmask.turn_on('CR', select=(0, 0))
+    bpmmask.turn_on('MINCOUNTS', select=(1, 1))
+    bpmmask.turn_on('EXTRACT', select=(2, 2))
+    bpmmask.turn_on('BPM', select=(3, 3))
+    ivarraw = np.ones(shape)
+    ivarraw[4, 4] = 0.0
+    bpm = sky_frame_bpm(SimpleNamespace(bpmmask=bpmmask, ivarraw=ivarraw))
+    expected = np.zeros(shape, dtype=bool)
+    expected[0, 0] = expected[3, 3] = expected[4, 4] = True
+    assert np.array_equal(bpm, expected), \
+        'Only the CR, BPM and zero-ivar pixels of the sky frame should be masked'
+
+
+def test_sky_subtracted_ivar():
+    # The variance of a scaled sky frame is added to the variance of the
+    # science frame, and pixels with zero inverse variance stay masked
+    from pypeit.coadd3d import sky_subtracted_ivar
+    ivar = np.array([4.0, 1.0, 0.0])
+    sky_var = np.array([0.25, 1.0, 1.0])
+    assert np.allclose(sky_subtracted_ivar(ivar, sky_var, 2.0), [0.8, 0.2, 0.0])
+
+    # flux * sqrt(ivar) of a sky-subtracted white-noise image has a standard
+    # deviation of 1
+    rng = np.random.default_rng(1)
+    npix = 100000
+    sig_sci, sig_sky, scale = rng.uniform(0.5, 2.0, npix), rng.uniform(0.5, 2.0, npix), 1.3
+    sci, sky = rng.normal(0.0, sig_sci), rng.normal(0.0, sig_sky)
+    ivar = sky_subtracted_ivar(1 / sig_sci**2, sig_sky**2, scale)
+    assert abs(np.std((sci - scale * sky) * np.sqrt(ivar)) - 1) < 0.01, \
+        'The inverse variance does not describe the noise of the sky-subtracted image'
+
+
+def test_get_current_skysub_sky_frame(monkeypatch):
+    # A dedicated sky frame is scaled to the exposure time of the science
+    # frame, and so are its variance and bad-pixel mask; the sky model of the
+    # science frame has no variance or bad-pixel mask
+    from types import SimpleNamespace
+    from pypeit import spec2dobj
+    from pypeit.images.imagebitmask import ImageBitMaskArray
+    shape = (4, 6)
+    bpmmask = ImageBitMaskArray(shape)
+    bpmmask.turn_on('CR', select=(1, 2))
+    sky = SimpleNamespace(sciimg=np.full(shape, 10.0), ivarraw=np.full(shape, 0.1),
+                          bpmmask=bpmmask, scaleimg=np.ones(shape), slits=None,
+                          sci_spat_flexure=None, head0=None)
+    monkeypatch.setattr(spec2dobj.Spec2DObj, 'from_file', lambda *args, **kwargs: sky)
+    # The sky frame has an exposure time of 50s, and the science frame 100s
+    coadd = SimpleNamespace(skysub_default='image', detname='DET01', chk_version=False,
+                            spectrograph=SimpleNamespace(get_meta_value=lambda hdr, key: 50.0))
+    sci = SimpleNamespace(skymodel=np.full(shape, 5.0), scaleimg=np.ones(shape))
+
+    this_skysub, skyImg, skyScl, skyVar, skyBpm = SlicerIFUCoAdd3D.get_current_skysub(
+        coadd, sci, 100.0, opts_skysub='spec2d_sky.fits')
+    assert this_skysub == 'spec2d_sky.fits'
+    assert np.allclose(skyImg, 20.0), 'The sky frame should be scaled to the exposure time'
+    assert np.allclose(skyVar, 40.0), \
+        'The variance of the sky frame should be scaled by the square of the exposure time ratio'
+    expected = np.zeros(shape, dtype=bool)
+    expected[1, 2] = True
+    assert np.array_equal(skyBpm, expected), 'The cosmic ray of the sky frame should be masked'
+
+    this_skysub, skyImg, skyScl, skyVar, skyBpm = SlicerIFUCoAdd3D.get_current_skysub(
+        coadd, sci, 100.0, opts_skysub='image')
+    assert this_skysub == 'image' and np.allclose(skyImg, 5.0)
+    assert skyVar is None and skyBpm is None, \
+        'The sky model of the science frame should have no variance or bad-pixel mask'
+
+
 def test_add_grating_corr_requires_waveimg(tmp_path):
     # The grating correction uses the wavelength image of the pixel flat, and
     # an old Flat file without it must be regenerated
@@ -1964,3 +2723,36 @@ def test_spat_flexure_header(tmp_path):
     with fits.open(ofile) as hdus:
         assert np.isclose(hdus['FLUX'].header['SPATF001'], 1.25), \
             'Spatial flexure not written to the datacube'
+
+
+@pytest.mark.parametrize('nwarn', [0, 2])
+def test_coadd_datacube_final_message(tmp_path, monkeypatch, nwarn):
+    """The last message of ``pypeit_coadd_datacube`` must be the number of
+    warnings, if there are any.
+    """
+    (tmp_path / 'spec2d_test.fits').touch()
+    coadd3d_file = tmp_path / 'test.coadd3d'
+    coadd3d_file.write_text(
+        '[rdx]\n    spectrograph = gtc_maat\n\nspec2d read\n'
+        f'path {tmp_path}\nfilename\nspec2d_test.fits\nspec2d end\n'
+    )
+
+    def run():
+        for i in range(nwarn):
+            log.warning(f'Warning {i}')
+
+    monkeypatch.setattr(
+        CoAdd3D, 'get_instance', lambda *args, **kwargs: SimpleNamespace(run=run)
+    )
+    log_file = tmp_path / 'test.log'
+    CoAddDataCube.main(CoAddDataCube.parse_args([
+        str(coadd3d_file), '--log_file', str(log_file)
+    ]))
+    log.close_file()
+    last = log_file.read_text().strip().split('\n')[-1]
+    if nwarn == 0:
+        assert 'Execution time' in last, f'there were no warnings, but the last message is: {last}'
+    else:
+        assert f'Number of warnings issued while making the datacubes: {nwarn}' in last, \
+            f'the last message should be the number of warnings, not: {last}'
+        assert str(log_file) in last, 'the user should be told where the warnings are'

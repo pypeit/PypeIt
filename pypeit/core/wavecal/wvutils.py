@@ -153,7 +153,7 @@ def get_sampling(waves, pix_per_R=3.0):
 
 # TODO: the other methods iref should be deprecated or removed
 def get_wave_grid(waves=None, gpms=None, wave_method='linear', iref=0, wave_grid_min=None,
-                  wave_grid_max=None, dwave=None, dv=None, dloglam=None, wave_grid_input=None, 
+                  wave_grid_max=None, dwave=None, dv=None, dloglam=None, wave_grid_input=None,
                   spec_samp_fact=1.0):
     """
     Create a new wavelength grid for spectra to be rebinned and coadded.
@@ -204,7 +204,7 @@ def get_wave_grid(waves=None, gpms=None, wave_method='linear', iref=0, wave_grid
             basically multiples the 'native' spectral pixels by
             ``spec_samp_fact``, i.e. units ``spec_samp_fact`` are pixels.
         wave_grid_input (`numpy.ndarray`_, optional):
-            User input wavelength grid to be used with the 'user_input' wave_method. 
+            User input wavelength grid to be used with the 'user_input' wave_method.
             Shape is (nspec_input,)
 
     Returns:
@@ -384,7 +384,7 @@ def shift_and_stretch(spec, shift, stretch, stretch2, stretch_func='quadratic'):
     stretch_func : str, optional, default = 'quadratic'
         Use quadratic ('quadratic') or linear ('linear') stretch.
 
-    
+
 
     Returns
     -------
@@ -413,11 +413,11 @@ def shift_and_stretch(spec, shift, stretch, stretch2, stretch_func='quadratic'):
     # Positive value of shift means features shift to larger pixel values
 
     nspec = spec.shape[0]
-    
+
     # Can do the stretch and shift in one operation
     if stretch_func == 'linear': stretch2 = 0.0
 
-    return scipy.interpolate.interp1d(np.arange(nspec)**2*stretch2 + np.arange(nspec)*stretch + shift, 
+    return scipy.interpolate.interp1d(np.arange(nspec)**2*stretch2 + np.arange(nspec)*stretch + shift,
                                            spec, kind=stretch_func, bounds_error=False, fill_value=0.0)(np.arange(nspec))
 
 
@@ -608,10 +608,10 @@ def xcorr_shift(inspec1, inspec2, percent_ceil=50.0, use_raw_arc=False, sigdetec
         return 0.0, 0.0
 
     nspec = y1.shape[0]
-    if lag_range is not None:  
-        lagmin = lag_range[0]  
-        lagmax = lag_range[1]  
-    else:  
+    if lag_range is not None:
+        lagmin = lag_range[0]
+        lagmax = lag_range[1]
+    else:
         lagmin = int((-nspec + 1) * max_lag_frac)
         lagmax = int((nspec - 1) * max_lag_frac)
 
@@ -718,7 +718,7 @@ def xcorr_shift_stretch(inspec1, inspec2, cc_thresh=-1.0, percent_ceil=50.0, use
         because the linear approximation used to transform the arc
         starts to break down.
     max_lag_frac: float, default = 1.0
-        Maximum range of lags over which to compute the cross correlation, 
+        Maximum range of lags over which to compute the cross correlation,
         expressed as a fraction of the length of the vectors being cross-correlated.
     seed: int or np.random.RandomState, optional, default = None
         Seed for scipy.optimize.differential_evolution optimizer. If not
@@ -804,11 +804,11 @@ def xcorr_shift_stretch(inspec1, inspec2, cc_thresh=-1.0, percent_ceil=50.0, use
             x0_guess = np.array([shift_cc, 1.0, 0.0])
         elif stretch_func == 'linear':
             bounds = [lag_range, stretch_mnmx, (0.0,0.0)]
-            x0_guess = np.array([shift_cc, 1.0, 0.0])        
+            x0_guess = np.array([shift_cc, 1.0, 0.0])
         else:
             raise PypeItError('Unrecognized stretch_func')
         result = scipy.optimize.differential_evolution(
-                zerolag_shift_stretch, args=(y1,y2), x0=x0_guess, tol=toler, 
+                zerolag_shift_stretch, args=(y1,y2), x0=x0_guess, tol=toler,
                 bounds=bounds, disp=False, polish=True, seed=seed)
     except PypeItError:
         log.warning("Differential evolution failed.")
@@ -851,7 +851,7 @@ def xcorr_shift_stretch(inspec1, inspec2, cc_thresh=-1.0, percent_ceil=50.0, use
         print('REFERENCE MAX', np.max(y2))
         plt.plot(x1,y2_trans/y2_trans.max(), 'r-', drawstyle='steps', label='inspec2, reference shift & stretch')
         plt.title('shift= {:5.3f}'.format(shift_out) +
-                  ',  stretch = {:7.5f}'.format(stretch_out) + 
+                  ',  stretch = {:7.5f}'.format(stretch_out) +
                                     ',  stretch2 = {:7.5f}'.format(stretch2_out) + ', corr = {:5.3f}'.format(corr_out))
         plt.legend()
         plt.show()

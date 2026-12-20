@@ -85,3 +85,12 @@ class CoAddDataCube(scriptbase.ScriptBase):
 
         # Report the execution time
         log.info(utils.get_time_string(time.time()-tstart))
+
+        # Make sure that the user does not miss any warnings
+        n_warn = log.n_warnings
+        if n_warn > 0:
+            where = '' if log.fh is None else f' (see {log.log_file})'
+            log.warning(
+                f'Number of warnings issued while making the datacubes: {n_warn}{where}.  Please '
+                'read all of them, to make sure that your datacubes are prepared as you intend.'
+            )

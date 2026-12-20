@@ -379,7 +379,7 @@ class BuildWaveTilts:
             All trace dict's
         tilts (`numpy.ndarray`_):
             Tilts for a single slit/order
-        all_tilts (list): 
+        all_tilts (list):
             Tuple of tilts `numpy.ndarray`_ objects
         final_tilts (`numpy.ndarray`_):
             Final tilts image
@@ -837,7 +837,7 @@ class BuildWaveTilts:
         self.final_tilts = np.zeros(self.shape_science,dtype=float)
         max_spat_dim = (np.asarray(self.par['spat_order']) + 1).max()
         max_spec_dim = (np.asarray(self.par['spec_order']) + 1).max()
-        self.coeffs = np.zeros((max_spec_dim, max_spat_dim,self.slits.nslits))
+        self.coeffs = np.zeros((max_spec_dim, max_spat_dim, self.slits.nslits))
         self.spat_order = np.zeros(self.slits.nslits, dtype=int)
         self.spec_order = np.zeros(self.slits.nslits, dtype=int)
 
@@ -1194,7 +1194,7 @@ def show_tilts_mpl(tilt_img, tilt_traces, show_traces=False, left_edges=None,
     legend = plt.legend(handles=handles, labelcolor=lcolors, loc=3, markerscale=2, frameon=False)
     for h in legend.legend_handles:
         h.set_alpha(1)
-    
+
     plt.ylabel('Spectral pixel index')
     plt.xlabel('Spatial pixel index')
     plt.show()

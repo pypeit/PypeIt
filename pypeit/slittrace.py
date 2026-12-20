@@ -1348,12 +1348,12 @@ class SlitTraceSet(calibframe.CalibFrame):
         Only sensibly used for mosaic images
 
         Args:
-            spat_id (`int`): 
+            spat_id (`int`):
                 spat_id value for the slit of interest
-            det_img (`numpy.ndarray`_): 
+            det_img (`numpy.ndarray`_):
                 :obj:`int` image specifying the detector number
                 (1-based) for each pixel in the mosaic
-            slit_img (`numpy.ndarray`_, optional): 
+            slit_img (`numpy.ndarray`_, optional):
                 image identifying each pixel with its associated slit.
 
         Returns:
@@ -1364,7 +1364,7 @@ class SlitTraceSet(calibframe.CalibFrame):
             slit_img = self.slit_img()
         # Find the most common detector value
         det, cnt = np.unique(
-            det_img[(slit_img == spat_id) & (det_img > 0)], 
+            det_img[(slit_img == spat_id) & (det_img > 0)],
             return_counts=True)
         return det[np.argmax(cnt)]
 

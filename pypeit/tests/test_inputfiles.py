@@ -665,6 +665,31 @@ def test_coadd3d_basic():
     c3.vet()
 
 
+@pytest.mark.parametrize('key', ['skysub_frame', 'scale_corr'])
+def test_coadd3d_mode_keywords(tmp_path, key):
+    other = tmp_path / 'spec2d_other.fits'
+    other.touch()
+    entries = ['none', 'image', 'default', 'None', other.name]
+    tbl = Table()
+    tbl['filename'] = [f'spec2d_{i}.fits' for i in range(len(entries))]
+    for name in tbl['filename']:
+        (tmp_path / name).touch()
+    tbl[key] = entries
+    c3 = inputfiles.Coadd3DFile(
+        config={'rdx': {'spectrograph': 'gtc_maat'}}, file_paths=[str(tmp_path)], data_table=tbl,
+        setup=None, vet=True
+    )
+    options = c3.options[key]
+    assert options[:4] == entries[:4], \
+        f'{key}: the path should not be added to keywords that select a mode'
+    assert options[4] == str(other), f'{key}: the path should be added to the name of a file'
+
+    # A single value applies to all frames
+    c3.data[key] = ['none'] + ['#']*(len(entries) - 1)
+    assert c3.options[key] == ['none']*len(entries), \
+        f'{key}: a single keyword should be used for all frames'
+
+
 def test_telluric_basic():
     root = Path(tstutils.data_output_path('')).absolute()
     tfile = inputfiles.TelluricFile(config={'rdx': {}}, file_paths=[str(root)], data_table=None, setup=None, vet=False)
