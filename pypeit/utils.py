@@ -475,58 +475,6 @@ def to_string(data, use_repr=True, verbatim=False):
     return data.__repr__() if use_repr else str(data)
 
 
-def string_table(tbl, delimeter='print', has_header=True):
-    """
-    Provided the array of data, format it with equally spaced columns
-    and add a header (first row) and contents delimeter.
-
-    Args:
-        tbl (`numpy.ndarray`_):
-            Array of string representations of the data to print.
-        delimeter (:obj:`str`, optional):
-            If the first row in the table containts the column headers (see
-            ``has_header``), this sets the delimeter between first table row and
-            the column data. Use ``'print'`` for a simple line of hyphens,
-            anything else results in an ``rst`` style table formatting.
-        has_header (:obj:`bool`, optional):
-            The first row in ``tbl`` contains the column headers.
-
-    Returns:
-        :obj:`str`: Single long string with the data table.
-    """
-    nrows, ncols = tbl.shape
-    col_width = [np.amax([len(dij) for dij in dj]) for dj in tbl.T]
-
-    _nrows = nrows
-    start = 1
-    if delimeter != 'print':
-        _nrows += 2
-        start += 1
-    if has_header:
-        _nrows += 1
-        start += 1
-
-    row_string = [''] * _nrows
-
-    for i in range(start, nrows + start - 1):
-        row_string[i] = '  '.join([tbl[1 + i - start, j].ljust(col_width[j]) for j in range(ncols)])
-    if delimeter == 'print':
-        # Heading row
-        row_string[0] = '  '.join([tbl[0, j].ljust(col_width[j]) for j in range(ncols)])
-        # Delimiter
-        if has_header:
-            row_string[1] = '-' * len(row_string[0])
-        return '\n'.join(row_string) + '\n'
-
-    # For an rst table
-    row_string[0] = '  '.join(['=' * col_width[j] for j in range(ncols)])
-    row_string[1] = '  '.join([tbl[0, j].ljust(col_width[j]) for j in range(ncols)])
-    if has_header:
-        row_string[2] = row_string[0]
-    row_string[-1] = row_string[0]
-    return '\n'.join(row_string) + '\n'
-
-
 def spec_atleast_2d(wave, flux, ivar, gpm, log10_blaze_function=None, copy=False):
     """
     Force spectral arrays to be 2D.
@@ -1529,6 +1477,73 @@ def linear_interpolate_extrapolate(x, xp, fp):
     return f0 + slope * (x - x0)  # naturally extrapolates at boundaries
 
 
+def interp1d_rows(x, y, x_new):
+    """
+    Linearly interpolate (and extrapolate) each row of a 2D array.
+
+    For each row ``i``, the result is the same as
+
+    .. code-block:: python
+
+        interp1d(x[i], y[i], kind='linear', bounds_error=False,
+                 fill_value='extrapolate')(x_new[i])
+
+    but all rows are interpolated at once.  The abscissae are sorted, and the
+    interval used for each new abscissa is chosen, exactly as in ``interp1d``.
+    The interpolation itself uses the arithmetic of ``interp1d`` in SciPy 1.18
+    and later (de Boor's algorithm, which is exact at the abscissae), which
+    therefore give identical results; earlier versions of SciPy used a
+    different arithmetic, and their results differ by rounding errors.
+
+    Parameters
+    ----------
+    x : `numpy.ndarray`_
+        The abscissae of each row, shape ``(nrow, n)``, with ``n >= 2``.  The
+        values in each row need not be sorted.
+    y : `numpy.ndarray`_
+        The ordinates of each row, same shape as ``x``.
+    x_new : `numpy.ndarray`_
+        The abscissae at which to interpolate each row, shape ``(nrow, m)``.
+
+    Returns
+    -------
+    `numpy.ndarray`_
+        The interpolated values, shape ``(nrow, m)``.
+
+    Notes
+    -----
+    This function is meant for many rows, each with few abscissae (e.g., the
+    edges or alignment traces of a slit at each spectral pixel).  In this case,
+    it is much faster than interpolating one row at a time, either in a loop or
+    with ``numpy.apply_along_axis``; e.g., for 4000 rows with ``n = 2`` and
+    ``m = 50``, it is about 10 times faster than applying
+    :func:`linear_interpolate_extrapolate` to each row, and about 20 times
+    faster than applying `scipy.interpolate.interp1d`_.  The time needed to find
+    the interval containing each new abscissa grows linearly with ``n``, and
+    the advantage is lost for ``n`` of several hundred.
+    """
+    # interp1d casts the ordinates (but not the abscissae) to floating point
+    if not np.issubdtype(y.dtype, np.inexact):
+        y = y.astype(float)
+    # Sort each row by its abscissae, as interp1d does
+    srt = np.argsort(x, axis=1, kind='mergesort')
+    x = np.take_along_axis(x, srt, axis=1)
+    y = np.take_along_axis(y, srt, axis=1)
+    # Equivalent to np.searchsorted(x[i], x_new[i]) for each row: the number of
+    # abscissae smaller than each new value
+    indx = np.zeros(x_new.shape, dtype=int)
+    for j in range(x.shape[1]):
+        indx += x[:, j:j+1] < x_new
+    indx = np.clip(indx, 1, x.shape[1]-1)
+    x_lo = np.take_along_axis(x, indx-1, axis=1)
+    x_hi = np.take_along_axis(x, indx, axis=1)
+    y_lo = np.take_along_axis(y, indx-1, axis=1)
+    y_hi = np.take_along_axis(y, indx, axis=1)
+    # The same arithmetic as interp1d in SciPy 1.18 and later
+    dx = x_hi - x_lo
+    return (x_new - x_lo) / dx * y_hi + (x_hi - x_new) / dx * y_lo
+
+
 def replace_bad(frame, bpm):
     """ Find all bad pixels, and replace the bad pixels with the nearest good pixel
 
@@ -2354,3 +2369,34 @@ def eval_list(inp:list[str]) -> list[list]:
         A list of lists with the converted elements.
     """
     return _eval_iter(inp, '[', ']', list)
+
+
+def init_arg_values():
+    """
+    Return the argument names and values of the calling function.
+
+    This replaces the ``inspect.getargvalues(inspect.currentframe())`` idiom
+    used by many ``__init__`` methods to collect their arguments.  Since Python
+    3.13 (`PEP 667`_), a frame's ``f_locals`` is a proxy that holds a reference
+    back to the frame.  Assigning that proxy to a local variable of the same
+    frame creates a reference cycle (frame -> proxy -> frame), so ``self`` and
+    every argument (often large arrays) survive until the cyclic garbage
+    collector happens to run.  Here, the proxy only lives in *this* function's
+    frame and only a plain :obj:`dict` is returned, so no cycle is formed.
+
+    .. _PEP 667: https://peps.python.org/pep-0667/
+
+    Returns
+    -------
+    args : :obj:`list`
+        The names of the calling function's positional-or-keyword arguments,
+        in order, including ``self`` for a method.
+    values : :obj:`dict`
+        The values of those arguments, keyed by name.
+    """
+    frame = inspect.currentframe().f_back
+    try:
+        args, _, _, values = inspect.getargvalues(frame)
+        return args, {k: values[k] for k in args}
+    finally:
+        del frame

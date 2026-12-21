@@ -469,7 +469,10 @@ def build_cube_common(det_fiber_data, spectrograph, targetx, targety,
     w.wcs.cunit = [units.degree, units.degree, units.Angstrom]
     w.wcs.ctype = ['RA---TAN', 'DEC--TAN', 'WAVE']
     w.wcs.crval = [coord.ra.degree, coord.dec.degree, wave_grid[0]]
-    w.wcs.crpix = [nx / 2.0, ny / 2.0, 1.0]
+    # The pointing is at the origin of the fiber layout (cf. project_to_sky),
+    # which is generally not at the center of the grid.  FITS pixels are
+    # 1-indexed.
+    w.wcs.crpix = [1.0 - x_min / scl, 1.0 - y_min / scl, 1.0]
     w.wcs.cd = np.array([[cd11, cd12, 0.0],
                          [cd21, cd22, 0.0],
                          [0.0, 0.0, dwv]])
@@ -489,7 +492,7 @@ def build_cube_common(det_fiber_data, spectrograph, targetx, targety,
     hdr['INTERP'] = (method, 'Spatial interpolation method')
 
     # Copy useful keywords from raw header
-    for key in ['OBJECT', 'EXPTIME', 'DATE-OBS', 'DISPERSE', 'FILTER']:
+    for key in ['OBJECT', 'EXPTIME', 'DATE-OBS', 'DISPERSE', 'FILTER', 'POSANG']:
         if key in raw_hdr:
             hdr[key] = raw_hdr[key]
 
@@ -521,9 +524,10 @@ def build_cube_common(det_fiber_data, spectrograph, targetx, targety,
 def project_to_sky(x_arcsec, y_arcsec, raw_hdr, spectrograph):
     """Project instrument-frame fiber offsets to sky coordinates.
 
-    Uses the spectrograph's shared TAN/POSANG WCS convention
-    (:meth:`~pypeit.spectrographs.spectrograph.Spectrograph.ifu_sky_wcs`) so
-    that the extracted hex view aligns with the matching datacube.
+    Uses the spectrograph's projection (e.g.
+    :meth:`~pypeit.spectrographs.mmt_binospec.MMTBINOSPECIFUSpectrograph.fiber_sky_coords`),
+    which shares its TAN/POSANG convention with the datacube WCS, so that the
+    extracted hex view aligns with the matching datacube.
 
     Parameters
     ----------
@@ -533,33 +537,14 @@ def project_to_sky(x_arcsec, y_arcsec, raw_hdr, spectrograph):
         Primary header from the spec1d file, providing ``RA``, ``DEC``,
         and (optionally) ``POSANG``.
     spectrograph : :class:`~pypeit.spectrographs.spectrograph.Spectrograph`
-        Provides the ``ifu_sky_wcs`` reference-coordinate/CD-matrix helper.
+        Provides the ``fiber_sky_coords`` projection.
 
     Returns
     -------
     ra, dec : `numpy.ndarray`_
         Fiber RA/Dec in degrees, same shape as the inputs.
     """
-    # The inputs are already in arcsec and are fed directly to pixel_to_world
-    # below as the WCS pixel coordinates, so the WCS scale is fixed at 1 arcsec
-    # per unit step: a fiber offset of N arcsec maps to N arcsec on sky.  This
-    # is a units identity, not the output sampling (cf. build_cube_common, which
-    # passes the real spatial_scale).
-    coord, cd = spectrograph.ifu_sky_wcs(raw_hdr, 1.0)
-
-    w = wcs.WCS(naxis=2)
-    w.wcs.ctype = ['RA---TAN', 'DEC--TAN']
-    w.wcs.crval = [coord.ra.degree, coord.dec.degree]
-    # crpix is FITS 1-indexed; pixel_to_world is 0-indexed.  Setting crpix=1
-    # makes pixel (0, 0) == reference pixel == crval.
-    w.wcs.crpix = [1.0, 1.0]
-    w.wcs.cd = cd
-    w.wcs.lonpole = 180.0
-    w.wcs.latpole = 0.0
-
-    sky = w.pixel_to_world(np.asarray(x_arcsec, dtype=float),
-                           np.asarray(y_arcsec, dtype=float))
-    return np.atleast_1d(sky.ra.degree), np.atleast_1d(sky.dec.degree)
+    return spectrograph.fiber_sky_coords(x_arcsec, y_arcsec, raw_hdr)
 
 
 def resample_and_combine(waves, fluxes, ivars):
@@ -657,7 +642,10 @@ def load_fibers(sobjs, spectrograph, targetx, targety, prefix='OPT'):
     -------
     :obj:`list` of :obj:`dict`
         One record per surviving science fiber, with keys ``wave``, ``flux``,
-        ``ivar``, ``x``, ``y``, ``fiber_id``, ``fiber_type``, ``det``.
+        ``ivar``, ``x``, ``y``, ``ra``, ``dec``, ``fiber_id``, ``fiber_type``,
+        ``det``.  ``ra`` and ``dec`` are the sky coordinates of the fiber in
+        degrees from the spec1d file (``RA`` and ``DEC``); they are None if
+        the file does not have them.
 
     Raises
     ------
@@ -697,6 +685,8 @@ def load_fibers(sobjs, spectrograph, targetx, targety, prefix='OPT'):
                 'ivar': np.asarray(getattr(sobj, ivar_key), dtype=float),
                 'x': float(targetx[layout[i]]),
                 'y': float(targety[layout[i]]),
+                'ra': None if sobj.RA is None else float(sobj.RA),
+                'dec': None if sobj.DEC is None else float(sobj.DEC),
                 'fiber_id': int(fiber_ids[i]),
                 'fiber_type': str(fiber_types[i]),
                 'det': det_name,
@@ -1179,8 +1169,14 @@ def extract_point_source(
 
     # Convert from counts/s/Ang/arcsec**2 to counts. The sensitivity function expects counts as input
     numwave, numyy, numxx = flxcube.shape
-    dspat_x = np.abs(wcscube.wcs.cdelt[0] * wcscube.wcs.cunit[0].to(units.arcsec))
-    dspat_y = np.abs(wcscube.wcs.cdelt[1] * wcscube.wcs.cunit[1].to(units.arcsec))
+    # Get the pixel scales from the full linear transformation of the WCS, not
+    # just CDELT.  Native-sampling cubes store their pixel scale in the PC (or
+    # CD) matrix with CDELT=1.  Note that computing the scales can convert the
+    # WCS units (e.g., Angstrom to m), so cunit must be read afterwards.
+    celestial_wcs = wcscube.celestial
+    spat_scales = wcs.utils.proj_plane_pixel_scales(celestial_wcs)
+    dspat_x = spat_scales[0] * celestial_wcs.wcs.cunit[0].to(units.arcsec)
+    dspat_y = spat_scales[1] * celestial_wcs.wcs.cunit[1].to(units.arcsec)
     arcsecSQ = dspat_x * dspat_y
     dspat = np.sqrt(arcsecSQ)
     if fluxed:
@@ -1189,7 +1185,9 @@ def extract_point_source(
         unitscale = arcsecSQ
     else:
         # Scale the flux and ivar cubes to be in units of counts. pypeit_sensfunc expects counts as input
-        deltawave = wcscube.wcs.cdelt[2]*wcscube.wcs.cunit[2].to(units.Angstrom)
+        spectral_wcs = wcscube.spectral
+        spec_scale = wcs.utils.proj_plane_pixel_scales(spectral_wcs)[0]
+        deltawave = spec_scale * spectral_wcs.wcs.cunit[0].to(units.Angstrom)
         unitscale = exptime * deltawave * arcsecSQ
 
 
@@ -2228,9 +2226,14 @@ def create_wcs(raImg, decImg, waveImg, slitid_img_gpm, dspat, dwave,
     if reference is not None:
         # Load the requested reference image
         reference_image, imgwcs = load_imageWCS(reference)
-        # Update the celestial WCS
+        # Update the celestial WCS.  Get the pixel scale from the full linear
+        # transformation, not just CDELT, so that images with the scale in the
+        # PC (or CD) matrix (e.g. white light images of native cubes) are
+        # supported.  The sign of each axis is taken from the WCS.
         coord_min[:2] = imgwcs.wcs.crval
-        coord_dlt[:2] = imgwcs.wcs.cdelt
+        img_celestial = imgwcs.celestial
+        coord_dlt[:2] = np.copysign(wcs.utils.proj_plane_pixel_scales(img_celestial),
+                                    np.diag(img_celestial.pixel_scale_matrix))
         numdec, numra = reference_image.shape
 
     cubewcs = generate_WCS(coord_min, coord_dlt, numra, equinox=equinox, name=specname)

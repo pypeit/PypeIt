@@ -8,9 +8,11 @@ from IPython import embed
 import pytest
 from configobj import ConfigObj
 
+from pypeit import PypeItError
 from pypeit.par import pypeitpar
 from pypeit.par import parset
 from pypeit.par import util
+from pypeit.core import fitting
 from pypeit.spectrographs.util import load_spectrograph
 
 
@@ -110,6 +112,14 @@ def test_ncpu_assignment_revalidates():
     par.validate()
     assert par['ncpu'] == 1, 'validate() must reset ncpu < 1 to 1'
 
+def test_fit2d_chunk():
+    par = pypeitpar.ReduxPar()
+    assert par['fit2d_chunk'] == fitting.DEFAULT_POLYFIT2D_CHUNK, 'Wrong default 2D fit chunk size'
+    par = pypeitpar.ReduxPar.from_dict({'spectrograph': 'shane_kast_blue', 'fit2d_chunk': 1000})
+    assert par['fit2d_chunk'] == 1000, 'fit2d_chunk must be set by the configuration'
+    with pytest.raises(ValueError):
+        pypeitpar.ReduxPar(fit2d_chunk=0)
+
 def test_wavelengthsolution():
     pypeitpar.WavelengthSolutionPar()
 
@@ -124,6 +134,25 @@ def test_reduce():
 
 def test_findobj():
     pypeitpar.FindObjPar()
+
+def test_skip_objfind():
+    assert not pypeitpar.FindObjPar()['skip_objfind'], 'Objects must be found by default'
+    # Object finding can only be skipped if extraction is skipped
+    par = pypeitpar.ReducePar.from_dict({'findobj': {'skip_objfind': True},
+                                         'extraction': {'skip_extraction': True}})
+    assert par['findobj']['skip_objfind']
+    with pytest.raises(PypeItError):
+        pypeitpar.ReducePar.from_dict({'findobj': {'skip_objfind': True}})
+    # User configuration merged with the spectrograph defaults
+    cfg = ['[reduce]', '    [[findobj]]', '        skip_objfind = True']
+    for name, allowed in [('keck_kcwi', True), ('shane_kast_blue', False)]:
+        spec_cfg = load_spectrograph(name).default_pypeit_par().to_config()
+        if allowed:
+            par = pypeitpar.PypeItPar.from_cfg_lines(cfg_lines=spec_cfg, merge_with=(cfg,))
+            assert par['reduce']['findobj']['skip_objfind']
+        else:
+            with pytest.raises(PypeItError):
+                pypeitpar.PypeItPar.from_cfg_lines(cfg_lines=spec_cfg, merge_with=(cfg,))
 
 def test_skysub():
     pypeitpar.SkySubPar()

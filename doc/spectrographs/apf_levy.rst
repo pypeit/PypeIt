@@ -63,8 +63,117 @@ Files labeled as narrow flats are used for the
 slit tracing for data taken with the 3 arc-second long
 slit.
 
-The WideFlat images should also be used for slit tracing 
+The WideFlat images should also be used for slit tracing
 for data taken with the 8 arc-second long slit.
+
+Order identification
+~~~~~~~~~~~~~~~~~~~~
+
+The Levy is a fixed-format echelle, so PypeIt identifies each traced order by
+matching it to the archived order positions.  The order positions are stable
+to about one pixel; this was tested with data from 2018 and 2026.  The APF
+defaults therefore require a close match:
+
+.. code-block:: ini
+
+    [calibrations]
+        [[slitedges]]
+            order_match = 0.003
+            add_missed_orders = True
+
+Both ``order_match`` and ``order_offset`` are given as a fraction of the
+detector's spatial size.  After trimming, the APF detector is 2048 unbinned
+pixels along the spatial axis, so:
+
+.. math::
+
+    {\rm fraction} = \frac{N_{\rm unbinned}}{2048}
+                   = \frac{2\,N_{\rm binned}}{2048}
+
+where :math:`N_{\rm binned}` is the number of pixels in 2x2 binned data.  For
+example:
+
+=================  ========
+Unbinned pixels    Fraction
+=================  ========
+1                  0.00049
+5                  0.0024
+6                  0.0029
+10                 0.0049
+19                 0.0093
+20                 0.0098
+=================  ========
+
+The default ``order_match`` of 0.003 is therefore about 6 unbinned pixels.
+This is less than half of the smallest spacing between orders, about 19
+unbinned pixels, so a traced slit can only be matched to one order.
+
+The faint bluest orders are often not detected by the edge tracing.  With
+``add_missed_orders = True``, PypeIt inserts any undetected order at its
+archived position.  The APF spectrograph class does not provide archived order
+widths, so the width of each inserted order is predicted from a fit to the
+widths of the orders that were detected and matched.
+
+If the orders in your data are shifted relative to the archived positions,
+for example after an instrument intervention, the order matching can fail.
+PypeIt then stops with an error saying that no traced slits could be matched
+to the expected orders.  In that case, either:
+
+- set ``order_offset`` to the shift, converted to a fraction with the table
+  above (see :ref:`edgetracepar` for the sign convention), or
+- increase ``order_match`` to allow a looser match.
+
+For example, for a shift of 10 unbinned pixels:
+
+.. code-block:: ini
+
+    [calibrations]
+        [[slitedges]]
+            order_offset = 0.0049
+
+Measuring the shift
++++++++++++++++++++
+
+PypeIt does not estimate ``order_offset`` for you.  It does, however, measure
+the remaining offset after the orders are matched and report it in the log.
+To use this to find ``order_offset``:
+
+#. Temporarily increase ``order_match`` so that the orders can be matched
+   despite the shift.  Keep it below the smallest order spacing, about 0.0093
+   (19 unbinned pixels); a larger value can match each slit to the wrong
+   order.  For example:
+
+   .. code-block:: ini
+
+       [calibrations]
+           [[slitedges]]
+               order_match = 0.008
+
+#. Run only the edge tracing with :ref:`pypeit_trace_edges`, for example:
+
+   .. code-block:: console
+
+       pypeit_trace_edges -f apf_levy_A.pypeit
+
+#. Find the line ``Median offset is X`` in the log.  It is followed by a
+   table of the separation between each order and its matched slit, after
+   removing the median offset.  These separations should all be close to 0.
+   If they are not, the orders were matched to the wrong slits; reduce
+   ``order_match`` and try again.
+
+#. Set ``order_offset`` to X plus any ``order_offset`` that was already set
+   in step 1, and restore ``order_match`` to its default of 0.003.  For
+   example, if ``order_offset`` was not set and the log reports
+   ``Median offset is 0.005``:
+
+   .. code-block:: ini
+
+       [calibrations]
+           [[slitedges]]
+               order_offset = 0.005
+
+The log reports the offset to three decimal places, i.e., to 0.001 or about
+2 unbinned pixels.  This is within the default ``order_match`` tolerance.
 
 
 Wavelength Calibration

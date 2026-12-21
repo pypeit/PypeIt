@@ -945,6 +945,24 @@ class Spectrograph:
             "does not implement identify_fibers_in_block(); it is required for "
             "the Fiber pypeline.")
 
+    def set_fiber_coordinates(self, sobjs, header):
+        """
+        Set the sky coordinates (``RA`` and ``DEC``) of extracted fiber
+        spectra.
+
+        The base-class method does nothing.  Fiber-fed spectrographs with a
+        known mapping of fibers to the sky override it.
+
+        Parameters
+        ----------
+        sobjs : :class:`~pypeit.specobjs.SpecObjs`
+            Extracted spectra, modified in place.
+        header : :class:`astropy.io.fits.Header`
+            Primary header of the output spec1d file, with the pointing of the
+            observation.
+        """
+        pass
+
     def get_ifu_datacube_meta(self, raw_hdr):
         """
         Return descriptive metadata for a fiber-IFU datacube.
@@ -2324,6 +2342,26 @@ class Spectrograph:
         return None
 
     @property
+    def order_spat_width(self):
+        """
+        Return the expected spatial width of each echelle order.
+
+        This is only used for fixed-format echelle spectrographs, to set the
+        width of orders inserted by ``add_missed_orders``.  If None (the
+        default), the widths of missed orders are instead predicted from a fit
+        to the widths of the detected orders.
+
+        Returns
+        -------
+        :class:`numpy.ndarray`, None
+            The width of each order, measured at the same location and in the
+            same normalized units (0-1) as :attr:`order_spat_pos`.  The length
+            of the array must match :attr:`norders`.  None if the spectrograph
+            does not provide archived order widths.
+        """
+        return None
+
+    @property
     def orders(self):
         """
         Return the order number for each echelle order.
@@ -2550,3 +2588,109 @@ class Spectrograph:
         txt += ' pypeline={:s},'.format(self.pypeline)
         txt += '>'
         return txt
+
+    # ------------------------------------------------------------------
+    # Quicklook viewer (pypeit_qlview) hooks
+    #
+    # These methods are only used by the quicklook viewer in
+    # pypeit/display/qlview; they are never called by the reduction pipeline.
+    # They must not modify the state of the instance.
+    # ------------------------------------------------------------------
+
+    qlview_supported = False
+    """
+    Flag that this spectrograph is offered in the quicklook viewer's
+    (``pypeit_qlview``) instrument selector.  Distinct from
+    :attr:`ql_supported`, which applies to ``pypeit_ql``.
+    """
+
+    qlview_label = None
+    """
+    Name shown for this spectrograph in the quicklook viewer's instrument
+    selector.  If None, the viewer uses :attr:`name`.
+    """
+
+    def qlview_raw_columns(self):
+        """
+        Instrument-specific columns shown for raw files in the quicklook viewer.
+
+        The viewer adds its own file-system columns (type icon, file name, and
+        modification time) around these; see
+        :func:`pypeit.display.qlview.spectrograph_support.build_columns`.
+
+        Returns:
+            :obj:`list`: List of ``(display_name, key)`` tuples, where ``key``
+            is a key in the dictionary returned by :func:`qlview_raw_info`.
+        """
+        return []
+
+    def qlview_raw_info(self, hdr):
+        """
+        Read the quicklook-viewer raw-file column values from a primary header.
+
+        Args:
+            hdr (`astropy.io.fits.Header`_):
+                Primary header of a raw file.
+
+        Returns:
+            :obj:`dict`: Mapping of each ``key`` in :func:`qlview_raw_columns`
+            to its display value.  Missing header keywords should give
+            ``'N/A'``, not raise an exception.
+        """
+        return {}
+
+    def qlview_reduced_columns(self):
+        """
+        Instrument-specific columns shown for calibration directories and
+        reduced files in the quicklook viewer.
+
+        Each ``key`` is a PypeIt configuration key (see
+        :func:`configuration_keys`), which lets the viewer fill the columns
+        for a calibration directory directly from the setup block of its
+        ``.pypeit`` file.
+
+        Returns:
+            :obj:`list`: List of ``(display_name, key)`` tuples.  By default,
+            one column per configuration key.
+        """
+        return [(key, key) for key in self.configuration_keys()]
+
+    def qlview_reduced_info(self, hdr):
+        """
+        Read the quicklook-viewer reduced-file column values from a primary
+        header.
+
+        Only used for individual reduced FITS files; calibration directories
+        are filled from their ``.pypeit`` file by the viewer.
+
+        Args:
+            hdr (`astropy.io.fits.Header`_):
+                Primary header of a reduced file.
+
+        Returns:
+            :obj:`dict`: Mapping of each ``key`` in
+            :func:`qlview_reduced_columns` to its display value.
+        """
+        return {}
+
+    def qlview_display_image(self, raw_path):
+        """
+        Construct the image of a raw file displayed by the quicklook viewer.
+
+        The image must be in the same coordinate frame as the
+        :class:`~pypeit.slittrace.SlitTraceSet` objects produced by the
+        reduction, so that slit overlays are registered correctly.  By default,
+        the first detector is processed with the ``biasframe`` parameters
+        (overscan subtraction, trimming, and re-orientation only).
+
+        Args:
+            raw_path (:obj:`str`, `Path`_):
+                Path to the raw file.
+
+        Returns:
+            `numpy.ndarray`_: 2D image with shape ``(nspec, nspat)``.
+        """
+        from pypeit.images import buildimage
+        par = self.default_pypeit_par()['calibrations']['biasframe']
+        img = buildimage.buildimage_fromlist(self, 1, par, [str(raw_path)], mosaic=False)
+        return img.image

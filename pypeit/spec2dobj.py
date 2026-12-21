@@ -7,7 +7,6 @@ Module for the Spec2DObj class
 """
 from pathlib import Path
 import os
-import inspect
 import datetime
 
 from copy import deepcopy
@@ -19,6 +18,7 @@ from astropy.stats import mad_std
 from astropy import table
 
 from pypeit import log
+from pypeit import utils
 from pypeit import PypeItError
 from pypeit import io
 from pypeit import datamodel
@@ -49,7 +49,9 @@ class Spec2DObj(datamodel.DataContainer):
             Primary header if instantiated from a FITS file
 
     """
-    version = '1.1.1'
+    # NOTE: Bumped to 1.1.2 when the nested SlitTraceSet changed to version
+    # 1.1.6 (pad changed from an integer to a 2-element array).
+    version = '1.1.2'
 
     # TODO 2d data model should be expanded to include:
     # waveimage  --  flexure and heliocentric corrections should be applied to the final waveimage and since this is unique to
@@ -192,7 +194,7 @@ class Spec2DObj(datamodel.DataContainer):
                  scaleimg, waveimg, bpmmask, detector, sci_spat_flexure, sci_spec_flexure,
                  vel_type, vel_corr, slits, wavesol, tilts, maskdef_designtab):
         # Slurp
-        args, _, _, values = inspect.getargvalues(inspect.currentframe())
+        args, values = utils.init_arg_values()
         _d = dict([(k,values[k]) for k in args[1:]])
         # Setup the DataContainer
         datamodel.DataContainer.__init__(self, d=_d)

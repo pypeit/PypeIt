@@ -7,7 +7,6 @@ Implements the flat-field class.
 """
 from pathlib import Path
 import copy
-import inspect
 import gc
 import numpy as np
 
@@ -58,7 +57,9 @@ class FlatImages(calibframe.CalibFrame):
     .. include:: ../include/class_datamodel_flatimages.rst
 
     """
-    version = '1.1.2'
+    # NOTE: Bumped to 1.2.0 when the nested spatial B-spline models changed
+    # from pypeit.bspline.bspline.bspline to BSplineContainer.
+    version = '1.2.0'
 
     # Calibration frame attributes
     calib_type = 'Flat'
@@ -102,7 +103,7 @@ class FlatImages(calibframe.CalibFrame):
                  illumflat_spat_bsplines=None, illumflat_bpm=None, illumflat_finecorr=None,
                  PYP_SPEC=None, spat_id=None):
         # Parse
-        args, _, _, values = inspect.getargvalues(inspect.currentframe())
+        args, values = utils.init_arg_values()
         d = dict([(k,values[k]) for k in args[1:]])
         # Setup the DataContainer
         datamodel.DataContainer.__init__(self, d=d)
@@ -603,7 +604,7 @@ class FiberFlatImages(calibframe.CalibFrame):
                  fiber_ids=None, fiber_types=None, fiber_throughput=None,
                  PYP_SPEC=None):
         # Parse
-        args, _, _, values = inspect.getargvalues(inspect.currentframe())
+        args, values = utils.init_arg_values()
         d = dict([(k, values[k]) for k in args[1:]])
         # Setup the DataContainer
         datamodel.DataContainer.__init__(self, d=d)
@@ -1443,7 +1444,7 @@ class FlatField:
                 continue
 
             # Perform the full 2d fit
-            twod_bspl, twod_gpm_fit, twod_flat_fit, _, exit_status = iterative_bspline_fit(
+            _, twod_gpm_fit, twod_flat_fit, _, exit_status = iterative_bspline_fit(
                 twod_spec_coo_data, twod_flat_data, ivar=twod_ivar_data, basis='poly',
                 basis_x=twod_spat_coo_data, npoly=npoly, xmin=0.0, xmax=1.0, gpm=twod_gpm_data,
                 nord=4, upper=twod_sigrej, lower=twod_sigrej,

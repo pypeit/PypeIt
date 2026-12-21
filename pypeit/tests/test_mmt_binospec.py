@@ -13,20 +13,27 @@ from types import SimpleNamespace
 
 import numpy as np
 import pytest
+from astropy import wcs
+from astropy.coordinates import SkyCoord
 from astropy.io import fits
 from astropy.io.fits import Header
 from astropy.table import Table
 
 from pypeit import dataPaths
 from pypeit import PypeItError
+from pypeit import specobj
+from pypeit import specobjs
 from pypeit.onespec import OneSpec
+from pypeit.core import meta
 from pypeit.core.procimg import clean_overscan_vector
+from pypeit.spectrographs import mmt_binospec
 from pypeit.spectrographs.mmt_binospec import (binospec_read_amp,
                                                MMTBINOSPECSpectrograph,
                                                MMTBINOSPECIFUSpectrograph)
 from pypeit.spectrographs.util import load_spectrograph
 from pypeit.scripts.binospec_ifu_extract import BinospecIFUExtract
 from pypeit.core.datacube import (
+    build_cube_common,
     load_fibers,
     project_to_sky,
     resample_and_combine,
@@ -354,7 +361,9 @@ def _comb_table(rows, setups=None):
     ``PypeItMetaData._build`` does from the ``init_meta`` definitions.
 
     Args:
-        rows (list): sequence of ``(frametype, ra_deg, dec_deg, mjd)`` tuples.
+        rows (list): sequence of ``(frametype, ra_deg, dec_deg, mjd)`` tuples,
+            optionally extended with ``(ra_off, dec_off)`` arcsec offsets of
+            the rotator-axis pointing from the target (default 0).
         setups (list, optional): per-row setup label; defaults to all ``'A'``.
     """
     n = len(rows)
@@ -370,6 +379,8 @@ def _comb_table(rows, setups=None):
     t['ra'] = [r[1] for r in rows]
     t['dec'] = [r[2] for r in rows]
     t['mjd'] = [r[3] for r in rows]
+    t['ra_off'] = [r[4] if len(r) > 4 else 0.0 for r in rows]
+    t['dec_off'] = [r[5] if len(r) > 5 else 0.0 for r in rows]
     t['comb_id'] = comb
     t['bkg_id'] = np.full(n, -1, dtype=int)
     t['dithoff'] = np.zeros(n, dtype=float)
@@ -492,6 +503,34 @@ def test_standard_at_own_pointing_separate():
         'bkg_id must currently stay unset for the IFU'
 
 
+def test_instrument_offset_dither_splits_comb_id():
+    # A dither made with the instrument offset leaves CATRA/CATDEC (ra/dec)
+    # unchanged and moves only the rotator-axis pointing (ra_off/dec_off).
+    spec = load_spectrograph('mmt_binospec_ifu')
+    offs = [(296.0, -514.7), (296.0, -514.2), (296.0, -514.7), (296.0, -514.2)]
+    rows = [('science', RA0, DEC0, 60819.14 + 0.01 * i, e, n)
+            for i, (e, n) in enumerate(offs)]
+    t = spec.get_comb_group(_comb_table(rows))
+    comb = np.asarray(t['comb_id'])
+    assert comb[0] == comb[2] and comb[1] == comb[3], \
+        'frames at the same instrument offset must share a comb_id'
+    assert comb[0] != comb[1], \
+        'an instrument-offset dither must split into its own comb_id'
+    np.testing.assert_allclose(np.asarray(t['dithoff'], dtype=float)[1], 0.5, atol=1e-3)
+
+
+def test_same_offset_different_targets_separate():
+    # Identical instrument offsets on two different targets must not merge.
+    spec = load_spectrograph('mmt_binospec_ifu')
+    other = _offset(RA0, DEC0, 200.0, 0.0)
+    rows = [('science', RA0, DEC0, 60819.14, 296.0, -514.7),
+            ('science', other[0], other[1], 60819.15, 296.0, -514.7)]
+    t = spec.get_comb_group(_comb_table(rows))
+    comb = np.asarray(t['comb_id'])
+    assert comb[0] != comb[1], \
+        'different targets with the same instrument offset get different comb_ids'
+
+
 def test_calibration_frames_untouched():
     # Non science/standard frames keep comb_id/bkg_id == -1.
     spec = load_spectrograph('mmt_binospec_ifu')
@@ -597,6 +636,277 @@ def test_project_to_sky_missing_posang_defaults_to_zero():
     # No POSANG key.
     ra, dec = project_to_sky(np.array([0.0]), np.array([1.0]), hdr, _IFU_SPEC)
     np.testing.assert_allclose(dec, 30.0 + 1.0 / 3600.0, atol=1e-7)
+
+
+@pytest.mark.parametrize('has_posang', [True, False])
+def test_missing_posang_warns(monkeypatch, has_posang):
+    """A missing POSANG leaves the IFU unrotated; that must not be silent."""
+    warnings = []
+    monkeypatch.setattr(mmt_binospec.log, 'warning', warnings.append)
+    hdr = _fake_header()
+    if not has_posang:
+        del hdr['POSANG']
+    _IFU_SPEC.ifu_sky_wcs(hdr, 1.)
+    assert any('POSANG' in w for w in warnings) != has_posang, \
+        'a warning must be issued if, and only if, POSANG is missing'
+
+
+def test_project_to_sky_numeric_ra_is_degrees():
+    """spec1d headers carry RA in decimal degrees; it must not be read as hours."""
+    hdr = _fake_header(ra=189.0429167, dec=62.2753056, posang=0.0)
+    ra, dec = project_to_sky(np.array([0.0]), np.array([0.0]), hdr, _IFU_SPEC)
+    np.testing.assert_allclose(ra, 189.0429167, atol=1e-9)
+    np.testing.assert_allclose(dec, 62.2753056, atol=1e-9)
+
+
+# Raw IFU header values from sci_img_2025.0524.034253 (JADES_1031022).  RA/DEC
+# is the rotator axis, ~594" from the target because of IELOFF.
+_IFU_RAW_COORDS = {'CATRA': '12:36:10.3', 'CATDEC': '62:16:31.1',
+                   'RA': '12:36:52.6', 'DEC': '62:07:56.6',
+                   'IAZOFF': -0.5, 'IELOFF': 593.8, 'POSANG': 150.05}
+
+
+@pytest.mark.parametrize('spec_name', ['mmt_binospec', 'mmt_binospec_ifu'])
+def test_ra_dec_meta_uses_catalog_coords(spec_name):
+    spec = load_spectrograph(spec_name)
+    hdr = Header()
+    hdr.update(_IFU_RAW_COORDS)
+    ra = spec.get_meta_value([Header(), hdr], 'ra')
+    dec = spec.get_meta_value([Header(), hdr], 'dec')
+    np.testing.assert_allclose(ra, 15 * (12 + 36 / 60 + 10.3 / 3600), atol=1e-6)
+    np.testing.assert_allclose(dec, 62 + 16 / 60 + 31.1 / 3600, atol=1e-6)
+
+
+def test_pointing_offset_meta_matches_instrument_offset():
+    """ra_off/dec_off is the rotator-axis offset: IELOFF rotated by POSANG."""
+    hdr = Header()
+    hdr.update(_IFU_RAW_COORDS)
+    ra_off = _IFU_SPEC.get_meta_value([Header(), hdr], 'ra_off')
+    dec_off = _IFU_SPEC.get_meta_value([Header(), hdr], 'dec_off')
+    # Mount convention (offsets.c:update_chip_offsets) for the header offsets;
+    # the header coordinates are rounded to 0.1 s / 0.1 arcsec.
+    a = np.radians(-_IFU_RAW_COORDS['POSANG'])
+    az, el = _IFU_RAW_COORDS['IAZOFF'], _IFU_RAW_COORDS['IELOFF']
+    np.testing.assert_allclose(ra_off, -az * np.cos(a) - el * np.sin(a), atol=1.0)
+    np.testing.assert_allclose(dec_off, -az * np.sin(a) + el * np.cos(a), atol=1.0)
+
+
+def test_ra_dec_meta_decimal_hours():
+    """Pre-2019 headers store CATRA in decimal hours (J0439+1634, 2018 long slit)."""
+    spec = load_spectrograph('mmt_binospec')
+    hdr = Header()
+    hdr['CATRA'] = 4.66308278
+    hdr['CATDEC'] = 16.57105833
+    hdr['RA'] = 4.65756979
+    hdr['DEC'] = 16.62106728
+    ra = spec.get_meta_value([Header(), hdr], 'ra')
+    dec = spec.get_meta_value([Header(), hdr], 'dec')
+    np.testing.assert_allclose(ra, 15 * 4.66308278, atol=1e-6)
+    np.testing.assert_allclose(dec, 16.57105833, atol=1e-6)
+
+
+def _raw_headers(**kwargs):
+    """
+    Headers of a raw Binospec frame: the primary has only structural cards, and
+    the instrument cards are in extension 1.
+    """
+    hdr = Header()
+    hdr.update(_IFU_RAW_COORDS)
+    hdr.update(kwargs)
+    return [Header(), hdr]
+
+
+@pytest.mark.parametrize('spec_name', ['mmt_binospec', 'mmt_binospec_ifu'])
+def test_posang_meta_read_from_extension(spec_name):
+    spec = load_spectrograph(spec_name)
+    assert spec.get_meta_value(_raw_headers(POSANG=150.05), 'posang') == 150.05, \
+        'posang must be read from the POSANG card of raw extension 1'
+
+
+def test_posang_meta_missing_is_not_fatal():
+    headers = _raw_headers()
+    del headers[1]['POSANG']
+    assert _IFU_SPEC.get_meta_value(headers, 'posang', required=True) is None, \
+        'frames without POSANG must still be usable'
+
+
+def _subheader(**kwargs):
+    """
+    Build the output subheader from a metadata row and a raw primary header
+    that, as in real data, carries none of the instrument cards.
+    """
+    row = {key: 0. for key in meta.define_core_meta()}
+    row.update({key: 'x' for key in _IFU_SPEC.pypeit_file_keys()})
+    row.update(dict(
+        filename='raw.fits', slitwid=0.6 / 3600, airmass=1., parangle=0., pressure=730.,
+        temperature=5., humidity=20.
+    ))
+    row.update(kwargs)
+    return _IFU_SPEC.subheader_for_spec(row, Header())
+
+
+def test_posang_in_subheader():
+    card = _subheader(posang=150.05)['POSANG']
+    assert card[0] == 150.05, \
+        'POSANG must reach the spec1d/spec2d headers although the raw primary header lacks it'
+
+
+@pytest.mark.parametrize(
+    'kwargs', [{}, {'posang': None}, {'posang': np.ma.masked}, {'posang': np.nan}]
+)
+def test_posang_missing_not_in_subheader(kwargs):
+    assert 'POSANG' not in _subheader(**kwargs), \
+        'an unknown or non-finite position angle must not be written to the output headers'
+
+
+# ---------------------------------------------------------------------------
+# IFU sky layout, fiber coordinates and cube WCS
+# ---------------------------------------------------------------------------
+
+def test_sky_layout_is_in_sky_arcsec():
+    x, y = _IFU_SPEC.load_sky_layout()
+    assert x.shape == y.shape == (640,), 'the layout must have one entry per science fiber'
+    sep = np.hypot(x[:,None] - x, y[:,None] - y)
+    np.fill_diagonal(sep, np.inf)
+    np.testing.assert_allclose(
+        np.median(np.min(sep, axis=1)), _IFU_SPEC.ifu_fiber_pitch, atol=0.03,
+        err_msg='adjacent fibers must be one fiber pitch apart on the sky'
+    )
+    np.testing.assert_allclose(
+        [np.ptp(x), np.ptp(y)], [16., 12.], atol=0.6,
+        err_msg='the science fibers must span the 16x12 arcsec field of the IFU'
+    )
+
+
+def _fiber_sobjs(det=1):
+    """
+    SpecObjs for every live fiber of one detector, as left by the Fiber
+    pypeline.
+    """
+    ref = _IFU_SPEC.load_fiber_ref_profile(det)
+    sobjs = specobjs.SpecObjs()
+    for row in ref[ref['FIB_BLOCK'] >= 0]:
+        sobj = specobj.SpecObj('Fiber', f'DET{det:02d}', SLITID=int(row['TR_PIX']))
+        sobj.SPAT_PIXPOS = float(row['TR_PIX'])
+        sobj.MASKDEF_ID = int(row['FIB_ID'])
+        sobj.MASKDEF_OBJNAME = row['FIB_NAME'].strip()
+        sobj.BOX_WAVE = np.linspace(5000., 5100., 5)
+        sobj.set_name()
+        sobjs.add_sobj(sobj)
+    return sobjs
+
+
+@pytest.mark.parametrize('det', [1, 2])
+def test_fiber_coordinates(det):
+    sobjs = _fiber_sobjs(det=det)
+    hdr = _fake_header(ra=189.04, dec=62.275, posang=150.05)
+    _IFU_SPEC.set_fiber_coordinates(sobjs, hdr)
+    is_sky = np.array([name.startswith('SKY') for name in sobjs.MASKDEF_OBJNAME])
+    assert all(s.RA is None and s.DEC is None for s in sobjs[is_sky]), \
+        'sky fibers have no known position and must have no coordinates'
+    sci = sobjs[np.logical_not(is_sky)]
+    with fits.open(_IFU_SPEC._ifu_calib_path() / 'bino_IFU_sky_layout.fits') as hdu:
+        names = [n.strip() for n in hdu[1].data[0]['TARGET_NAME']]
+    x, y = _IFU_SPEC.load_sky_layout()
+    indx = [names.index(n) for n in sci.MASKDEF_OBJNAME]
+    ra, dec = _IFU_SPEC.fiber_sky_coords(x[indx], y[indx], hdr)
+    np.testing.assert_allclose(
+        sci.RA.astype(float), ra, rtol=0, atol=1e-10,
+        err_msg='the RA of each science fiber must follow from its layout position'
+    )
+    np.testing.assert_allclose(
+        sci.DEC.astype(float), dec, rtol=0, atol=1e-10,
+        err_msg='the Dec of each science fiber must follow from its layout position'
+    )
+    sep = SkyCoord(sci.RA.astype(float), sci.DEC.astype(float), unit='deg').separation(
+        SkyCoord(189.04, 62.275, unit='deg')
+    ).arcsec
+    assert np.max(sep) < 10.5, 'all science fibers must be within the 12x16 arcsec field'
+
+
+def test_fiber_coordinates_written_to_spec1d(tmp_path):
+    sobjs = _fiber_sobjs(det=1)
+    hdr = _fake_header(ra=189.04, dec=62.275, posang=-40.)
+    _IFU_SPEC.set_fiber_coordinates(sobjs, hdr)
+    ofile = tmp_path / 'spec1d_test.fits'
+    sobjs.write_to_fits({}, str(ofile))
+    _sobjs = specobjs.SpecObjs.from_fitsfile(str(ofile))
+    for name, ra, dec in zip(sobjs.NAME, sobjs.RA, sobjs.DEC):
+        _sobj = _sobjs[_sobjs.NAME == name][0]
+        if ra is None:
+            assert _sobj.RA is None, f'{name} must have no RA after reading the file'
+            continue
+        assert np.isclose(_sobj.RA, ra, rtol=0, atol=1e-10) \
+            and np.isclose(_sobj.DEC, dec, rtol=0, atol=1e-10), \
+            f'the coordinates of {name} must be preserved in the spec1d file'
+
+
+def test_fiber_coordinates_unidentified_not_set():
+    sobj = specobj.SpecObj('Fiber', 'DET01', SLITID=10)
+    sobj.SPAT_PIXPOS = 10.
+    sobj.BOX_WAVE = np.linspace(5000., 5100., num=5)
+    sobj.set_name()
+    sobjs = specobjs.SpecObjs([sobj])
+    _IFU_SPEC.set_fiber_coordinates(sobjs, _fake_header())
+    assert sobjs[0].RA is None and sobjs[0].DEC is None, \
+        'unidentified fibers must have no coordinates'
+
+
+def test_fiber_coordinates_default_does_nothing():
+    sobjs = _fiber_sobjs(det=1)
+    load_spectrograph('keck_kcwi').set_fiber_coordinates(sobjs, _fake_header())
+    assert all(s.RA is None and s.DEC is None for s in sobjs), \
+        'spectrographs without a fiber layout must not set coordinates'
+
+
+def _cube_input(x0, y0, sigma=1.):
+    """
+    Fiber spectra of a Gaussian source at the given instrument-frame offset.
+    """
+    x, y = _IFU_SPEC.load_sky_layout()
+    data = {}
+    for det in [1, 2]:
+        ref = _IFU_SPEC.load_fiber_ref_profile(det)
+        ref = ref[ref['FIB_BLOCK'] >= 0]
+        names = [n.strip() for n in ref['FIB_NAME']]
+        ftype = np.array(['SKY' if n.startswith('SKY') else 'SCI' for n in names])
+        indx = _IFU_SPEC.get_science_fiber_layout_indices(det, ref['FIB_ID'], ftype)
+        amp = np.exp(-((x[indx] - x0)**2 + (y[indx] - y0)**2) / 2 / sigma**2)
+        amp[indx < 0] = 0.
+        nfib = len(ref)
+        data[f'DET{det:02d}'] = dict(
+            wave=np.tile(np.linspace(5000., 5100., 20), (nfib,1)),
+            flux=np.tile(amp[:,None], (1,20)), ivar=np.ones((nfib,20)),
+            fiber_meta=dict(fiber_id=ref['FIB_ID'], fiber_type=ftype)
+        )
+    return data
+
+
+@pytest.mark.parametrize('scale', [0.27, 0.5])
+@pytest.mark.parametrize('x0, y0', [(0., 0.), (2., -1.)])
+def test_cube_wcs_matches_fiber_positions(tmp_path, scale, x0, y0):
+    """
+    A source at a known fiber offset must land at the same RA/Dec in the cube
+    as given by project_to_sky.
+    """
+    hdr = _fake_header(ra=189.04, dec=62.275, posang=150.05)
+    ofile = tmp_path / 'cube.fits'
+    x, y = _IFU_SPEC.load_sky_layout()
+    build_cube_common(
+        _cube_input(x0, y0), _IFU_SPEC, x, y, hdr, 'spec1d_test.fits', spatial_scale=scale,
+        output=str(ofile)
+    )
+    with fits.open(ofile) as hdu:
+        img = np.mean(hdu['FLUX'].data[2:-2], axis=0)
+        cube_hdr = hdu['FLUX'].header
+    yy, xx = np.indices(img.shape)
+    cen = [np.sum(img * xx) / np.sum(img), np.sum(img * yy) / np.sum(img)]
+    coord = wcs.WCS(cube_hdr).celestial.pixel_to_world(*cen)
+    ra, dec = project_to_sky(np.array([x0]), np.array([y0]), hdr, _IFU_SPEC)
+    sep = coord.separation(SkyCoord(ra[0], dec[0], unit='deg')).arcsec
+    assert sep < 0.03, \
+        f'the cube WCS must place the source at its fiber position; off by {sep:.3f} arcsec'
+    assert cube_hdr['POSANG'] == 150.05, 'the cube header must record the position angle'
 
 
 def test_compute_fiber_fluxes_basic():
@@ -748,10 +1058,11 @@ class _FakeSpecObjs(list):
         return super().__getitem__(key)
 
 
-def _make_spec(det, slitid, spat, wave, flux, ivar):
+def _make_spec(det, slitid, spat, wave, flux, ivar, ra=None, dec=None):
     return _FakeSpec(DET=det, SLITID=slitid, SPAT_PIXPOS=spat,
                      OPT_WAVE=wave, OPT_COUNTS=flux, OPT_COUNTS_IVAR=ivar,
-                     BOX_WAVE=wave, BOX_COUNTS=flux, BOX_COUNTS_IVAR=ivar)
+                     BOX_WAVE=wave, BOX_COUNTS=flux, BOX_COUNTS_IVAR=ivar,
+                     RA=ra, DEC=dec)
 
 
 class _FakeSpectrograph:
@@ -808,6 +1119,17 @@ def test_load_fibers_drops_sky_and_returns_native_arrays():
     xs = sorted(f['x'] for f in fibers)
     assert xs == [0.0, 1.0], \
         f"spatial x coords should be picked up from the layout, got {xs}"
+
+
+@pytest.mark.parametrize('ra, dec', [(None, None), (189.04, 62.275)])
+def test_load_fibers_carries_coordinates(ra, dec):
+    wave = np.linspace(4000.0, 5000.0, 11)
+    flux = np.ones_like(wave)
+    sobjs = _FakeSpecObjs([_make_spec('DET01', 1, 100.0, wave, flux, flux, ra=ra, dec=dec)])
+    spec = _FakeSpectrograph(fiber_types_by_det={1: ['SCI']})
+    fibers = load_fibers(sobjs, spec, np.zeros(200), np.zeros(200))
+    assert fibers[0]['ra'] == ra and fibers[0]['dec'] == dec, \
+        'the fiber coordinates must be those in the spec1d file, or None if it has none'
 
 
 def test_load_fibers_boxcar_prefix():

@@ -142,7 +142,10 @@ the ``[flexure]`` parameter block).
 If ``spec_method = boxcar`` (recommended) the observed sky spectrum flux is boxcar extracted,
 while the spectrum wavelength is taken from the extracted 1D object. If no objects have been
 extracted, set ``spec_method = slitcen``, which uses a spectrum extracted from the center of
-each slit.
+each slit.  For both methods, a global shift is first measured for each slit, before the
+objects are extracted, from the sky spectrum extracted at the center of the slit with a
+boxcar of radius ``boxcar_radius`` (in arcsec; see :ref:`extractionpar`).  With
+``spec_method = boxcar``, this shift is then refined for each extracted object.
 
 For the archived sky spectrum, generally, the Paranal sky spectrum
 (``paranal_sky.fits``) is used by default. However, this is different for Kast
@@ -347,7 +350,7 @@ The file has the following two extensions:
 HDU Name               HDU Type                        Data Type  Description                                                                                                  
 =====================  ==============================  =========  ==========================================================================
 ``PRIMARY``            `astropy.io.fits.PrimaryHDU`_   ...        Empty data HDU.  Contains basic header information.                                                          
-``FLEXURE``            `astropy.io.fits.BinTableHDU`_  ...        All data from the :class:`~pypeit.core.flexure.MultiSlitFlexure` datamodel
+``FLEXURE``            `astropy.io.fits.BinTableHDU`_  ...        All data from the :class:`~pypeit.multislit_flexure.MultiSlitFlexure` datamodel
 =====================  ==============================  =========  ==========================================================================
 
 Inspecting

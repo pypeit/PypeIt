@@ -95,7 +95,9 @@ The Binospec IFU is a fiber-fed integral field unit with a hexagonal
 lenslet array feeding approximately 360 fibers per side into the
 spectrograph.  Each side has 40 dedicated sky fibers located at the
 outermost ring of each hexagonal sub-bundle, which are used for sky
-subtraction.  See the `Binospec IFU instrument page
+subtraction.  The 640 science fibers cover a contiguous 12 x 16 arcsec field
+with a pitch of 0.6 arcsec (`Fabricant et al. (2025, PASP, 137, 015002)
+<https://doi.org/10.1088/1538-3873/ada701>`__).  See the `Binospec IFU instrument page
 <https://www.mmto.org/instrument-suite/binospec/binospec-ifu-information/>`__
 for more details on the hardware and observing modes.
 
@@ -160,8 +162,16 @@ their pointing pattern, so same-pointing frames coadd and each distinct
 dither position reduces to its own spec1d/spec2d.  This removes the need to
 edit ``comb_id`` by hand.
 
-Binospec writes the *commanded* ``RA``/``DEC`` into the header, so repeated
-visits to a position are byte-identical.  Within each setup, PypeIt clusters
+PypeIt takes each frame's target coordinates from the catalog
+``CATRA``/``CATDEC`` header cards.  The ``RA``/``DEC`` cards are the commanded
+pointing of the instrument rotator axis, which is offset from the target by the
+instrument offset (``IAZOFF``/``IELOFF``) used to place it on the IFU or long
+slit: ~594 arcsec for the IFU, ~337 arcsec for the long slits.  Dithers made
+with the instrument offset therefore move ``RA``/``DEC`` but not
+``CATRA``/``CATDEC``, so the combination groups are built from the
+rotator-axis pointing, recorded as the ``ra_off``/``dec_off`` offset from the
+target.  Repeated visits to a position are byte-identical.  Within each setup,
+PypeIt clusters
 the science/standard pointings and gives every frame within ``0.1`` arcsec of
 a cluster a shared ``comb_id``; frames farther apart start a new cluster with
 its own ``comb_id``.  Clustering never crosses a setup (grating + mask), so
@@ -211,10 +221,11 @@ flux calibration downstream.  The reduction proceeds as follows:
 
 2. When the spectrograph supplies a static ``fiber_illumination.fits``
    vector (Binospec does), it is multiplied into the per-fiber scalar as
-   a refinement of the flat-derived throughput.  The side-B (``DET02``)
-   vector is mirrored before the fiber-ID lookup, because the IDL
-   calibration vector is stored in the extracted side-B fiber-axis order
-   whereas PypeIt's DET02 reference profile is in detector order.
+   a refinement of the flat-derived throughput.  The IDL pipeline's
+   side-B (``DET02``) calibrations are stored in a frame that is
+   spatially mirrored relative to PypeIt's DET02 image, so the side-B
+   reference fiber profile is mirrored onto the PypeIt frame when it is
+   loaded, and this vector is reversed to match its row order.
 
 3. The combined scalar is attached to each fiber's ``SpecObj`` so that
    the sky-model fit and the post-extraction correction apply the same
@@ -222,7 +233,7 @@ flux calibration downstream.  The reduction proceeds as follows:
 
 Sky subtraction uses a single 2D B-spline rather than a per-fiber 1D
 model.  Every fiber is boxcar pre-extracted from the un-subtracted image,
-the aperture sums are divided by each fiber's throughput scalar onto a
+using the same aperture as its final extraction, the aperture sums are divided by each fiber's throughput scalar onto a
 common surface, and one B-spline in ``(wavelength, normalized spatial
 position)`` is fit — by default jointly over the sky *and* science fibers
 (see `Tuning the joint sky fit`_).  Each fiber's predicted sky spectrum is
@@ -288,6 +299,61 @@ field center (e.g. for a bright extended target):
             joint_fit_use_sci = True
             sci_exclude_radius = 3.0
 
+.. _mmt_binospec_ifu_coordinates:
+
+Position angle and fiber coordinates
+++++++++++++++++++++++++++++++++++++
+
+The primary headers of the spec1d and spec2d files, and the ``FLUX`` and
+``VAR`` extension headers of the datacube files, include the position angle of
+the observation, ``POSANG`` (in degrees), read from the raw frames.
+
+In the IFU spec1d files, the ``RA`` and ``DEC`` of each science fiber (in
+decimal degrees) give its position on the sky, and ``MASKDEF_ID`` and
+``MASKDEF_OBJNAME`` give its fiber ID and name.  The positions are computed
+from the offset of the fiber from the center of the IFU, rotated by
+``POSANG``, about the catalog coordinates of the observation (``RA`` and
+``DEC`` in the primary header), which are referenced to the center of the IFU.
+They use the same projection as the WCS of the datacubes.  The sky fibers are
+outside the science field, so their ``RA`` and ``DEC`` are not set.  For
+example, to list the fibers within 1 arcsec of a position:
+
+.. code-block:: python
+
+   import numpy as np
+   from astropy.coordinates import SkyCoord
+   from pypeit.specobjs import SpecObjs
+
+   sobjs = SpecObjs.from_fitsfile('spec1d_obj.fits')
+   sci = sobjs[np.array([s.RA is not None for s in sobjs])]
+   fibers = SkyCoord(sci.RA.astype(float), sci.DEC.astype(float), unit='deg')
+   target = SkyCoord('12h36m11.9s', '+62d16m34s')
+   print(sci.NAME[fibers.separation(target).arcsec < 1.])
+
+For ``POSANG = 0``, +y is north and +x is west in the instrument frame; for
+other position angles, the field is rotated by ``POSANG`` from north through
+east.  The absolute accuracy of the coordinates is set by the accuracy of the
+pointing, which is referenced to the IFU center with guide stars.
+
+.. note::
+
+   Adjacent fibers are 0.6 arcsec apart, so matching spectra by ``RA`` and
+   ``DEC`` with :ref:`pypeit_collate_1d` groups neighboring fibers together
+   unless the ``tolerance`` is well below 0.6 arcsec.
+
+.. warning::
+
+   IFU data reduced with PypeIt 3.0 or earlier should be re-reduced:
+
+   - The spatial scale of the fiber positions was 3 times too large, so the
+     dimensions and WCS of the datacubes, and the coordinates used by
+     ``pypeit_binospec_ifu_extract``, are incorrect.  The scale also affected
+     which fibers were excluded from the sky model by ``sci_exclude_radius``;
+     divide any value that was adjusted to the previous scale by 3.
+   - The spec1d files do not include ``POSANG`` or the fiber coordinates.
+     Rebuilding the datacubes from these files corrects the scale, but not the
+     rotation to the position angle; a warning is issued.
+
 Producing datacubes
 +++++++++++++++++++
 
@@ -315,9 +381,10 @@ The script then:
 
 .. note::
 
-   The two Binospec detectors produce mirror-image spectra.  The script
-   automatically accounts for this by reversing the fiber-to-sky mapping
-   for side B so that the two halves of the IFU tile correctly.
+   Each fiber is matched to its layout entry by fiber name (e.g.,
+   ``B122``), using the names assigned during fiber identification.  Dead
+   fibers (B27, B79, B159, and B199 on side B) have no spectrum and are
+   omitted.
 
 .. note::
 
@@ -416,7 +483,9 @@ Basic usage
 By default the script uses optimal (``OPT_*``) extraction columns; pass
 ``--boxcar`` to use boxcar (``BOX_*``) instead.  The output filename
 defaults to the input basename with ``spec1d_`` replaced by
-``extract1d_`` (e.g. ``spec1d_obj.fits`` → ``extract1d_obj.fits``).
+``extract1d_`` (e.g. ``spec1d_obj.fits`` → ``extract1d_obj.fits``).  The fibers
+are placed on the sky using their ``RA`` and ``DEC`` in the spec1d file (see
+:ref:`mmt_binospec_ifu_coordinates`).
 
 Command-line options
 ^^^^^^^^^^^^^^^^^^^^
