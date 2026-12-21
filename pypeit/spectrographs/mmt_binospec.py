@@ -1379,14 +1379,20 @@ class MMTBINOSPECIFUSpectrograph(MMTBINOSPECSpectrograph):
         """
         par = super().default_pypeit_par()
 
-        # IFU science frame processing
-        par['scienceframe']['process']['sigclip'] = 4.0
-        par['scienceframe']['process']['objlim'] = 1.5
-        par['scienceframe']['process']['use_illumflat'] = False
-        par['scienceframe']['process']['use_specillum'] = False
-        par['scienceframe']['process']['spat_flexure_correct'] = False
-        par['scienceframe']['process']['use_biasimage'] = False
-        par['scienceframe']['process']['use_darkimage'] = False
+        # IFU science and standard frame processing.  Standard stars are
+        # observed through the same fibers as science targets, so they need
+        # the same processing; in particular, fiber data have no spatial
+        # illumination correction, so use_illumflat must be off for both.
+        for frame_par in [par['scienceframe'], par['calibrations']['standardframe']]:
+            frame_par['process']['sigclip'] = 4.0
+            frame_par['process']['objlim'] = 1.5
+            frame_par['process']['use_illumflat'] = False
+            frame_par['process']['use_specillum'] = False
+            frame_par['process']['spat_flexure_correct'] = False
+            frame_par['process']['use_biasimage'] = False
+            frame_par['process']['use_darkimage'] = False
+            frame_par['process']['subtract_scattlight'] = True
+            frame_par['process']['scattlight']['method'] = 'gaps'
 
         # FiberFindObjects creates one SpecObj per fiber from slit edges
         # (no peak detection needed) and handles sky subtraction in its
@@ -1408,13 +1414,12 @@ class MMTBINOSPECIFUSpectrograph(MMTBINOSPECSpectrograph):
 
         # Scattered light correction for ALL frames (IDL pipeline approach).
         # Inter-block gaps contain ~3000+ counts of scattered light that must
-        # be removed from both flats and science frames for accurate
-        # fiber throughput ratios (Fabricant et al. 2025, Section 6).
+        # be removed from flats, science, and standard frames for accurate
+        # fiber throughput ratios (Fabricant et al. 2025, Section 6).  The
+        # science and standard frames are set above.
         par['calibrations']['scattlight_pad'] = 5
         par['calibrations']['pixelflatframe']['process']['subtract_scattlight'] = True
         par['calibrations']['pixelflatframe']['process']['scattlight']['method'] = 'gaps'
-        par['scienceframe']['process']['subtract_scattlight'] = True
-        par['scienceframe']['process']['scattlight']['method'] = 'gaps'
 
         # Flat field: no edge tweaking for fiber-fed IFU (fixed positions)
         par['calibrations']['flatfield']['tweak_slits'] = False
