@@ -96,6 +96,12 @@ Bug Fixes
   be re-reduced to correct this.  Longslit and multislit results are unaffected.
 - MMT/Binospec IFU: The reference pixel of the datacube WCS is now at the center
   of the fiber layout, instead of half the number of pixels along each axis.
+- MMT/Binospec IFU: Standard-star frames are now processed with the same
+  parameters as science frames.  They had kept the generic defaults, which
+  apply the illumination flat that fiber data do not have, so the reduction of
+  any IFU setup with a standard failed in ``fit2illumflat``.  Standards also
+  now get the scattered-light subtraction and cosmic-ray settings used for the
+  science frames.
 - 1D position matching (used, e.g., to identify echelle orders) now applies
   the matching tolerance before the assignment.  Previously, when the detected
   positions were shifted relative to the expected positions (orders missing at

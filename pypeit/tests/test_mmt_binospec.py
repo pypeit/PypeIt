@@ -94,6 +94,28 @@ def test_incan_off_is_not_flat():
 
 
 # ---------------------------------------------------------------------------
+# IFU frame processing parameters
+# ---------------------------------------------------------------------------
+
+def test_ifu_standard_processed_like_science():
+    """IFU standards go through the fibers, so they need science processing."""
+    par = load_spectrograph('mmt_binospec_ifu').default_pypeit_par()
+    sci = par['scienceframe']['process']
+    std = par['calibrations']['standardframe']['process']
+    assert not std['use_illumflat'], \
+        "Fiber data have no spatial illumination profile; standards must not " \
+        "apply the illumination flat"
+    for key in sci.keys():
+        if key == 'scattlight':
+            for subkey in sci[key].keys():
+                assert std[key][subkey] == sci[key][subkey], \
+                    f"Standard scattlight '{subkey}' must match the science value"
+            continue
+        assert std[key] == sci[key], \
+            f"Standard process parameter '{key}' must match the science value"
+
+
+# ---------------------------------------------------------------------------
 # Static bad pixel masks
 # ---------------------------------------------------------------------------
 
