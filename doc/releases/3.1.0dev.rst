@@ -96,6 +96,11 @@ Bug Fixes
   be re-reduced to correct this.  Longslit and multislit results are unaffected.
 - MMT/Binospec IFU: The reference pixel of the datacube WCS is now at the center
   of the fiber layout, instead of half the number of pixels along each axis.
+- MMT/Binospec IFU: Corrected the zero point of the datacube WCS and of the
+  fiber coordinates in the ``spec1d`` files.  The catalog coordinates of the
+  observation fall 0.95 arcsec (+x) and 0.38 arcsec (+y) from the center of the
+  IFU, as measured with standard stars, not at its center.  Existing datacubes
+  must be rebuilt, and existing ``spec1d`` files re-reduced, to correct this.
 - 1D position matching (used, e.g., to identify echelle orders) now applies
   the matching tolerance before the assignment.  Previously, when the detected
   positions were shifted relative to the expected positions (orders missing at
