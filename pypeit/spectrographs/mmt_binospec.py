@@ -1220,6 +1220,10 @@ class MMTBINOSPECIFUSpectrograph(MMTBINOSPECSpectrograph):
     # IFU fiber geometry constants
     # On-sky fiber pitch in arcsec (hexagonal lenslet array)
     ifu_fiber_pitch = 0.6
+    # Position of the catalog coordinates (CATRA, CATDEC) relative to the
+    # center of the fiber layout, as (x, y) in arcsec in the instrument frame
+    # (+x is west and +y is north at POSANG=0).  See ifu_sky_wcs.
+    ifu_pointing_offset = (0.95, 0.38)
     # Number of fibers per side
     nfibers_a = 360
     nfibers_b = 356
@@ -1664,11 +1668,11 @@ class MMTBINOSPECIFUSpectrograph(MMTBINOSPECSpectrograph):
         fibers.
 
         The offset of each science fiber from the IFU center
-        (:meth:`load_sky_layout`) is projected to the sky about the catalog
-        coordinates of the observation, which are referenced to the IFU center,
-        and rotated by the position angle (:meth:`fiber_sky_coords`).  The
-        coordinates of the sky fibers, and of any fiber that is not identified,
-        are left unset.
+        (:meth:`load_sky_layout`) is projected to the sky about the coordinates
+        of the IFU center, which follow from the catalog coordinates of the
+        observation (:meth:`ifu_sky_wcs`), and rotated by the position angle
+        (:meth:`fiber_sky_coords`).  The coordinates of the sky fibers, and of
+        any fiber that is not identified, are left unset.
 
         Parameters
         ----------
@@ -1748,8 +1752,7 @@ class MMTBINOSPECIFUSpectrograph(MMTBINOSPECSpectrograph):
         """
         return {'name': f'{self.camera} IFU', 'mode': 'FIBER'}
 
-    @staticmethod
-    def ifu_sky_wcs(raw_hdr, scale_arcsec):
+    def ifu_sky_wcs(self, raw_hdr, scale_arcsec):
         """
         Build the celestial reference coordinate and CD matrix for the IFU.
 
@@ -1757,6 +1760,14 @@ class MMTBINOSPECIFUSpectrograph(MMTBINOSPECSpectrograph):
         datacube builder and the 1D fiber extractor so the two stay in sync.
         The returned 2x2 CD matrix maps a (+x west, +y north) instrument
         offset of ``scale_arcsec`` arcsec per unit step to RA/Dec degrees.
+
+        The catalog coordinates do not fall on the center of the fiber layout,
+        but at :attr:`ifu_pointing_offset`, which is fixed in the instrument
+        frame.  The offset was measured by comparing the positions of stars in
+        datacubes with Gaia DR3, using 45 groups of exposures of standard stars
+        and two other fields, observed at a range of position angles between
+        2023 December and 2026 June.  Its uncertainty is 0.04 arcsec, and the
+        scatter between groups is 0.2 arcsec along each axis.
 
         Parameters
         ----------
@@ -1771,7 +1782,8 @@ class MMTBINOSPECIFUSpectrograph(MMTBINOSPECSpectrograph):
         Returns
         -------
         coord : `astropy.coordinates.SkyCoord`_
-            Reference pointing (the WCS ``crval``).
+            Coordinates of the center of the fiber layout (the WCS
+            ``crval``).
         cd : `numpy.ndarray`_
             2x2 CD matrix ``[[cd11, cd12], [cd21, cd22]]`` in degrees.
         """
@@ -1793,7 +1805,12 @@ class MMTBINOSPECIFUSpectrograph(MMTBINOSPECSpectrograph):
         cd12 = abs(cdelt2) * np.sign(cdelt1) * np.sin(crota)
         cd21 = -abs(cdelt1) * np.sign(cdelt2) * np.sin(crota)
         cd22 = cdelt2 * np.cos(crota)
-        return coord, np.array([[cd11, cd12], [cd21, cd22]])
+        cd = np.array([[cd11, cd12], [cd21, cd22]])
+
+        # Step from the catalog coordinates to the center of the fiber layout
+        east, north = -(cd @ np.array(self.ifu_pointing_offset)) / scale_arcsec
+        coord = coord.spherical_offsets_by(east * units.deg, north * units.deg)
+        return coord, cd
 
     def fiber_sky_coords(self, x_arcsec, y_arcsec, raw_hdr):
         """

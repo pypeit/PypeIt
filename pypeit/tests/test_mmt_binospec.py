@@ -590,20 +590,45 @@ def _fake_header(ra=180.0, dec=30.0, posang=0.0):
     return h
 
 
-def test_project_to_sky_origin():
-    """Fiber at offset (0,0) should land on the pointing."""
+# Layout position of the catalog coordinates
+_X0, _Y0 = _IFU_SPEC.ifu_pointing_offset
+
+
+def test_project_to_sky_pointing():
+    """The catalog coordinates are at the measured offset from the IFU center."""
     hdr = _fake_header(ra=180.0, dec=30.0, posang=0.0)
-    ra, dec = project_to_sky(np.array([0.0]), np.array([0.0]), hdr, _IFU_SPEC)
+    ra, dec = project_to_sky(np.array([_X0]), np.array([_Y0]), hdr, _IFU_SPEC)
     assert ra.shape == (1,), f"ra should have shape (1,), got {ra.shape}"
     assert dec.shape == (1,), f"dec should have shape (1,), got {dec.shape}"
     np.testing.assert_allclose(ra, 180.0, atol=1e-9)
     np.testing.assert_allclose(dec, 30.0, atol=1e-9)
 
 
+@pytest.mark.parametrize('posang', [0., 70., -40., 135., 180.])
+def test_ifu_center_offset_rotates_with_posang(posang):
+    """
+    The center of the IFU is offset from the catalog coordinates by an amount
+    that is fixed in the instrument frame, i.e., that rotates on the sky.
+    """
+    hdr = _fake_header(ra=189.04, dec=62.275, posang=posang)
+    center, _ = _IFU_SPEC.ifu_sky_wcs(hdr, 0.27)
+    catalog = SkyCoord(189.04, 62.275, unit='deg')
+    # A star at the catalog coordinates is at +x (west) and +y (north) of the
+    # center for POSANG=0, and its direction rotates from north through east.
+    np.testing.assert_allclose(
+        center.separation(catalog).arcsec, np.hypot(0.95, 0.38), atol=1e-4,
+        err_msg='the size of the offset must not depend on the position angle or pixel scale'
+    )
+    expected = np.degrees(np.arctan2(-0.95, 0.38)) + posang
+    diff = (center.position_angle(catalog).deg - expected + 180.) % 360. - 180.
+    assert abs(diff) < 1e-2, \
+        f'the offset must rotate with the position angle; direction is off by {diff:.3f} deg'
+
+
 def test_project_to_sky_posang_zero():
     """With POSANG=0, +y should move Dec north (positive)."""
     hdr = _fake_header(ra=180.0, dec=30.0, posang=0.0)
-    ra, dec = project_to_sky(np.array([0.0]), np.array([1.0]), hdr, _IFU_SPEC)
+    ra, dec = project_to_sky(np.array([_X0]), np.array([_Y0 + 1.0]), hdr, _IFU_SPEC)
     # 1 arcsec north of the pointing
     np.testing.assert_allclose(dec, 30.0 + 1.0 / 3600.0, atol=1e-7)
     np.testing.assert_allclose(ra, 180.0, atol=1e-7)
@@ -612,7 +637,7 @@ def test_project_to_sky_posang_zero():
 def test_project_to_sky_posang_90():
     """POSANG=90 rotates the layout: +y in instrument frame → +RA (east)."""
     hdr = _fake_header(ra=180.0, dec=0.0, posang=90.0)
-    ra, dec = project_to_sky(np.array([0.0]), np.array([1.0]), hdr, _IFU_SPEC)
+    ra, dec = project_to_sky(np.array([_X0]), np.array([_Y0 + 1.0]), hdr, _IFU_SPEC)
     # PA=90 means +y points East; at dec=0, +1 arcsec east → +1/3600 deg in RA.
     np.testing.assert_allclose(ra - 180.0, 1.0 / 3600.0, atol=1e-7)
     np.testing.assert_allclose(dec, 0.0, atol=1e-7)
@@ -624,7 +649,7 @@ def test_project_to_sky_handles_string_ra_dec():
     hdr['RA'] = '12:00:00'   # 180 deg
     hdr['DEC'] = '+30:00:00'
     hdr['POSANG'] = 0.0
-    ra, dec = project_to_sky(np.array([0.0]), np.array([0.0]), hdr, _IFU_SPEC)
+    ra, dec = project_to_sky(np.array([_X0]), np.array([_Y0]), hdr, _IFU_SPEC)
     np.testing.assert_allclose(ra, 180.0, atol=1e-6)
     np.testing.assert_allclose(dec, 30.0, atol=1e-6)
 
@@ -634,7 +659,7 @@ def test_project_to_sky_missing_posang_defaults_to_zero():
     hdr['RA'] = 180.0
     hdr['DEC'] = 30.0
     # No POSANG key.
-    ra, dec = project_to_sky(np.array([0.0]), np.array([1.0]), hdr, _IFU_SPEC)
+    ra, dec = project_to_sky(np.array([_X0]), np.array([_Y0 + 1.0]), hdr, _IFU_SPEC)
     np.testing.assert_allclose(dec, 30.0 + 1.0 / 3600.0, atol=1e-7)
 
 
@@ -654,7 +679,7 @@ def test_missing_posang_warns(monkeypatch, has_posang):
 def test_project_to_sky_numeric_ra_is_degrees():
     """spec1d headers carry RA in decimal degrees; it must not be read as hours."""
     hdr = _fake_header(ra=189.0429167, dec=62.2753056, posang=0.0)
-    ra, dec = project_to_sky(np.array([0.0]), np.array([0.0]), hdr, _IFU_SPEC)
+    ra, dec = project_to_sky(np.array([_X0]), np.array([_Y0]), hdr, _IFU_SPEC)
     np.testing.assert_allclose(ra, 189.0429167, atol=1e-9)
     np.testing.assert_allclose(dec, 62.2753056, atol=1e-9)
 
@@ -821,7 +846,7 @@ def test_fiber_coordinates(det):
     sep = SkyCoord(sci.RA.astype(float), sci.DEC.astype(float), unit='deg').separation(
         SkyCoord(189.04, 62.275, unit='deg')
     ).arcsec
-    assert np.max(sep) < 10.5, 'all science fibers must be within the 12x16 arcsec field'
+    assert np.max(sep) < 11.5, 'all science fibers must be within the 12x16 arcsec field'
 
 
 def test_fiber_coordinates_written_to_spec1d(tmp_path):
