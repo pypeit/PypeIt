@@ -6011,7 +6011,7 @@ class Collate1DPar(ParSet):
     """
     def __init__(self, tolerance=None, dry_run=None, ignore_flux=None, flux=None, match_using=None,
                  exclude_slit_trace_bm=[], exclude_serendip=False, wv_rms_thresh=None, outdir=None,
-                 spec1d_outdir=None, refframe=None, outfile_from=None):
+                 user_sensfile=None, spec1d_outdir=None, refframe=None, outfile_from=None):
 
         # Grab the parameter names and values from the function
         # arguments
@@ -6120,8 +6120,8 @@ class Collate1DPar(ParSet):
     def from_dict(cls, cfg):
         k = [*cfg.keys()]
         parkeys = ['tolerance', 'dry_run', 'ignore_flux', 'flux', 'match_using',
-                   'exclude_slit_trace_bm', 'exclude_serendip', 'outdir', 'spec1d_outdir',
-                   'wv_rms_thresh', 'refframe', 'outfile_from']
+                   'exclude_slit_trace_bm', 'exclude_serendip', 'outdir', 'user_sensfile',
+                   'spec1d_outdir', 'wv_rms_thresh', 'refframe', 'outfile_from']
 
         badkeys = np.array([pk not in parkeys for pk in k])
         if np.any(badkeys):
