@@ -17,7 +17,12 @@ Documentation Updates
 Dependency Changes
 ------------------
 
-- placeholder
+- Adds support for python 3.15
+- Drops support for python 3.11; the minimum supported version is now python 3.12
+- Adds ``scikit-image`` and ``photutils``, which are needed to generate datacubes, to
+  the conda environment file (``environment.yml``).  The current ``scikit-image``
+  release has no python 3.15 wheels on PyPI, but it can be installed for python 3.15
+  with conda.
 
 
 Functionality/Performance Improvements and Additions
