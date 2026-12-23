@@ -154,7 +154,9 @@ jobs:
       fail-fast: false
       matrix:
         os: [windows-latest, macos-latest]
-        python: ['3.12', '3.13', '3.14', '3.15']
+        # One python version is enough here: the ubuntu jobs cover the others,
+        # and GitHub often has too few macos runners to start several at once.
+        python: ['3.14']
         toxenv: [test-alldeps]
     steps:
     - name: Check out repository
