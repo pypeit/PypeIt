@@ -9,6 +9,7 @@ dependencies:
   - matplotlib
   - pillow
   - scikit-learn
+  - scikit-image>=0.23
   - ipython
   - pyside6
   - llvm-openmp

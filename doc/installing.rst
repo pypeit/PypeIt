@@ -80,6 +80,16 @@ PypeIt has a few optional dependencies that improve and/or expand functionality.
 
         pip install "pypeit[datacube]"
 
+      The current `scikit-image`_ release (0.26) does not provide wheels for
+      python 3.15 on PyPI, so ``pip`` has to build it from source, which
+      requires a C/C++ compiler.  If you are using python 3.15, you can instead
+      use `conda`_ to install the current release before running the command
+      above:
+
+      .. code-block:: console
+
+        conda install -c conda-forge scikit-image
+
     - To take advantage of an interface that allows you to ingest PypeIt outputs
       into its ``Spectrum1D`` and ``SpectrumList`` objects (see
       :ref:`spec-1d-output`), you can include `specutils`_ in the installation
@@ -139,7 +149,7 @@ Install via ``conda``
 We provide a YAML file that can be used to setup a virtual environment using
 `conda`_.  This file creates a conda environment called ``pypeit``, and then
 installs ``pypeit``, all of the required dependencies, and the optional
-dependency ``specutils`` via ``pip``.  To use this:
+dependencies ``specutils`` and ``scikit-image``.  To use this:
 
     #. Download `environment.yml
        <https://raw.githubusercontent.com/pypeit/PypeIt/release/environment.yml>`__.
