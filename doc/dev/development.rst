@@ -492,7 +492,7 @@ To specify a python version, do something like:
 
 .. code-block:: bash
 
-    tox -e py312-test
+    tox -e py314-test
 
 To test against, for example, the ``main`` branch for ``astropy`` on GitHub, you
 can do:
@@ -500,7 +500,7 @@ can do:
 .. code-block:: bash
 
     cd $PYPEIT_DIR
-    tox -e py312-test-astropydev
+    tox -e py314-test-astropydev
 
 Similar ``dev`` dependencies are configured for ``numpy`` and ``ginga``, as
 well.

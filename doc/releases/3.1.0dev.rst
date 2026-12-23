@@ -17,7 +17,8 @@ Documentation Updates
 Dependency Changes
 ------------------
 
-- placeholder
+- Adds support for python 3.15
+- Drops support for python 3.11; the minimum supported version is now python 3.12
 
 
 Functionality/Performance Improvements and Additions
