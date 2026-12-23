@@ -10,6 +10,7 @@ dependencies:
   - pillow
   - scikit-learn
   - scikit-image>=0.23
+  - photutils>=3.0
   - ipython
   - pyside6
   - llvm-openmp

@@ -149,7 +149,7 @@ Install via ``conda``
 We provide a YAML file that can be used to setup a virtual environment using
 `conda`_.  This file creates a conda environment called ``pypeit``, and then
 installs ``pypeit``, all of the required dependencies, and the optional
-dependencies ``specutils`` and ``scikit-image``.  To use this:
+dependencies ``specutils``, ``scikit-image``, and ``photutils``.  To use this:
 
     #. Download `environment.yml
        <https://raw.githubusercontent.com/pypeit/PypeIt/release/environment.yml>`__.
