@@ -407,6 +407,60 @@ class TraceOverlay(_ViewDependentOverlay):
         return objs
 
 
+class LegendOverlay(_ViewDependentOverlay):
+    """
+    Draw a legend in the top-left corner of the viewer.
+
+    The legend does not move when the image is panned or zoomed.
+
+    A ginga text object in window coordinates is not enough: ginga ties it to
+    the last viewer that was set up to draw the canvas, which can be the one
+    of the Pan plugin, so it moves in the viewer of the channel.
+
+    Parameters
+    ----------
+    labels : :obj:`list`
+        Labels, from top to bottom.
+    colors : :obj:`list`
+        Color of each label.
+    fontsize : :obj:`float`, optional
+        Font size.
+    owner : ``ginga.ImageView.ImageViewBase``, optional
+        The viewer of the channel with this overlay.  The legend is only
+        drawn in this viewer, not in other viewers that draw the same canvas
+        (e.g., ginga's Pan plugin).  If None, it is drawn in all viewers.
+    """
+    def __init__(self, labels, colors, fontsize=14., owner=None):
+        super().__init__()
+        self.labels = [str(label) for label in labels]
+        self.colors = list(colors)
+        self.fontsize = fontsize
+        self.owner = owner
+
+    def build(self, viewer):
+        """
+        Construct the text of the legend.
+
+        Parameters
+        ----------
+        viewer : ``ginga.ImageView.ImageViewBase``
+            The ginga viewer doing the rendering.
+
+        Returns
+        -------
+        :obj:`list`
+            The ginga canvas objects to draw.
+        """
+        if self.owner is not None and viewer is not self.owner:
+            return []
+        return [
+            Text(
+                10, 20 + 20*i, label, color=color, fontsize=self.fontsize, coord='window',
+                bgcolor='black', bgalpha=0.6
+            ) for i, (label, color) in enumerate(zip(self.labels, self.colors))
+        ]
+
+
 class MarkerOverlay(_ViewDependentOverlay):
     """
     Draw a (possibly large) set of square markers.

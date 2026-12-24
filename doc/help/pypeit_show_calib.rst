@@ -3,8 +3,8 @@
     $ pypeit_show_calib -h
     usage: pypeit_show_calib [-h] [-v VERBOSITY] [--log_file LOG_FILE]
                              [--log_level LOG_LEVEL] [--no_clear]
-                             [--timeout TIMEOUT] [--port PORT] [--ivar] [--mask]
-                             [--slits] [--try_old]
+                             [--timeout TIMEOUT] [--port PORT] [--det DET] [--ivar]
+                             [--mask] [--slits] [--try_old]
                              file
     
     Display a single-image calibration file (e.g. Bias, Arc, Dark, Tiltimg or
@@ -44,6 +44,11 @@
                             is none on this port. Only needed to use more than one
                             viewer. If not provided, use the first viewer found on
                             these ports, or start one. (default: None)
+      --det DET             Detector name or number (e.g., DET02 or 2) to show, if
+                            the file has separate images for each detector of a
+                            mosaic (e.g., Bias files). If not set, the first
+                            detector is shown. The detector can also be changed in
+                            the viewer. (default: None)
       --ivar                Add a channel with the inverse variance image (default:
                             False)
       --mask                Add a channel with the mask bits (default: False)

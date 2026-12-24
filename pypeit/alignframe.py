@@ -306,7 +306,7 @@ def show_alignment(alignframe, align_traces=None, slits=None, clear=False):
     # Display the slit edges
     if slits is not None and viewer is not None:
         left, right, mask = slits.select_edges()
-        display.show_slits(viewer, channel, left, right)
+        display.show_slits(viewer, channel, left, right, slit_ids=slits.slitord_id)
 
     # Display the alignment traces
     if align_traces is not None and viewer is not None:

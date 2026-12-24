@@ -1488,7 +1488,6 @@ def whitelight_objfind_qa(wl_img, wl_ivar, wl_gpm, gaussian_model, gaussian_posi
         The prefix to use for the channel name in ginga. Default is ''.
     """
 
-    ny, nx = wl_img.shape
     mean, med, sigma = sigma_clipped_stats(wl_img[wl_gpm], sigma_lower=5.0, sigma_upper=5.0)
     cut_min = mean - 1.0 * sigma
     cut_max = mean + 5.0 * sigma
@@ -1507,24 +1506,18 @@ def whitelight_objfind_qa(wl_img, wl_ivar, wl_gpm, gaussian_model, gaussian_posi
 
     # TODO Add WCS
     ch_list = [ch_wl, ch_model, ch_snr]
-    for ich, ch in enumerate(ch_list):
-        display.show_points(viewer, ch, [gaussian_position[1]], [gaussian_position[0]],
-                            color='red',
-                            legend='Gaussian           ; x={:.2f}, y={:.2f}'.format(gaussian_position[0],
-                                                                                     gaussian_position[1]),
-                            legend_spec=0.05*ny, legend_spat=0.5*nx)
-        display.show_points(viewer, ch, [init_obj_position[1]], [init_obj_position[0]],
-                            color='green',
-                            legend='DAOStarFinder ; x={:.2f}, y={:.2f}'.format(init_obj_position[0],
-                                                                               init_obj_position[1]),
-                            legend_spec=0.10*ny, legend_spat=0.5*nx)
-        if manual_position is not None:
-            display.show_points(viewer, ch, [manual_position[1]], [manual_position[0]],
-                            color='orange',
-                            legend='Manual              ; x={:.2f}, y={:.2f}'.format(manual_position[0],
-                                                                                     manual_position[1]),
-                            legend_spec=0.15*ny, legend_spat=0.5*nx)
-    
+    points = [
+        ('Gaussian', gaussian_position, 'red'), ('DAOStarFinder', init_obj_position, 'green')
+    ]
+    if manual_position is not None:
+        points += [('Manual', manual_position, 'orange')]
+    for ch in ch_list:
+        for _, (x, y), color in points:
+            display.show_points(viewer, ch, [y], [x], color=color)
+        display.show_legend(
+            viewer, ch, [f'{label}: x={x:.2f}, y={y:.2f}' for label, (x, y), _ in points],
+            [color for _, _, color in points]
+        )
 
 
 def make_good_skymask(slitimg, tilts):

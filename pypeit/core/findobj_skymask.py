@@ -946,7 +946,7 @@ def ech_pca_traces(
     """
 
     # Prep
-    nspec, nspat = image.shape
+    nspec = image.shape[0]
     norders = order_vec.size
     uni_obj = np.unique(sobjs_final.ECH_OBJID)
     nobj_trim = uni_obj.size
@@ -1042,13 +1042,10 @@ def ech_pca_traces(
                 display.show_trace(viewer, ch, sobjs_final.TRACE_SPAT[iord].T, sobjs_final.NAME, color='cyan')
 
         # Labels for the traces
-        for i, (label, color) in enumerate(
-            [
-                ('final trace', 'cyan'), ('PCA fit', 'yellow'), ('predicted', 'red'),
-                ('originally found', 'magenta')
-            ]
-        ):
-            display.show_text(viewer, ch, nspat / 2 - 40, nspec / 2 - 30*i, label, color=color)
+        display.show_legend(
+            viewer, ch, ['final trace', 'PCA fit', 'predicted', 'originally found'],
+            ['cyan', 'yellow', 'red', 'magenta']
+        )
         display.show()
     # TODO two things need to be debugged. 1) For objects which were found and traced, i don't think we should be updating the tracing with
     # the PCA. This just adds a failutre mode. 2) The PCA fit is going wild for X-shooter. Debug that.

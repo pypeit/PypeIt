@@ -19,7 +19,9 @@ from ginga.RGBImage import RGBImage
 from pypeit import log
 from pypeit import PypeItError
 from pypeit.display.display import TAG_PREFIX
-from pypeit.display.viewer.overlays import MarkerOverlay, PolylineOverlay, TraceOverlay
+from pypeit.display.viewer.overlays import (
+    LegendOverlay, MarkerOverlay, PolylineOverlay, TraceOverlay
+)
 from pypeit.display.viewer.slitimage import SlitImage
 
 # A note from ejeschke on how to use the canvas add command in ginga:
@@ -159,16 +161,9 @@ def show_mask_rgba(viewer, ch, rgba):
     """
     dc = get_canvas_types()
     _add(viewer, ch, dc.Image(0, 0, RGBImage(data_np=rgba), flipy=False))
-
-    # Legend
-    legend = [('BPM', 'magenta'), ('CR', 'cyan'), ('EXTRACT', 'red'), ('OTHER', 'yellow')]
-    labels = [
-        dc.Text(
-            10, 20 + 20*i, label, color=color, fontsize=14, coord='window', bgcolor='black',
-            bgalpha=0.6
-        ) for i, (label, color) in enumerate(legend)
-    ]
-    _add(viewer, ch, dc.CompoundObject(*labels))
+    show_legend(
+        viewer, ch, ['BPM', 'CR', 'EXTRACT', 'OTHER'], ['magenta', 'cyan', 'red', 'yellow']
+    )
 
 
 def show_points(
@@ -189,12 +184,11 @@ def show_points(
     _add(viewer, ch, dc.CompoundObject(*objs))
 
 
-def show_text(viewer, ch, spat, spec, text, color='cyan', fontsize=20):
+def show_legend(viewer, ch, labels, colors, tagpfx=TAG_PREFIX):
     """
-    Write text on an image; see :func:`pypeit.display.display.show_text`.
+    Show a legend; see :func:`pypeit.display.display.show_legend`.
     """
-    dc = get_canvas_types()
-    _add(viewer, ch, dc.Text(float(spat), float(spec), text, color=color, fontsize=fontsize))
+    _add(viewer, ch, LegendOverlay(labels, colors, owner=ch.fitsimage), tagpfx=tagpfx)
 
 
 def _edge_overlay(ch, x, y, rotate=False, pstep=50, **kwargs):
@@ -410,8 +404,6 @@ def _show_tilts(
     if clear_canvas:
         clear_overlays(viewer, ch)
 
-    dc = get_canvas_types()
-
     # Plot traced tilts
     if 'goodpix_tilt' in tilt_traces.keys() and tilt_traces['goodpix_tilt'].size > 0 and points:
         _add(
@@ -461,20 +453,10 @@ def _show_tilts(
             ), tagpfx=tagpfx
         )
 
-    # Add text
+    # Legend
     text_str = ['Masked pixel', 'Rejected in fit', 'Good tilt fit']
     text_color = ['red', 'yellow', 'blue']
     if points:
         text_str += ['Good pixel']
         text_color += ['cyan']
-    _add(
-        viewer, ch,
-        dc.CompoundObject(
-            *[
-                dc.Text(
-                    10, 20 + 20*i, s, color=c, fontsize=14, coord='window', bgcolor='black',
-                    bgalpha=0.6
-                ) for i, (s, c) in enumerate(zip(text_str, text_color))
-            ]
-        ), tagpfx=tagpfx
-    )
+    show_legend(viewer, ch, text_str, text_color, tagpfx=tagpfx)

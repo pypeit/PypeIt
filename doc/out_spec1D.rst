@@ -114,6 +114,10 @@ options are ignored: the file holds a single spectrum, with the extraction and
 fluxing used to construct it, which are shown (but cannot be changed) in the
 ``Spec1dView`` panel.
 
+Use ``--flux`` to show the flux-calibrated spectrum.  If the spectrum has not
+been flux calibrated (see :doc:`fluxing`), a warning is printed in the terminal
+and the counts are shown instead.
+
 Each file is shown in its own ``ginga`` channel (tab), named after the file
 (use ``--chname`` to choose a different name).  To compare spectra, use
 ``--no_clear`` to add them to a window that is already open (e.g., from a

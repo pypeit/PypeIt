@@ -144,6 +144,36 @@ def spec1d_extension(file, exten=1, obj=None, extract='OPT'):
     return indx
 
 
+def spec1d_is_fluxed(file, indx=0, extract='OPT'):
+    """
+    Check if a spectrum is flux calibrated.
+
+    Only the FITS headers and column names are read.
+
+    Parameters
+    ----------
+    file : :obj:`str`, :class:`pathlib.Path`
+        The spec1d file, or a file with a single spectrum
+        (:class:`~pypeit.onespec.OneSpec`).
+    indx : :obj:`int`, optional
+        0-based index of the spectrum among the spectra in the file; see
+        :func:`spec1d_extension`.  Ignored for a single spectrum.
+    extract : :obj:`str`, optional
+        Extraction to check, ``'OPT'`` or ``'BOX'``.  Ignored for a single
+        spectrum.
+
+    Returns
+    -------
+    :obj:`bool`
+        True if the spectrum is flux calibrated.
+    """
+    with fits.open(file) as hdu:
+        if hdu[1].header.get('DMODCLS') == 'OneSpec':
+            return hdu[1].header.get('FLUXED', False) is True
+        spectra = [h for h in hdu[1:] if h.header.get('DMODCLS') == 'SpecObj']
+        return f'{extract}_FLAM_IVAR' in spectra[indx].columns.names
+
+
 def spec1d_channel_name(filename, channels):
     """
     Select the name of the channel used to show a 1D spectrum file.
@@ -232,6 +262,7 @@ def show_1dspec(fv, args, job):
     job : :class:`~pypeit.display.viewer.jobs.RemoteJob`
         The job running the command.
     """
+    indx = 0
     if onespec.is_onespec_file(args.file):
         if args.obj is not None or args.exten != 1:
             log.warning('The file contains a single spectrum; ignoring --exten/--obj.')
@@ -239,6 +270,8 @@ def show_1dspec(fv, args, job):
     else:
         indx = spec1d_extension(args.file, exten=args.exten, obj=args.obj, extract=args.extract)
         params = dict(ext=indx, extraction=args.extract, masked=args.masked, fluxed=args.flux)
+    if args.flux and not spec1d_is_fluxed(args.file, indx=indx, extract=args.extract):
+        log.warning('The spectrum is not flux calibrated; ignoring --flux and showing the counts.')
     job.check_cancel()
     chname = fv.gui_call(_start_spec1dview, fv, args, args.file, params)
     job.check_cancel()

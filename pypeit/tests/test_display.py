@@ -23,6 +23,9 @@ from qtpy.QtTest import QTest
 
 from pypeit import __version__
 from pypeit import alignframe
+from pypeit import extraction
+from pypeit import find_objects
+from pypeit.core import datacube
 from pypeit.display import plugins_available
 from pypeit.display import display
 from pypeit.display import remote
@@ -32,15 +35,17 @@ from pypeit.display.viewer import debug
 from pypeit.display.viewer import jobs
 from pypeit.display.viewer import slits
 from pypeit.display.viewer import state
-from pypeit.display.viewer.overlays import MarkerOverlay, TraceOverlay
+from pypeit.display.viewer.overlays import LegendOverlay, MarkerOverlay, TraceOverlay
 from pypeit.display.views import calib
 from pypeit.display.views import spec2d
 from pypeit.display.views.spec1d import spec1d_channel_name
 from pypeit.display.views.spec2d import wave_rms_image
+from pypeit.images import pypeitimage
 from pypeit.scripts.chk_alignments import ChkAlignments
 from pypeit.onespec import OneSpec, is_onespec_file
 from pypeit.scripts.show_1dspec import Show1DSpec
 from pypeit.slittrace import SlitTraceSet
+from pypeit.spectrographs.util import load_spectrograph
 
 
 def test_plugin():
@@ -345,7 +350,7 @@ def test_record_and_replay(tmp_path):
     )
     display.show_trace(vwr, ch, left + 10., trc_name=np.array(['obj1', 'obj2']))
     display.show_points(vwr, ch, [10, 20], [15, 25], legend='pts')
-    display.show_text(vwr, ch, 10., 10., 'hello')
+    display.show_legend(vwr, ch, ['one', 'two'], ['red', 'cyan'])
     display.show_tilts(vwr, ch, _tilt_table())
     vwr2, ch2 = display.show_image(img, chname='rec2', wcs_match=True, viewer=rec)
     assert len(rec.ops) == 7, 'Each display call should be recorded'
@@ -355,12 +360,116 @@ def test_record_and_replay(tmp_path):
     chnames = debug.replay_recorded(pv, manifest)
     assert chnames == ['rec1', 'rec2'], 'The recorded channels should be shown'
     canvas = pv.channel('rec1').fitsimage.get_canvas()
-    # Left edges, right edges, slit IDs, mask IDs, traces, points, text, and
-    # the tilt markers, lines, and legend
+    # Left edges, right edges, slit IDs, mask IDs, traces, points, legend,
+    # and the tilt markers, lines, and legend
     assert len(canvas.get_tags_by_tag_pfx(display.TAG_PREFIX)) == 10, \
         'All recorded overlays should be drawn'
     assert np.allclose(pv.channel('rec1').fitsimage.get_image().get_data(), img), \
         'The recorded image should be shown'
+
+
+def _legends(ch):
+    """Return the legends drawn on a channel."""
+    canvas = ch.fitsimage.get_canvas()
+    objs = [canvas.get_object_by_tag(t) for t in canvas.get_tags_by_tag_pfx(display.TAG_PREFIX)]
+    return [obj for obj in objs if isinstance(obj, LegendOverlay)]
+
+
+def _legend_position(ch):
+    """Return the window position of the labels, as they are drawn."""
+    legend = _legends(ch)[0]
+    legend.draw(ch.fitsimage)
+    _, text = legend._cache[id(ch.fitsimage)]
+    return [t.get_cpoints(ch.fitsimage)[0].tolist() for t in text]
+
+
+def test_show_legend():
+    pv = app.get_viewer()
+    vwr, ch = display.show_image(np.zeros((200, 100)), chname='legend', viewer=pv)
+    display.show_legend(vwr, ch, ['first', 'second'], ['red', 'cyan'])
+    assert _legends(ch)[0].labels == ['first', 'second'], 'The legend should have the labels'
+    assert _legends(ch)[0].colors == ['red', 'cyan'], 'The legend should have the colors'
+    corner = _legend_position(ch)
+    assert np.allclose(corner, [[10, 20], [10, 40]], atol=1), \
+        'The legend should be in the top-left corner'
+    ch.fitsimage.set_pan(10., 20.)
+    ch.fitsimage.scale_to(8., 8.)
+    assert np.allclose(_legend_position(ch), corner, atol=1), \
+        'The legend should not move when the image is panned and zoomed'
+    with pytest.raises(ValueError):
+        # One color for two labels
+        display.show_legend(vwr, ch, ['first', 'second'], ['red'])
+
+    display.show_tilts(vwr, ch, _tilt_table(), tagpfx='pypeit_tilts')
+    canvas = ch.fitsimage.get_canvas()
+    assert any(
+        isinstance(canvas.get_object_by_tag(t), LegendOverlay)
+        for t in canvas.get_tags_by_tag_pfx('pypeit_tilts')
+    ), 'The legend of the tilts should be removed together with the tilts'
+
+
+def test_show_trace_single_name():
+    pv = app.get_viewer()
+    vwr, ch = display.show_image(np.zeros((200, 100)), chname='single', viewer=pv)
+    display.show_trace(vwr, ch, np.full(200, 50.), 'SPAT0050-SLIT0050-DET01')
+    canvas = ch.fitsimage.get_canvas()
+    trace = canvas.get_object_by_tag(canvas.get_tags_by_tag_pfx(display.TAG_PREFIX)[0])
+    assert trace.labels == ['SPAT0050-SLIT0050-DET01'], \
+        'The name of a single trace can be given as a string'
+
+
+def test_whitelight_legend():
+    pv = app.get_viewer()
+    rng = np.random.default_rng(seed=42)
+    img = rng.normal(size=(40, 30))
+    datacube.whitelight_objfind_qa(
+        img, np.ones_like(img), np.ones(img.shape, dtype=bool), img, (10., 20.), (11., 21.),
+        manual_position=(12., 22.)
+    )
+    for chname in ['Whitelight', 'Whitelight S/N', 'Gaussian Model']:
+        legend = _legends(pv.channel(chname))[0]
+        assert list(zip(legend.labels, legend.colors)) == [
+            ('Gaussian: x=10.00, y=20.00', 'red'), ('DAOStarFinder: x=11.00, y=21.00', 'green'),
+            ('Manual: x=12.00, y=22.00', 'orange')
+        ], 'The legend should have the position found by each method'
+
+
+def _shown_slit_ids(rec):
+    """Return the slit IDs of each recorded call that shows slits."""
+    return [kwargs['slit_ids'] for func, _, kwargs in rec.ops if func == 'show_slits']
+
+
+@pytest.mark.parametrize('pypeline', ['MultiSlit', 'Echelle'])
+def test_debug_displays_slit_ids(pypeline, monkeypatch):
+    left = np.tile([10., 40.], (100, 1))
+    slit_set = SlitTraceSet(
+        left, left + 20., pypeline, nspat=70, PYP_SPEC='dummy',
+        ech_order=np.array([51, 50]) if pypeline == 'Echelle' else None
+    )
+    ids = [51, 50] if pypeline == 'Echelle' else [20, 50]
+    img = np.zeros((100, 70))
+    sci = pypeitimage.PypeItImage(img, ivar=np.ones_like(img))
+
+    # Record the displays, instead of drawing them in the viewer of this process
+    rec = display.RecordingViewer()
+    monkeypatch.setattr(display, 'current_viewer', lambda: rec)
+    for cls in [extraction.Extract, find_objects.FindObjects]:
+        # Bypass the constructor, which needs a full reduction
+        obj = object.__new__(cls)
+        obj.spectrograph = load_spectrograph('shane_kast_blue')
+        obj.det = 1
+        obj.sciImg = sci
+        obj.slits = slit_set
+        obj.slits_left, obj.slits_right, _ = slit_set.select_edges()
+        obj.show('image', image=img, slits=True, block=False)
+        assert np.array_equal(_shown_slit_ids(rec)[-1], ids), \
+            f'{cls.__name__} should label the slits with their IDs or orders'
+    assert len(_shown_slit_ids(rec)) == 2, 'Both displays should show the slits'
+
+    monkeypatch.setattr(display, 'show', lambda: None)
+    alignframe.show_alignment(img, slits=slit_set)
+    assert np.array_equal(_shown_slit_ids(rec)[-1], ids), \
+        'The alignments should label the slits with their IDs or orders'
 
 
 def test_viewer_round_trip(tmp_path):

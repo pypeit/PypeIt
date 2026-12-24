@@ -2,8 +2,9 @@
 This script displays a single-image calibration file (e.g. Bias, Arc, Dark,
 Tiltimg or Alignment) in the PypeIt viewer.
 
-The file is read and displayed inside the PypeIt viewer by the ``PypeItRemote``
-plugin; see :mod:`pypeit.display.remote`.
+The script only checks that the file is a single-image calibration; see
+:mod:`pypeit.display.calibfile`.  The file is read and displayed inside the
+PypeIt viewer by the ``PypeItRemote`` plugin; see :mod:`pypeit.display.remote`.
 
 .. include common links, assuming primary doc root is up one directory
 .. include:: ../include/links.rst
@@ -31,6 +32,13 @@ class ShowCalib(scriptbase.PypeItDisplayScript):
             'file', type=str, help='PypeIt calibration file [e.g. Arc_A_0_DET01.fits]'
         )
         parser.add_argument(
+            '--det', default=None, type=str,
+            help='Detector name or number (e.g., DET02 or 2) to show, if the file has '
+                 'separate images for each detector of a mosaic (e.g., Bias files).  If '
+                 'not set, the first detector is shown.  The detector can also be '
+                 'changed in the viewer.'
+        )
+        parser.add_argument(
             '--ivar', default=False, action='store_true',
             help='Add a channel with the inverse variance image'
         )
@@ -55,10 +63,14 @@ class ShowCalib(scriptbase.PypeItDisplayScript):
         """
         Execute the script.
         """
+        from pypeit.display import calibfile
         from pypeit.display import remote
 
         # Initialize the log
         cls.init_log(args)
+
+        # Refuse other files before a viewer is opened
+        calibfile.single_image_class(args.file)
 
         # The PypeIt viewer reads and shows the calibration file
         remote.send_command(

@@ -67,6 +67,11 @@ Functionality/Performance Improvements and Additions
   (e.g., Bias, Arc, Dark, Tiltimg); see :ref:`pypeit_show_calib`.
 - Added ``pypeit_ginga``, which starts the PypeIt viewer by hand; see
   :ref:`pypeit_ginga`.
+- The legends of the debugging displays now stay in the corner of the window when
+  the image is panned or zoomed.
+- The debugging displays of the reduction now label the slits with their slit
+  IDs (or order numbers for echelle spectrographs), instead of numbering them
+  from 0.
 
 
 Instrument-specific Updates
@@ -100,6 +105,8 @@ Script Changes
 - ``pypeit_qlview`` always opens a window of its own, and runs until the window
   is closed.
 - ``pypeit_chk_alignments`` no longer ignores ``--chname``.
+- ``pypeit_show_1dspec --flux`` now warns if the spectrum is not flux calibrated
+  and its counts are shown instead.
 
 
 Testing

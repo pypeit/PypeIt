@@ -694,7 +694,9 @@ class FindObjects:
                 display.show_trace(viewer, ch, spec.TRACE_SPAT, spec.NAME, color=color)
 
         if slits and self.slits_left is not None:
-            display.show_slits(viewer, ch, self.slits_left, self.slits_right)
+            display.show_slits(
+                viewer, ch, self.slits_left, self.slits_right, slit_ids=self.slits.slitord_id
+            )
 
         if block:
             display.show()

@@ -56,6 +56,7 @@ class RemoteJob:
         self.message = ''
         self.notify = False
         self.warnings = []
+        self.cancel_message = ''
         self._cancel_event = threading.Event()
         self._lock = threading.Lock()
 
@@ -73,14 +74,32 @@ class RemoteJob:
         """
         return self.state in self.finished_states
 
-    def cancel(self):
+    def cancel(self, message='Canceled.'):
         """
         Ask the job to stop.
 
         Cancellation is cooperative: a running handler stops the next time it
         calls :meth:`check_cancel`.
+
+        Parameters
+        ----------
+        message : :obj:`str`, optional
+            Why the job is canceled; reported as the message of the canceled
+            job.  If the job is canceled more than once, the first reason is
+            kept.
         """
-        self._cancel_event.set()
+        with self._lock:
+            if self.canceled:
+                return
+            self.cancel_message = str(message)
+            self._cancel_event.set()
+
+    def set_canceled(self):
+        """
+        Set the state to ``'canceled'``, with the reason given to
+        :meth:`cancel`.
+        """
+        self.set_state('canceled', message=self.cancel_message)
 
     def check_cancel(self):
         """
@@ -257,13 +276,13 @@ class JobManager:
             if replace:
                 for job in self.jobs.values():
                     if not job.finished:
-                        job.cancel()
+                        job.cancel(message='Superseded by a newer command.')
                         canceled.append(job)
         # Jobs waiting for the user have already run; cancelling them ends
         # the wait.
         for job in canceled:
             if job.state == 'waiting':
-                job.set_state('canceled', message='Superseded by a newer command.')
+                job.set_canceled()
         if len(canceled) > 0:
             self._waiting_changed()
 
@@ -329,7 +348,7 @@ class JobManager:
         """
         with self._run_lock:
             if job.canceled:
-                job.set_state('canceled', message='Superseded by a newer command.')
+                job.set_canceled()
                 return
             job.set_state('running')
             log_handler = _JobLogHandler(job, threading.get_ident())
@@ -337,7 +356,7 @@ class JobManager:
             try:
                 self.handlers[job.command](self.fv, job.args, job)
             except JobCanceled:
-                job.set_state('canceled', message='Superseded by a newer command.')
+                job.set_canceled()
             except PypeItError as e:
                 job.set_state('error', message=str(e))
             except Exception as e:
@@ -349,7 +368,7 @@ class JobManager:
                     # job is done when the user presses Continue (or it is
                     # canceled by a newer command).
                     if job.canceled:
-                        job.set_state('canceled', message='Superseded by a newer command.')
+                        job.set_canceled()
                     self._waiting_changed()
                 else:
                     job.set_state('done')
@@ -401,9 +420,9 @@ class JobManager:
         with self._lock:
             jobs = [job for job in self.jobs.values() if not job.finished]
         for job in jobs:
-            job.cancel()
+            job.cancel(message=message)
             if job.state in ('queued', 'waiting'):
-                job.set_state('canceled', message=message)
+                job.set_canceled()
         self._waiting_changed()
 
     def _waiting_changed(self):
@@ -439,7 +458,8 @@ class JobManager:
 
     def cancel(self, job_id):
         """
-        Ask a job to stop.
+        Ask a job to stop, because the user interrupted the script that
+        submitted it.
 
         Parameters
         ----------
@@ -454,8 +474,8 @@ class JobManager:
         with self._lock:
             job = self.jobs.get(job_id)
         if job is not None:
-            job.cancel()
+            job.cancel(message='Canceled by the user (Ctrl-C).')
             if job.state == 'waiting':
-                job.set_state('canceled', message='Canceled by the script.')
+                job.set_canceled()
                 self._waiting_changed()
         return self.status(job_id)

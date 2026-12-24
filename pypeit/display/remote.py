@@ -474,6 +474,8 @@ def send_command(
                 request(dict(method='cancel', job_id=status['id']), _port)
             except PypeItError:
                 pass
+            else:
+                log.warning(f'{command} was canceled by the user (Ctrl-C).')
         raise
     except ViewerNotRunning as e:
         raise PypeItError('The PypeIt viewer was closed.') from e

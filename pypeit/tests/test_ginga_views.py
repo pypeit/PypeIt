@@ -81,6 +81,23 @@ def test_flats_options():
         'The selected flat type should be used'
 
 
+def test_calib_options():
+    args = argparse.Namespace(det=None, ivar=False, mask=False, slits=False)
+    plugin = _plugin(
+        CalibView, args, options=dict(detname='DET01', detectors=['DET01', 'DET02'])
+    )
+    for key in ['ivar', 'mask', 'slits']:
+        plugin.w[key] = FakeWidget(state=key == 'ivar')
+    plugin.w['det'] = FakeWidget(index=1)
+    new = plugin.options_args(argparse.Namespace(**vars(args)))
+    assert new.det == 'DET02', 'The selected detector should be used'
+    assert new.ivar is True and new.mask is False, 'The checked channels should be used'
+    del plugin.w['det']
+    new.det = 'DET02'
+    assert plugin.options_args(new).det is None, \
+        'Without a detector menu, no detector should be requested'
+
+
 def test_slit_zoom():
     window = (900, 600)
     scale = slit_zoom(60., window, (False, False, False), 0.)

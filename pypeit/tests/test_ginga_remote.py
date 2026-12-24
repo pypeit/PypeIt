@@ -13,9 +13,11 @@ import numpy as np
 import pytest
 
 from pypeit import __version__
+from pypeit import alignframe
 from pypeit import log
 from pypeit import PypeItError
 from pypeit import slittrace
+from pypeit.display import calibfile
 from pypeit.display import remote
 from pypeit.display import views
 from pypeit.display.viewer import jobs
@@ -24,9 +26,15 @@ from pypeit.display.viewer import state
 from pypeit.display.viewer.server import PypeItRemote
 from pypeit.display.views import calib
 from pypeit.display.views import spec1d
+from pypeit.images import buildimage
+from pypeit.images.detector_container import DetectorContainer
+from pypeit.images.mosaic import Mosaic
+from pypeit.images.pypeitimage import PypeItCalibrationImage
 from pypeit.scripts.ginga import PypeItGinga
 from pypeit.scripts.scriptbase import PypeItDisplayScript
+from pypeit.scripts.show_1dspec import Show1DSpec
 from pypeit.scripts.show_2dspec import Show2DSpec
+from pypeit.scripts.show_calib import ShowCalib
 from pypeit.scripts.util import script_classes
 
 
@@ -206,6 +214,8 @@ def test_last_command_wins():
         'submitted'
     assert manager.status(second['id'])['state'] == 'done', \
         'The newest command should run after the canceled one stops'
+    assert manager.status(first['id'])['message'] == 'Superseded by a newer command.', \
+        'A job canceled by a newer command should say so'
 
 
 def test_adding_command_waits():
@@ -230,6 +240,37 @@ def test_cancel():
     status = manager.submit('show', {}, __version__)
     assert status['state'] == 'canceled', 'check_cancel() should stop a canceled job'
     assert manager.cancel(999)['state'] == 'error', 'Cancelling an unknown job should be an error'
+
+
+def test_cancel_by_user():
+    manager, fv, started, release = _slow_manager()
+    running = manager.submit('slow', {}, __version__)
+    assert started.wait(timeout=10), 'The first job should start'
+    queued = manager.submit('fast', {}, __version__, replace=False)
+    for status in (running, queued):
+        manager.cancel(status['id'])
+    # A later reason does not replace the first one
+    manager.submit('fast', {}, __version__)
+    release.set()
+    fv.join()
+    for name, status in (('running', running), ('queued', queued)):
+        status = manager.status(status['id'])
+        assert status['state'] == 'canceled', f'The {name} job should be canceled'
+        assert 'Ctrl-C' in status['message'], \
+            f'The {name} job should report that the user canceled it'
+
+
+def test_cancel_all():
+    manager, fv, started, release = _slow_manager()
+    running = manager.submit('slow', {}, __version__)
+    assert started.wait(timeout=10), 'The first job should start'
+    manager.cancel_all()
+    release.set()
+    fv.join()
+    status = manager.status(running['id'])
+    assert status['state'] == 'canceled', 'Closing the viewer should cancel the running job'
+    assert status['message'] == 'The viewer was closed.', \
+        'A job canceled because the viewer closed should say so'
 
 
 def test_old_jobs_are_forgotten():
@@ -458,6 +499,25 @@ def test_send_command_timeout(server):
         'On timeout, send_command should return without waiting for the job'
 
 
+def test_send_command_interrupted(server, monkeypatch, caplog):
+    def handler(fv, args, job):
+        job.wait_for_user()
+
+    def interrupt(seconds):
+        raise KeyboardInterrupt
+
+    plugin, port = server({'debug': handler})
+    # Press Ctrl-C while the script waits for the viewer
+    monkeypatch.setattr(remote.time, 'sleep', interrupt)
+    with caplog.at_level(logging.WARNING), pytest.raises(KeyboardInterrupt):
+        remote.send_command('debug', {}, port=port, start=False)
+    status = plugin.jobs.status(1)
+    assert status['state'] == 'canceled', 'Ctrl-C should cancel the job in the viewer'
+    assert 'Ctrl-C' in status['message'], 'The job should report that the user canceled it'
+    assert 'debug was canceled by the user' in caplog.text, \
+        'The terminal should report that the command was canceled'
+
+
 def test_send_command_waits_for_continue(server):
     def handler(fv, args, job):
         job.wait_for_user(message='check')
@@ -529,6 +589,44 @@ def test_spec1d_extension(tmp_path):
         spec1d.spec1d_extension(ofile, exten=2)
 
 
+def _write_spectrum(ofile, dmodcls, columns, **cards):
+    """Write a file with a single spectrum with the given columns."""
+    hdu = fits.BinTableHDU.from_columns(
+        [fits.Column(name=c, format='D', array=np.arange(3.)) for c in columns], name='SPECTRUM'
+    )
+    hdu.header['DMODCLS'] = dmodcls
+    for key, value in cards.items():
+        hdu.header[key] = value
+    fits.HDUList([fits.PrimaryHDU(), hdu]).writeto(ofile)
+    return ofile
+
+
+def test_show_1dspec_flux_warning(tmp_path, monkeypatch):
+    counts = _write_spectrum(tmp_path / 'counts.fits', 'SpecObj', ['OPT_WAVE', 'BOX_WAVE'])
+    # Only the optimal extraction is flux calibrated
+    flux = _write_spectrum(
+        tmp_path / 'flux.fits', 'SpecObj', ['OPT_WAVE', 'OPT_FLAM_IVAR', 'BOX_WAVE']
+    )
+    one_counts = _write_spectrum(tmp_path / 'one_counts.fits', 'OneSpec', ['wave'], FLUXED=False)
+    one_flux = _write_spectrum(tmp_path / 'one_flux.fits', 'OneSpec', ['wave'], FLUXED=True)
+
+    monkeypatch.setattr(spec1d, '_start_spec1dview', lambda fv, args, filename, params: 'test')
+    fv = FakeShell()
+    fv.load_file = lambda filename, chname=None, wait=False: None
+    manager = jobs.JobManager(fv, {'show_1dspec': spec1d.show_1dspec})
+    for ofile, options, warns in [
+        (counts, ['--flux'], True), (counts, [], False), (flux, ['--flux'], False),
+        (flux, ['--flux', '--extract', 'BOX'], True), (one_counts, ['--flux'], True),
+        (one_counts, [], False), (one_flux, ['--flux'], False)
+    ]:
+        args = Show1DSpec.parse_args(options=[str(ofile)] + options)
+        status = manager.submit('show_1dspec', vars(args), __version__)
+        case = f'{ofile.name} {" ".join(options)}'
+        assert status['state'] == 'done', f'The spectrum should be shown: {case}'
+        assert any('not flux calibrated' in w for w in status['warnings']) == warns, \
+            f'There should be {"a" if warns else "no"} warning about --flux: {case}'
+
+
 def test_find_slits_file(tmp_path):
     name = slittrace.SlitTraceSet.construct_file_name('A_0_DET01')
     recorded = tmp_path / 'recorded'
@@ -556,21 +654,130 @@ def test_read_slits_unreadable(tmp_path):
         'An unreadable slits file should give no slits rather than an error'
 
 
+def _write_image(ofile, dmodcls=None):
+    """Write a file with a single image extension of the given class."""
+    hdu = fits.ImageHDU(data=np.arange(12, dtype=float).reshape(3,4), name='SOMETHING')
+    if dmodcls is not None:
+        hdu.header['DMODCLS'] = dmodcls
+    fits.HDUList([fits.PrimaryHDU(), hdu]).writeto(ofile)
+    return ofile
+
+
 def test_read_calib_image(tmp_path):
-    # A file that is not a PypeIt calibration falls back to its first image
-    ofile = tmp_path / 'Arc_A_0_DET01.fits'
     img = np.arange(12, dtype=float).reshape(3,4)
-    fits.HDUList([fits.PrimaryHDU(), fits.ImageHDU(data=img, name='SOMETHING')]).writeto(ofile)
-    assert calib.calib_class(ofile) is None, \
-        'A file that is not a PypeIt calibration has no calibration class'
-    calib_image = calib.read_calib_image(ofile)
-    assert np.array_equal(calib_image['image'], img), 'The first image extension should be read'
-    assert calib_image['ivar'] is None and calib_image['calib_key'] is None, \
-        'Nothing else is known about a file that is not a PypeIt calibration'
-    empty = tmp_path / 'empty.fits'
-    fits.HDUList([fits.PrimaryHDU()]).writeto(empty)
-    with pytest.raises(PypeItError, match='no image'):
-        calib.read_calib_image(empty)
+    bias = tmp_path / 'Bias_A_0_DET01.fits'
+    buildimage.BiasImage(
+        image=img, ivar=np.ones_like(img), PYP_SPEC='shane_kast_blue'
+    ).to_file(bias)
+    calib_image = calib.read_calib_image(bias)
+    assert np.array_equal(calib_image['image'], img), 'The Bias image should be read'
+    assert np.array_equal(calib_image['ivar'], np.ones_like(img)), \
+        'The inverse variance of the Bias should be read'
+
+    align = tmp_path / 'Alignment_A_0_DET01.fits'
+    alignframe.Alignments(
+        alignframe=img, nspec=3, nalign=1, nslits=1, traces=np.ones((3,1,1)),
+        PYP_SPEC='keck_kcwi', spat_id=np.array([2])
+    ).to_file(align)
+    calib_image = calib.read_calib_image(align)
+    assert np.array_equal(calib_image['image'], img), 'The Alignment image should be read'
+    assert calib_image['ivar'] is None and calib_image['mask'] is None, \
+        'An Alignment file has no inverse variance or mask'
+
+    # An Arc file that cannot be parsed
+    old = _write_image(tmp_path / 'old.fits', dmodcls='ArcImage')
+    with pytest.raises(PypeItError):
+        calib.read_calib_image(old)
+    assert np.array_equal(calib.read_calib_image(old, chk_version=False)['image'], img), \
+        'With --try_old, the first image of a file that cannot be parsed should be read'
+
+
+@pytest.mark.parametrize('chk_version', [True, False])
+def test_read_calib_image_refused(tmp_path, chk_version):
+    for dmodcls, script in [
+        (None, 'pypeit_view_fits'), ('SomethingNew', 'pypeit_view_fits'),
+        ('Spec2DObj', 'pypeit_show_2dspec'), ('SpecObj', 'pypeit_show_1dspec'),
+        ('WaveCalib', 'pypeit_chk_wavecalib'), ('FlatImages', 'pypeit_chk_flats')
+    ]:
+        ofile = _write_image(tmp_path / f'{dmodcls}.fits', dmodcls=dmodcls)
+        assert calibfile.calib_class(ofile) == dmodcls, 'The class should be read from the header'
+        with pytest.raises(PypeItError, match=f'Use {script}'):
+            # Refused with and without --try_old
+            calib.read_calib_image(ofile, chk_version=chk_version)
+
+
+def test_single_image_class(tmp_path):
+    # All the calibration images that PypeIt can write should be accepted
+    clsnames = [
+        name for name, cls in vars(buildimage).items()
+        if isinstance(cls, type) and issubclass(cls, PypeItCalibrationImage)
+    ] + ['Alignments']
+    assert 'BiasImage' in clsnames, 'The single-image calibration classes should be found'
+    for clsname in clsnames:
+        ofile = _write_image(tmp_path / f'{clsname}.fits', dmodcls=clsname)
+        assert calibfile.single_image_class(ofile) == clsname, \
+            f'pypeit_show_calib should accept {clsname} files'
+
+
+def test_show_calib_refused_without_viewer(tmp_path, monkeypatch):
+    sent = []
+    monkeypatch.setattr(remote, 'send_command', lambda *args, **kwargs: sent.append(args[0]))
+    spec2d = _write_image(tmp_path / 'spec2d.fits', dmodcls='Spec2DObj')
+    with pytest.raises(PypeItError, match='Use pypeit_show_2dspec'):
+        ShowCalib.main(ShowCalib.parse_args([str(spec2d)]))
+    assert len(sent) == 0, 'A refused file should not be sent to (or open) a viewer'
+    arc = _write_image(tmp_path / 'Arc_A_0_DET01.fits', dmodcls='ArcImage')
+    ShowCalib.main(ShowCalib.parse_args([str(arc)]))
+    assert sent == ['show_calib'], 'A calibration image should be sent to the viewer'
+
+
+def _detector(det):
+    """Create a detector with the minimum metadata."""
+    return DetectorContainer(
+        dataext=det, specaxis=0, specflip=False, spatflip=False, platescale=0.1,
+        saturation=65535., mincounts=-1e10, nonlinear=0.9, numamplifiers=1,
+        gain=np.array([1.]), ronoise=np.array([1.]), det=det, binning='1,1'
+    )
+
+
+def test_read_calib_image_detectors(tmp_path):
+    # The images of detectors 1 and 5 of a mosaic
+    img = np.arange(24, dtype=float).reshape(2,3,4)
+    mosaic = Mosaic(
+        1, np.array([_detector(1), _detector(5)]), (3,8), np.zeros((2,2)), np.zeros(2),
+        np.tile(np.eye(3), (2,1,1)), 0
+    )
+    bias = tmp_path / 'Bias_A_0_MSC01.fits'
+    buildimage.BiasImage(
+        image=img, ivar=img + 1, detector=mosaic, PYP_SPEC='keck_deimos'
+    ).to_file(bias)
+    for det, indx in [(None, 0), ('DET01', 0), ('DET05', 1), ('5', 1)]:
+        calib_image = calib.read_calib_image(bias, det=det)
+        assert calib_image['detectors'] == ['DET01', 'DET05'], \
+            'The detector names should be read from the mosaic'
+        assert calib_image['detname'] == ['DET01', 'DET05'][indx], \
+            f'--det {det} should select the correct detector'
+        assert np.array_equal(calib_image['image'], img[indx]), \
+            'The image of the selected detector should be read'
+        assert np.array_equal(calib_image['ivar'], img[indx] + 1), \
+            'The inverse variance of the selected detector should be read'
+    with pytest.raises(PypeItError, match='DET01, DET05'):
+        # The available detectors are listed
+        calib.read_calib_image(bias, det='2')
+
+    # A file that cannot be parsed, so that its detectors are unknown
+    old = tmp_path / 'old.fits'
+    hdu = fits.ImageHDU(data=img, name='SOMETHING')
+    hdu.header['DMODCLS'] = 'BiasImage'
+    fits.HDUList([fits.PrimaryHDU(), hdu]).writeto(old)
+    calib_image = calib.read_calib_image(old, det='2', chk_version=False)
+    assert calib_image['detectors'] == ['1', '2'], 'Unknown detectors should be numbered'
+    assert np.array_equal(calib_image['image'], img[1]), 'The second image should be read'
+
+    single = _write_image(tmp_path / 'single.fits', dmodcls='BiasImage')
+    calib_image = calib.read_calib_image(single, det='2', chk_version=False)
+    assert calib_image['detectors'] == [] and calib_image['detname'] is None, \
+        'A single image has no detectors to choose from'
 
 
 def test_calib_class(tmp_path):
@@ -581,9 +788,9 @@ def test_calib_class(tmp_path):
         hdus.append(hdu)
     edges = tmp_path / 'Edges_A_0_DET01.fits'
     fits.HDUList([fits.PrimaryHDU()] + hdus).writeto(edges)
-    assert calib.calib_class(edges) == 'EdgeTraceSet', \
+    assert calibfile.calib_class(edges) == 'EdgeTraceSet', \
         'An Edges file should be identified even though it starts with its TraceImage'
-    args = argparse.Namespace(file=str(edges), try_old=False, clear=True)
+    args = argparse.Namespace(file=str(edges), det=None, try_old=False, clear=True)
     with pytest.raises(PypeItError, match='Use pypeit_chk_edges'):
         # The file is rejected before the viewer is used
         calib.show_calib(None, args, None)
@@ -593,7 +800,7 @@ def test_calib_class(tmp_path):
     other = fits.ImageHDU(data=np.zeros((3,4)), name='ARC_FULLMASK')
     other.header['DMODCLS'] = 'ImageBitMaskArray'
     fits.HDUList([fits.PrimaryHDU(), hdu, other]).writeto(arc)
-    assert calib.calib_class(arc) == 'ArcImage', \
+    assert calibfile.calib_class(arc) == 'ArcImage', \
         'A single-image calibration should be identified by its first extension'
 
 

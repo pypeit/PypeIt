@@ -538,6 +538,15 @@ and mask, and overlay the slit edges:
 ``Edges``, ``Flat`` and ``Tilts`` files are shown by :ref:`pypeit_chk_edges`,
 :ref:`pypeit_chk_flats` and :ref:`pypeit_chk_tilts`, respectively.
 
+Any other file is refused with an error that names the script to use instead,
+e.g. :ref:`pypeit_show_2dspec` for a ``spec2d`` file.  Use ``pypeit_view_fits``
+for files that were not written by PypeIt.
+
+Some calibrations of detector mosaics, like the ``Bias`` files of
+:doc:`spectrographs/gemini_gmos`, have a separate image for each detector.  They
+are shown one detector at a time: the first one or the one set by ``--det``.  Use
+the **Detector** menu in the control panel to change it.
+
 The script usage can be displayed by calling the script with the
 ``-h`` option:
 

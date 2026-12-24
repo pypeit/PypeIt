@@ -65,7 +65,9 @@ In addition to the steps in :ref:`new_script`:
 
  * The ``main`` function of the script should only call
    :func:`pypeit.display.remote.send_command`; see, e.g.,
-   ``pypeit/scripts/chk_edges.py``.
+   ``pypeit/scripts/chk_edges.py``.  If the script only accepts some files, it can
+   first check the file header, so that other files are refused without opening a
+   viewer; see ``pypeit/scripts/show_calib.py``.
 
  * Add a module for the new type of data to ``pypeit/display/views/``, with the
    function that reads the data and shows them, and include this function in

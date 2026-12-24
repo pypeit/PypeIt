@@ -486,9 +486,13 @@ def show_points(viewer, ch, spec, spat, color='cyan', legend=None, legend_spec=N
     )
 
 
-def show_text(viewer, ch, spat, spec, text, color='cyan', fontsize=20):
+def show_legend(viewer, ch, labels, colors, tagpfx=TAG_PREFIX):
     """
-    Write text on an image in a ginga viewer.
+    Show a legend in the top-left corner of a channel.
+
+    The legend stays in place when the image is panned or zoomed.  A second
+    legend in the same channel would be drawn on top of the first one, so
+    include all the labels in one call.
 
     Parameters
     ----------
@@ -496,20 +500,22 @@ def show_text(viewer, ch, spat, spec, text, color='cyan', fontsize=20):
         PypeIt ginga viewer
     ch : ``ginga.rv.Channel.Channel``
         Ginga channel
-    spat, spec : :obj:`float`
-        Spatial (horizontal) and spectral (vertical) image coordinates of the
-        start of the text.
-    text : :obj:`str`
-        Text to write.
-    color : :obj:`str`, optional
-        Text color.
-    fontsize : :obj:`float`, optional
-        Font size.
+    labels : :obj:`list`
+        Labels, from top to bottom.
+    colors : :obj:`list`
+        Color of each label.
+    tagpfx : :obj:`str`, optional
+        Prefix for the tag of the legend; see :func:`clear_overlays`.  Must
+        start with ``'pypeit'``.
+
+    Raises
+    ------
+    ValueError
+        Raised if the numbers of labels and colors are different.
     """
-    viewer.draw(
-        'show_text', ch, spat=float(spat), spec=float(spec), text=text, color=color,
-        fontsize=fontsize
-    )
+    if len(labels) != len(colors):
+        raise ValueError('The legend must have one color for each label.')
+    viewer.draw('show_legend', ch, labels=list(labels), colors=list(colors), tagpfx=tagpfx)
 
 
 # TODO: Should we continue to allow rotate as an option?
@@ -596,8 +602,9 @@ def show_trace(viewer, ch, trace, trc_name=None, maskdef_extr=None, manual_extr=
         trace (`numpy.ndarray`_):
             Array with spatial position of the object traces on the detector.
             Shape must be :math:`(N_{\rm spec},)` or :math:`(N_{\rm spec}, N_{\rm trace})`.
-        trc_name (`numpy.ndarray`_, optional):
+        trc_name (:obj:`str`, `numpy.ndarray`_, optional):
             Array with Trace names. Shape must be :math:`(N_{\rm trace},)`.
+            Can be a string for a single trace.
         maskdef_extr (`numpy.ndarray`_, optional):
             Array with the maskdef extraction flags. Shape must be :math:`(N_{\rm trace},)`.
         manual_extr (`numpy.ndarray`_, optional):
@@ -624,7 +631,7 @@ def show_trace(viewer, ch, trace, trc_name=None, maskdef_extr=None, manual_extr=
     """
     viewer.draw(
         'show_trace', ch, trace=np.asarray(trace),
-        trc_name=None if trc_name is None else np.asarray(trc_name),
+        trc_name=None if trc_name is None else np.atleast_1d(trc_name),
         maskdef_extr=None if maskdef_extr is None else np.asarray(maskdef_extr),
         manual_extr=None if manual_extr is None else np.asarray(manual_extr), clear=clear,
         rotate=rotate, pstep=pstep, yval=yval, color=color, tagpfx=tagpfx

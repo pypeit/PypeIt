@@ -17,6 +17,7 @@ Submodules
 .. toctree::
    :maxdepth: 4
 
+   pypeit.display.calibfile
    pypeit.display.display
    pypeit.display.pypeit_modes
    pypeit.display.remote

@@ -16,27 +16,36 @@ from pypeit import log
 from pypeit import PypeItError
 from pypeit import scattlight
 from pypeit import slittrace
+from pypeit.display import calibfile
 from pypeit.display import display
 from pypeit.display.viewer.panel import PypeItView
 from pypeit.display.viewer.slits import find_slits_file, read_slits, slit_overlay
 from pypeit.display.viewer.state import Overlay, ViewState, display_view
 from pypeit.images import buildimage
-from pypeit.images import pypeitimage
+from pypeit.images.detector_container import DetectorContainer
+from pypeit.images.mosaic import Mosaic
 
 
-def read_calib_image(calib_file, chk_version=True):
+def read_calib_image(calib_file, det=None, chk_version=True):
     """
     Read a single-image calibration file, e.g. a Bias or Arc file.
 
-    The calibration class is identified by :func:`calib_class`.  If the class
-    is unknown, or the file cannot be parsed
-    with the current datamodel and ``chk_version`` is False, the first image
-    extension is read directly.
+    The class of the calibration is identified by
+    :func:`~pypeit.display.calibfile.single_image_class`.  If the file cannot
+    be parsed with the current datamodel and ``chk_version`` is False, its
+    first image extension is read directly.
+
+    The images of some mosaics (e.g., Bias files) are stored separately for
+    each detector, in a 3D array.  Only one of the detectors is returned.
 
     Parameters
     ----------
     calib_file : :obj:`str`, :class:`pathlib.Path`
         The calibration file.
+    det : :obj:`str`, :obj:`int`, optional
+        Name (e.g., ``'DET02'``) or number of the detector to read, if the
+        file has separate images for each detector; ignored otherwise.  If
+        None, use the first one.
     chk_version : :obj:`bool`, optional
         Require the datamodel version of the file to match the current one.
 
@@ -44,63 +53,97 @@ def read_calib_image(calib_file, chk_version=True):
     -------
     :obj:`dict`
         Dictionary with the ``image``, the inverse variance (``ivar``) and
-        mask bits (``mask``), which are None if not available, and the
+        mask bits (``mask``), which are None if not available, the
         calibration key and directory (``calib_key``, ``calib_dir``), which
-        are None if unknown.
+        are None if unknown, and the names of the detectors with separate
+        images (``detectors``, an empty list if there is only one image) and
+        of the one read (``detname``, None if there is only one image).
+
+    Raises
+    ------
+    :class:`~pypeit.PypeItError`
+        Raised if the file is not a single-image calibration, naming the
+        script to use instead, if it has no image, or if it does not have the
+        requested detector.
     """
-    clsname = calib_class(calib_file)
-    cls = None if not isinstance(clsname, str) else getattr(buildimage, clsname, None)
-    if cls is not None and issubclass(cls, pypeitimage.PypeItCalibrationImage):
-        try:
-            calib = cls.from_file(calib_file, chk_version=chk_version)
-        except (PypeItError, TypeError, ValueError, KeyError):
-            # Files written by older versions of PypeIt can fail in several ways
-            if chk_version:
-                raise
-            log.warning(f'Could not parse {calib_file} as a {clsname}; showing its first image.')
-        else:
-            return dict(
-                image=calib.image, ivar=calib.ivar,
-                mask=None if calib.fullmask is None else calib.fullmask.mask,
-                calib_key=calib.calib_key, calib_dir=calib.calib_dir
-            )
-    with fits.open(calib_file) as hdu:
-        images = [h.data for h in hdu if h.data is not None and h.data.ndim == 2]
-    if len(images) == 0:
-        raise PypeItError(f'{calib_file} has no image to show.')
-    return dict(image=images[0], ivar=None, mask=None, calib_key=None, calib_dir=None)
+    clsname = calibfile.single_image_class(calib_file)
+    cls = alignframe.Alignments if clsname == 'Alignments' else getattr(buildimage, clsname)
+    ivar, mask, calib_key, calib_dir, names = None, None, None, None, None
+    try:
+        calib = cls.from_file(calib_file, chk_version=chk_version)
+        image = calib.alignframe if clsname == 'Alignments' else calib.image
+        if image is None:
+            raise PypeItError(f'{calib_file} has no {clsname} image.')
+    except (PypeItError, TypeError, ValueError, KeyError):
+        # Files written by older versions of PypeIt can fail in several ways
+        if chk_version:
+            raise
+        log.warning(f'Could not parse {calib_file} as a {clsname}; showing its first image.')
+        with fits.open(calib_file) as hdu:
+            images = [h.data for h in hdu if h.data is not None and h.data.ndim in (2, 3)]
+        if len(images) == 0:
+            raise PypeItError(f'{calib_file} has no image to show.')
+        image = images[0]
+    else:
+        calib_key, calib_dir = calib.calib_key, calib.calib_dir
+        if clsname != 'Alignments':
+            ivar = calib.ivar
+            mask = None if calib.fullmask is None else calib.fullmask.mask
+            if isinstance(calib.detector, Mosaic):
+                names = [detector.name for detector in calib.detector.detectors]
+
+    detectors, detname = [], None
+    if image.ndim == 3:
+        # The images are in the same order as the detectors in the mosaic.  If
+        # the detectors are unknown, number the images.
+        detectors = (
+            [str(i+1) for i in range(image.shape[0])]
+            if names is None or len(names) != image.shape[0] else names
+        )
+        indx = detector_index(detectors, det=det)
+        detname = detectors[indx]
+        image = image[indx]
+        ivar = None if ivar is None else ivar[indx]
+        mask = None if mask is None else mask[indx]
+    elif det is not None:
+        log.warning(f'{Path(calib_file).name} has a single image; ignoring --det.')
+    return dict(
+        image=image, ivar=ivar, mask=mask, calib_key=calib_key, calib_dir=calib_dir,
+        detectors=detectors, detname=detname
+    )
 
 
-def calib_class(calib_file):
+def detector_index(detectors, det=None):
     """
-    Return the name of the class of the data in a calibration file.
-
-    Calibrations with their own display (``EdgeTraceSet``, ``FlatImages``,
-    and ``WaveTilts``) are identified by the ``DMODCLS`` keyword of any
-    extension, because their files can start with the extensions of a nested
-    data container (e.g., the ``TraceImage`` of an Edges file).  Other files
-    are identified by the ``DMODCLS`` keyword of their first extension.
+    Return the index of a detector in a list of detector names.
 
     Parameters
     ----------
-    calib_file : :obj:`str`, :class:`pathlib.Path`
-        The calibration file.
+    detectors : :obj:`list`
+        Detector names, e.g. ``['DET01', 'DET02']``.
+    det : :obj:`str`, :obj:`int`, optional
+        Detector name or number.  If None, use the first detector.
 
     Returns
     -------
-    :obj:`str`
-        The class name (e.g., ``'ArcImage'`` or ``'EdgeTraceSet'``), or None
-        if not available.
+    :obj:`int`
+        The index in ``detectors``.
+
+    Raises
+    ------
+    :class:`~pypeit.PypeItError`
+        Raised if the detector is not in the list.
     """
-    with fits.open(calib_file) as hdu:
-        if len(hdu) < 2:
-            return None
-        first = hdu[1].header.get('DMODCLS')
-        for h in hdu[1:]:
-            clsname = h.header.get('DMODCLS')
-            if clsname in ['EdgeTraceSet', 'FlatImages', 'WaveTilts']:
-                return clsname
-        return first
+    if det is None:
+        return 0
+    name = str(det)
+    if name not in detectors and name.isdigit():
+        name = DetectorContainer.get_name(int(name))
+    if name not in detectors:
+        raise PypeItError(
+            f'Detector {det} not found.  The available detectors are: {", ".join(detectors)}.'
+        )
+    return detectors.index(name)
 
 
 def show_calib(fv, args, job):
@@ -112,8 +155,9 @@ def show_calib(fv, args, job):
 
     Only single-image calibration files (e.g. Bias, Arc, Dark, Tiltimg or
     Alignment) are shown; their display is controlled by the ``CalibView``
-    plugin.  Edges, Flat, and Tilts files have their own scripts
-    (``pypeit_chk_edges``, ``pypeit_chk_flats``, and ``pypeit_chk_tilts``).
+    plugin.  If the file has separate images for each detector of a mosaic,
+    one detector is shown at a time.  Other files are refused; see
+    :func:`~pypeit.display.calibfile.single_image_class`.
 
     Parameters
     ----------
@@ -127,25 +171,21 @@ def show_calib(fv, args, job):
     Raises
     ------
     :class:`~pypeit.PypeItError`
-        Raised for an Edges, Flat, or Tilts file, naming the script that
-        shows it.
+        Raised if the file is not a single-image calibration, naming the
+        script to use instead.
     """
-    other = {
-        'EdgeTraceSet': ('Edges', 'pypeit_chk_edges'), 'FlatImages': ('Flat', 'pypeit_chk_flats'),
-        'WaveTilts': ('Tilts', 'pypeit_chk_tilts')
-    }.get(calib_class(args.file))
-    if other is not None:
-        raise PypeItError(
-            f'{Path(args.file).name} is a{"n" if other[0] == "Edges" else ""} {other[0]} file; '
-            f'pypeit_show_calib only shows single-image calibrations.  Use {other[1]}.'
-        )
-
     chk_version = not args.try_old
-    calib = read_calib_image(args.file, chk_version=chk_version)
+    calib = read_calib_image(args.file, det=args.det, chk_version=chk_version)
     job.check_cancel()
 
     state = ViewState('show_calib', args, args.file)
-    if args.slits:
+    state.options = dict(detname=calib['detname'], detectors=calib['detectors'])
+    if args.slits and calib['detname'] is not None:
+        log.warning(
+            'The slits are traced on the mosaic, so they cannot be shown on the images of its '
+            'individual detectors.'
+        )
+    elif args.slits:
         slits_file = find_slits_file(
             calib['calib_key'], calib['calib_dir'], Path(args.file).parent
         )
@@ -156,6 +196,8 @@ def show_calib(fv, args, job):
                 state.overlays.append(overlay)
 
     stem = Path(args.file).name.split('.')[0]
+    if calib['detname'] is not None:
+        stem = f'{stem}-{calib["detname"]}'
     keys = ['Slit edges']
     channels = [dict(image=calib['image'], chname=stem, cuts=None, overlays=keys)]
     if args.ivar:
@@ -257,6 +299,9 @@ class CalibView(PypeItView):
 
     **Options**, equivalent to the ``pypeit_show_calib`` options:
 
+    - **Detector** (``--det``): the detector to show; changing it shows the
+      new detector at once.  This is only available if the file has separate
+      images for each detector of a mosaic (e.g., Bias files).
     - **Inverse variance** (``--ivar``): add the inverse-variance channel.
     - **Mask** (``--mask``): add the mask-bits channel.
     - **Slits** (``--slits``): overlay the slit edges, if the Slits file is
@@ -267,7 +312,7 @@ class CalibView(PypeItView):
 
     def build_options(self, vbox):
         """
-        Add the channel and slit options.
+        Add the detector, channel and slit options.
 
         Parameters
         ----------
@@ -280,6 +325,18 @@ class CalibView(PypeItView):
             True, because options were added.
         """
         args = self.state.args
+        detectors = self.state.options['detectors']
+        if len(detectors) > 0:
+            hbox = Widgets.HBox()
+            hbox.add_widget(Widgets.Label('Detector:'), stretch=0)
+            combo = Widgets.ComboBox()
+            for det in detectors:
+                combo.append_text(det)
+            combo.set_index(detectors.index(self.state.options['detname']))
+            combo.add_callback('activated', lambda w, idx: self.show_cb())
+            hbox.add_widget(combo, stretch=1)
+            vbox.add_widget(hbox, stretch=0)
+            self.w['det'] = combo
         for key, label, tip in (
             ('ivar', 'Inverse variance', 'Add a channel with the inverse variance'),
             ('mask', 'Mask', 'Add a channel with the mask bits'),
@@ -294,7 +351,7 @@ class CalibView(PypeItView):
 
     def options_args(self, args):
         """
-        Return the arguments with the channel and slit options set.
+        Return the arguments with the detector, channel and slit options set.
 
         Parameters
         ----------
@@ -306,6 +363,10 @@ class CalibView(PypeItView):
         :class:`argparse.Namespace`
             The arguments to re-run ``show_calib`` with.
         """
+        args.det = (
+            None if 'det' not in self.w
+            else self.state.options['detectors'][self.w['det'].get_index()]
+        )
         for key in ('ivar', 'mask', 'slits'):
             setattr(args, key, self.w[key].get_state())
         return args

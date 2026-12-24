@@ -1027,15 +1027,12 @@ def local_skysub_extract(sciimg, sciivar, tilts, waveimg, global_sky, thismask, 
 
         # These are the pixels that were masked by the extraction
         spec_mask, spat_mask = np.where((outmask == False) & (inmask == True))
-        display.show_points(
-            viewer, ch, spec_mask, spat_mask, color='red', legend='masked by extraction',
-            legend_spec=nspec / 2, legend_spat=nspat / 2
-        )
+        display.show_points(viewer, ch, spec_mask, spat_mask, color='red')
         # These are the pixels that were originally masked
         spec_omask, spat_omask = np.where((inmask == False) & (thismask == True))
-        display.show_points(
-            viewer, ch, spec_omask, spat_omask, color='cyan', legend='masked initially',
-            legend_spec=nspec / 2 + 30, legend_spat=nspat / 2
+        display.show_points(viewer, ch, spec_omask, spat_omask, color='cyan')
+        display.show_legend(
+            viewer, ch, ['masked initially', 'masked by extraction'], ['cyan', 'red']
         )
         display.show()
 
