@@ -5,7 +5,7 @@
 What's New in PypeIt
 ********************
 
-.. include:: releases/3.1.0dev.rst
+.. include:: releases/4.0.0.rst
 
 ----
 
