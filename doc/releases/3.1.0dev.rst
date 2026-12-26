@@ -1,6 +1,6 @@
 
-Version 3.1.0dev
-================
+Version 4.0.0
+=============
 
 Breaking Changes
 ----------------
@@ -13,18 +13,6 @@ Breaking Changes
   its plugins directly, so they no longer need to be registered with ``ginga``.
 - The ``--mpl`` options of ``pypeit_chk_edges`` and ``pypeit_chk_tilts`` have
   been removed, because showing the data in ``ginga`` is now about as fast.
-
-
-Documentation Updates
----------------------
-
-- placeholder
-
-
-Dependency Changes
-------------------
-
-- placeholder
 
 
 Functionality/Performance Improvements and Additions
