@@ -67,11 +67,13 @@ Tips
   the data.
 
 """
+from pathlib import Path
 import time
 
 import numpy as np
 # for gaussian line fitting
 from astropy.modeling import models, fitting
+from astropy.io import fits
 
 from ginga import GingaPlugin
 from ginga.misc import Bunch
@@ -81,10 +83,199 @@ from ginga.plot.Plotable import Plotable
 from ginga.canvas.CanvasObject import get_canvas_types
 from ginga.util.syncops import Shelf
 
+from pypeit import log
+from pypeit import PypeItError
 from pypeit import specobjs
+from pypeit import onespec
 from pypeit import utils
+from pypeit.display.pypeit_modes import show_key_bindings
+from pypeit.display.viewer.shell import wrap_shell
 
 __all__ = ['Spec1dView']
+
+
+def spec1d_extension(file, exten=1, obj=None, extract='OPT'):
+    """
+    Select the spectrum to show from a spec1d file.
+
+    Only the FITS headers and column names are read.
+
+    Parameters
+    ----------
+    file : :obj:`str`, :class:`pathlib.Path`
+        The spec1d file.
+    exten : :obj:`int`, optional
+        1-based number of the spectrum to show.  Ignored if ``obj`` is
+        provided.
+    obj : :obj:`str`, optional
+        Name of the spectrum to show, e.g. ``SPAT0424-SLIT0000-DET01``.
+    extract : :obj:`str`, optional
+        Extraction to show, ``'OPT'`` or ``'BOX'``.
+
+    Returns
+    -------
+    :obj:`int`
+        0-based index of the spectrum among the spectra in the file.
+
+    Raises
+    ------
+    :class:`~pypeit.PypeItError`
+        Raised if the spectrum does not exist or does not have the requested
+        extraction.
+    """
+    names, has_opt = [], []
+    with fits.open(file) as hdu:
+        for h in hdu[1:]:
+            if h.header.get('DMODCLS') != 'SpecObj':
+                continue
+            names.append(h.header.get('NAME', h.name))
+            has_opt.append(isinstance(h, fits.BinTableHDU) and 'OPT_WAVE' in h.columns.names)
+    nspec = len(names)
+    if obj is None:
+        indx = exten - 1
+        if indx < 0 or indx >= nspec:
+            raise PypeItError(f'Extension {exten} is not available; the file has {nspec} spectra.')
+    else:
+        if obj not in names:
+            raise PypeItError(f'No spectrum named {obj}; use --list to see the names.')
+        indx = names.index(obj)
+    if extract == 'OPT' and not has_opt[indx]:
+        raise PypeItError('Spectrum not extracted with OPT.  Try --extract BOX')
+    return indx
+
+
+def spec1d_is_fluxed(file, indx=0, extract='OPT'):
+    """
+    Check if a spectrum is flux calibrated.
+
+    Only the FITS headers and column names are read.
+
+    Parameters
+    ----------
+    file : :obj:`str`, :class:`pathlib.Path`
+        The spec1d file, or a file with a single spectrum
+        (:class:`~pypeit.onespec.OneSpec`).
+    indx : :obj:`int`, optional
+        0-based index of the spectrum among the spectra in the file; see
+        :func:`spec1d_extension`.  Ignored for a single spectrum.
+    extract : :obj:`str`, optional
+        Extraction to check, ``'OPT'`` or ``'BOX'``.  Ignored for a single
+        spectrum.
+
+    Returns
+    -------
+    :obj:`bool`
+        True if the spectrum is flux calibrated.
+    """
+    with fits.open(file) as hdu:
+        if hdu[1].header.get('DMODCLS') == 'OneSpec':
+            return hdu[1].header.get('FLUXED', False) is True
+        spectra = [h for h in hdu[1:] if h.header.get('DMODCLS') == 'SpecObj']
+        return f'{extract}_FLAM_IVAR' in spectra[indx].columns.names
+
+
+def spec1d_channel_name(filename, channels):
+    """
+    Select the name of the channel used to show a 1D spectrum file.
+
+    The name is the file name without its extension.  If a channel with this
+    name already shows a different file (e.g., a file with the same name in
+    another directory) or is not a 1D spectrum channel, a suffix is added
+    (e.g., ``spec1d_file (2)``).
+
+    Parameters
+    ----------
+    filename : :obj:`str`, :class:`pathlib.Path`
+        File to show.
+    channels : :obj:`dict`
+        The existing channels.  Keys are the channel names, and values are the
+        files shown by their ``Spec1dView`` plugins (None if the channel does
+        not show a 1D spectrum).
+
+    Returns
+    -------
+    :obj:`str`
+        Name of the channel.  If it is one of the existing channels, that
+        channel already shows ``filename``.
+    """
+    stem = Path(filename).stem
+    path = Path(filename).resolve()
+    i = 1
+    while True:
+        chname = stem if i == 1 else f'{stem} ({i})'
+        if chname not in channels:
+            return chname
+        if channels[chname] is not None and Path(channels[chname]).resolve() == path:
+            return chname
+        i += 1
+
+
+def _start_spec1dview(fv, args, filename, params):
+    """
+    Select the channel for a 1D spectrum and start the Spec1dView plugin on it.
+
+    GUI thread; see :func:`show_1dspec`.
+
+    Returns
+    -------
+    :obj:`str`
+        The name of the channel.
+    """
+    viewer = wrap_shell(fv)
+    plname = 'Spec1dView'
+    if getattr(args, 'clear', True):
+        viewer.clear_all()
+    chname = args.chname
+    if chname is None:
+        channels = {}
+        for name in viewer.channel_names():
+            try:
+                plugin = fv.get_channel(name).opmon.get_plugin(plname)
+            except KeyError:
+                plugin = None
+            channels[name] = getattr(plugin, 'filepath', None)
+        chname = spec1d_channel_name(filename, channels)
+    channel = viewer.channel(chname)
+    fv.call_local_plugin_method(chname, plname, 'set_params', [], params)
+    if not channel.opmon.is_active(plname):
+        fv.start_local_plugin(chname, plname)
+    fv.change_channel(chname)
+    return chname
+
+
+def show_1dspec(fv, args, job):
+    """
+    Show a spectrum from a spec1d (or OneSpec) file with the Spec1dView
+    plugin.
+
+    Handler for ``pypeit_show_1dspec``; see
+    :class:`~pypeit.scripts.show_1dspec.Show1DSpec` for the arguments.  Each
+    file is shown in its own channel, named after the file; showing a file
+    again reuses its channel.
+
+    Parameters
+    ----------
+    fv : ``ginga.rv.Control.GingaShell``
+        The ginga reference viewer shell.
+    args : :class:`argparse.Namespace`
+        Arguments parsed by ``pypeit_show_1dspec``.
+    job : :class:`~pypeit.display.viewer.jobs.RemoteJob`
+        The job running the command.
+    """
+    indx = 0
+    if onespec.is_onespec_file(args.file):
+        if args.obj is not None or args.exten != 1:
+            log.warning('The file contains a single spectrum; ignoring --exten/--obj.')
+        params = dict(ext=0, masked=args.masked)
+    else:
+        indx = spec1d_extension(args.file, exten=args.exten, obj=args.obj, extract=args.extract)
+        params = dict(ext=indx, extraction=args.extract, masked=args.masked, fluxed=args.flux)
+    if args.flux and not spec1d_is_fluxed(args.file, indx=indx, extract=args.extract):
+        log.warning('The spectrum is not flux calibrated; ignoring --flux and showing the counts.')
+    job.check_cancel()
+    chname = fv.gui_call(_start_spec1dview, fv, args, args.file, params)
+    job.check_cancel()
+    fv.load_file(args.file, chname=chname, wait=True)
 
 
 class Spec1dView(GingaPlugin.LocalPlugin):
@@ -105,6 +296,11 @@ class Spec1dView(GingaPlugin.LocalPlugin):
         # will be set if we are invoked
         self.data = Bunch.Bunch()
         self.sobjs = []
+        # File shown by the plugin; used to select the channel that shows a
+        # file (see show_1dspec)
+        self.filepath = None
+        # Set if the file is a OneSpec file (e.g., a coadded spectrum)
+        self.onespec = None
         self.num_exten = 0
         self.exten = 0
 
@@ -205,6 +401,29 @@ class Spec1dView(GingaPlugin.LocalPlugin):
         fr.set_widget(w)
         vbox.add_widget(fr, stretch=0)
 
+        # Arrows to step through the spectra (extensions) in the file
+        hbox = Widgets.HBox()
+        hbox.set_spacing(3)
+        btn = Widgets.Button("\u25c0 Previous")
+        btn.set_tooltip(
+            "Show the previous spectrum in the file (or press 'p' with the "
+            "cursor on the plot)"
+        )
+        btn.add_callback('activated', lambda w: self.step_exten(-1))
+        btn.set_enabled(False)
+        hbox.add_widget(btn, stretch=1)
+        self.w.prev_exten = btn
+        btn = Widgets.Button("Next \u25b6")
+        btn.set_tooltip(
+            "Show the next spectrum in the file (or press 'n' with the cursor "
+            "on the plot)"
+        )
+        btn.add_callback('activated', lambda w: self.step_exten(1))
+        btn.set_enabled(False)
+        hbox.add_widget(btn, stretch=1)
+        self.w.next_exten = btn
+        vbox.add_widget(hbox, stretch=0)
+
         fr = Widgets.Frame("Lines")
 
         captions = (("Z:", 'label', 'redshift', 'entryset'),
@@ -257,6 +476,15 @@ class Spec1dView(GingaPlugin.LocalPlugin):
         spacer = Widgets.Label('')
         top.add_widget(spacer, stretch=1)
 
+        hint = Widgets.Label(
+            "Press 'Keys' (or 'h' with the cursor on the plot) for the "
+            "keyboard and mouse shortcuts.",
+            halign='left'
+        )
+        # Wrap the hint, so that it does not keep the panel wide
+        hint.get_widget().setWordWrap(True)
+        top.add_widget(hint, stretch=0)
+
         btns = Widgets.HBox()
         btns.set_spacing(3)
 
@@ -266,11 +494,24 @@ class Spec1dView(GingaPlugin.LocalPlugin):
         btn = Widgets.Button("Help")
         btn.add_callback('activated', lambda w: self.help())
         btns.add_widget(btn, stretch=0)
+        btn = Widgets.Button("Keys")
+        btn.set_tooltip(
+            "Show the keyboard and mouse shortcuts of the plot "
+            "(or press 'h' with the cursor on the plot)"
+        )
+        btn.add_callback('activated', lambda w: self.show_keys())
+        btns.add_widget(btn, stretch=0)
         btns.add_widget(Widgets.Label(''), stretch=1)
         top.add_widget(btns, stretch=0)
 
         container.add_widget(top, stretch=1)
         self.gui_up = True
+
+    def show_keys(self):
+        """
+        Show the keyboard and mouse bindings of the plot in a help tab.
+        """
+        show_key_bindings(self.fv)
 
     def set_z_cb(self, w):
         """Callback for setting the zed value in the plugin.
@@ -605,20 +846,31 @@ class Spec1dView(GingaPlugin.LocalPlugin):
     def process_file(self, filepath):
         """Process `filepath` creating `SpecObjs` (a series of extensions),
         which can then have data extracted and plotted.
+
+        If the file contains a :class:`~pypeit.onespec.OneSpec` object
+        (e.g., a coadded spectrum), its single spectrum is plotted.
         """
         self.w.filepath.set_text(filepath)
+        self.filepath = filepath
 
-        self.sobjs = specobjs.SpecObjs.from_fitsfile(filepath,
-                                                     chk_version=False)
-        self.num_exten = len(self.sobjs)
+        if onespec.is_onespec_file(filepath):
+            self.onespec = onespec.OneSpec.from_file(filepath, chk_version=False)
+            self.sobjs = []
+            names = [Path(filepath).name]
+        else:
+            self.onespec = None
+            self.sobjs = specobjs.SpecObjs.from_fitsfile(filepath, chk_version=False)
+            names = self.sobjs.NAME
+        self.num_exten = len(names)
         self.w.extensions.set_text(str(self.num_exten))
 
         self.w.exten.clear()
-        for name in self.sobjs.NAME:
+        for name in names:
             self.w.exten.append_text(name)
-        self.w.exten.set_enabled(True)
+        self.w.exten.set_enabled(self.num_exten > 1)
         self.exten = min(self.start_ext, self.num_exten - 1)
         self.w.exten.set_index(self.exten)
+        self._update_exten_arrows()
 
         # create a new plotable to contain the plot
         self.plot = Plotable(logger=self.logger)
@@ -637,6 +889,12 @@ class Spec1dView(GingaPlugin.LocalPlugin):
 
         Replot everything as a result.
         """
+        if self.onespec is not None:
+            wave, flux, ivar, gpm = self._onespec_arrays()
+            self.ext_name = Path(self.onespec.filename).name
+            self._plot_arrays(wave, flux, ivar, gpm)
+            return
+
         specobj = self.sobjs[self.exten]
 
         # check if we have BOX or OPT extractions and adjust UI
@@ -668,6 +926,47 @@ class Spec1dView(GingaPlugin.LocalPlugin):
             self.fv.show_error("fluxed=True cannot be used with this data")
             return
 
+        self.ext_name = self.sobjs.NAME[self.exten]
+        self._plot_arrays(wave, flux, ivar, gpm)
+
+    def _onespec_arrays(self):
+        """
+        Get the arrays to plot from a :class:`~pypeit.onespec.OneSpec`
+        object, and set the (fixed) extraction and fluxing in the UI.
+
+        Returns:
+            :obj:`tuple`: The wavelength, flux, inverse variance, and
+            good-pixel mask arrays.
+        """
+        spec = self.onespec
+        # A OneSpec has a single extraction and is either fluxed or not; show
+        # them in the UI, but do not allow them to be changed.
+        if spec.ext_mode in self.extraction_types:
+            self.extraction = spec.ext_mode
+            self.w.extraction.set_index(self.extraction_types.index(self.extraction))
+        self.w.extraction.set_enabled(False)
+        self.fluxed = bool(spec.fluxed)
+        self.w.fluxed.set_index(self.fluxed_options.index(self.fluxed))
+        self.w.fluxed.set_enabled(False)
+
+        wave = np.asarray(spec.wave, dtype=float)
+        flux = np.asarray(spec.flux, dtype=float)
+        if spec.ivar is not None:
+            ivar = np.asarray(spec.ivar, dtype=float)
+        elif spec.sigma is not None:
+            ivar = utils.inverse(np.square(np.asarray(spec.sigma, dtype=float)))
+        else:
+            ivar = np.ones_like(flux)
+        gpm = (
+            np.ones(flux.shape, dtype=bool) if spec.mask is None
+            else np.asarray(spec.mask).astype(bool)
+        )
+        return wave, flux, ivar, gpm
+
+    def _plot_arrays(self, wave, flux, ivar, gpm):
+        """
+        Apply the masking and smoothing selected and replot the spectrum.
+        """
         sig = np.sqrt(utils.inverse(ivar))
         wave_gpm = wave > 1.0
         wave, flux, sig, gpm = (wave[wave_gpm], flux[wave_gpm],
@@ -689,8 +988,20 @@ class Spec1dView(GingaPlugin.LocalPlugin):
         self.data.flux = flux
         self.data.sig = sig
 
-        self.ext_name = self.sobjs.NAME[self.exten]
         self.replot()
+
+    def help(self, text_kind='rst'):
+        """
+        Show the help for the plugin (the module docstring) as RST text in a
+        ginga tab, instead of offering to open the web documentation.
+
+        Parameters
+        ----------
+        text_kind : :obj:`str`, optional
+            Ignored; the help is always shown as RST text.
+        """
+        name = type(self).__name__
+        self.fv.show_help_text(name, f"{name}\n{'=' * len(name)}\n{__doc__}")
 
     def close(self):
         """Method called to close the plugin when the Close button is pressed."""
@@ -716,6 +1027,7 @@ class Spec1dView(GingaPlugin.LocalPlugin):
         viewer = self.channel.get_viewer('Ginga Plot')
         viewer.clear()
         self.sobjs = 0
+        self.onespec = None
         self.exten = 0
         self.ext_name = ''
         self.num_exten = 0
@@ -760,9 +1072,35 @@ class Spec1dView(GingaPlugin.LocalPlugin):
         Try to process the new extension.
         """
         self.exten = val
+        self._update_exten_arrows()
         self.recalc()
 
         self.autozoom_plot()
+
+    def step_exten(self, step):
+        """
+        Show a different spectrum (extension) in the file.
+
+        Args:
+            step (:obj:`int`):
+                Number of extensions to move by: 1 for the next spectrum, -1
+                for the previous one.  Nothing is done if the new extension
+                would be outside the file.
+        """
+        if not self.gui_up:
+            return
+        new = self.exten + step
+        if new < 0 or new >= self.num_exten:
+            return
+        self.w.exten.set_index(new)
+        self.set_exten_cb(self.w.exten, new)
+
+    def _update_exten_arrows(self):
+        """
+        Enable the previous/next arrows only if there is a spectrum to move to.
+        """
+        self.w.prev_exten.set_enabled(self.exten > 0)
+        self.w.next_exten.set_enabled(self.exten < self.num_exten - 1)
 
     def plot_error_cb(self, w, val):
         """Callback for toggling the "Plot Error" checkbox in the UI.

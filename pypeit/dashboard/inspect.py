@@ -3,13 +3,13 @@ Build the command lines that launch PypeIt's existing inspection tools for
 a calibration step (Qt-free, so it is unit-testable without a display).
 
 The dashboard does not embed plots; it launches the existing CLI tools
-(``pypeit_chk_*`` / ``pypeit_view_fits``) as subprocesses.  Those scripts
+(``pypeit_chk_*`` / ``pypeit_show_*`` / ``pypeit_view_fits``) as subprocesses.  Those scripts
 have **non-uniform** signatures, so this module exposes per-step *command
 builders* rather than a flat map:
 
 * ``bias`` / ``dark`` / ``arc`` / ``tiltimg`` — processed calibration images,
-  opened **directly in ``ginga``** (these already-oriented PypeIt FITS do not
-  display correctly through ``pypeit_view_fits``).
+  opened with ``pypeit_show_calib`` (``pypeit_view_fits`` does not display
+  these already-oriented images correctly).
 * ``slits`` — ``pypeit_chk_edges <Edges_*>`` (the *Edges* file, not the
   ``slits`` step's ``Slits_*`` output).
 * ``wv_calib`` / ``tilts`` / ``flats`` / ``align`` — a single output file with
@@ -25,7 +25,7 @@ Each builder takes the :class:`~pypeit.dashboard.model.DashboardModel` (for the
 an ``argv`` list, or ``None`` if the command cannot be built.
 """
 
-# Processed calibration image steps: opened directly in ginga
+# Processed calibration image steps: opened with pypeit_show_calib
 # (pypeit_view_fits does not display these processed outputs).
 _PROCESSED_IMAGE_STEPS = ('bias', 'dark', 'arc', 'tiltimg')
 
@@ -129,13 +129,12 @@ def output_command(model, step, group, det):
     """
     if step in _PROCESSED_IMAGE_STEPS:
         # The processed calibration FITS (Bias_*, Dark_*, Arc_*, Tiltimg_*)
-        # are already-oriented PypeIt image files, so open them **directly
-        # in ginga** — pypeit_view_fits (raw/inter) does not display these
-        # processed outputs correctly.
+        # are already-oriented PypeIt image files; pypeit_view_fits
+        # (raw/inter) does not display these processed outputs correctly.
         out = model.output_path(step, group, det)
         if out is None:
             return None
-        return ['ginga', str(out)]
+        return ['pypeit_show_calib', str(out)]
 
     if step == 'slits':
         # pypeit_chk_edges wants the Edges_* file, not the Slits_* output;
@@ -352,8 +351,9 @@ def science_object_name(spat_pixpos, slitid, det_name):
 def spec1d_command(spec1d_file, obj_name=None):
     """
     Build the ``argv`` to view a science **1D** spectrum
-    (``pypeit_show_1dspec <spec1d> [--obj <name>]``).  The user picks an
-    object; pass its reconstructed name (see :func:`science_object_name`).
+    (``pypeit_show_1dspec <spec1d> --no_clear [--obj <name>]``).  The user
+    picks an object; pass its reconstructed name (see
+    :func:`science_object_name`).
 
     Parameters
     ----------
@@ -369,7 +369,9 @@ def spec1d_command(spec1d_file, obj_name=None):
     """
     if not spec1d_file:
         return None
-    argv = ['pypeit_show_1dspec', str(spec1d_file)]
+    # Add the spectrum to an open viewer, so that the spectra viewed from the
+    # dashboard are collected in one window
+    argv = ['pypeit_show_1dspec', str(spec1d_file), '--no_clear']
     if obj_name:
         argv += ['--obj', obj_name]
     return argv

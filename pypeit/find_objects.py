@@ -354,12 +354,18 @@ class FindObjects:
             List of objects found
         """
 
+        # If skip_objfind is set, do not search for objects; the sky is then
+        # fitted exactly as when no objects are found
+        skip_objfind = self.par['reduce']['findobj']['skip_objfind']
+        if skip_objfind:
+            log.info("Skipping object finding as per user request")
+
         # If the skip_skysub is set (i.e. image is already sky-subtracted), simply find objects
         if self.par['reduce']['findobj']['skip_skysub']:
             log.info("Skipping global sky sub as per user request")
-            sobjs_obj, self.nobj = self.find_objects(self.sciImg.image, self.sciImg.ivar,
-                                                     std_trace=std_trace, show=self.findobj_show,
-                                                     show_peaks=show_peaks)
+            sobjs_obj, self.nobj = (specobjs.SpecObjs(), 0) if skip_objfind else \
+                self.find_objects(self.sciImg.image, self.sciImg.ivar, std_trace=std_trace,
+                                  show=self.findobj_show, show_peaks=show_peaks)
             return np.zeros_like(self.sciImg.image), sobjs_obj
 
         # Perform a first pass sky-subtraction.  The mask is either empty or
@@ -370,7 +376,7 @@ class FindObjects:
         initial_sky0 = self.global_skysub(skymask=self.initial_skymask, update_crmask=False,
                                           objs_not_masked=True, show_fit=show_skysub_fit)
         # First pass object finding
-        sobjs_obj, self.nobj = \
+        sobjs_obj, self.nobj = (specobjs.SpecObjs(), 0) if skip_objfind else \
             self.find_objects(self.sciImg.image-initial_sky0, self.sciImg.ivar, std_trace=std_trace,
                               show_peaks=show_peaks, show=self.findobj_show and not self.std_redux)
 
@@ -425,8 +431,7 @@ class FindObjects:
         show_fits : :obj:`bool`, optional
             Generate QA  showing fits to traces
         show_trace : :obj:`bool`, optional
-            Generate QA  showing traces identified. Requires an open ginga RC
-            modules window
+            Show the traces identified in PypeIt's ginga viewer
         show : :obj:`bool`, optional
             Show all the QA
         save_objfindQA : :obj:`bool`, optional
@@ -636,9 +641,13 @@ class FindObjects:
         return global_sky
 
     def show(self, attr, image=None, global_sky=None, showmask=False, sobjs=None,
-             chname=None, slits=False,clear=False):
+             chname=None, slits=False,clear=False, block=True):
         """
         Show one of the internal images
+
+        The image is shown in PypeIt's ginga viewer.  By default, the
+        execution then waits until the user closes the viewer window; see
+        :func:`~pypeit.display.display.show`.
 
         .. todo::
 
@@ -657,6 +666,9 @@ class FindObjects:
                 - image -- Input image
         image : ndarray, optional
             User supplied image to display
+        block : bool, optional
+            Wait for the user before continuing.  Set to False to show more
+            images before waiting.
         """
         mask_in = self.sciImg.fullmask if showmask else None
 
@@ -682,7 +694,12 @@ class FindObjects:
                 display.show_trace(viewer, ch, spec.TRACE_SPAT, spec.NAME, color=color)
 
         if slits and self.slits_left is not None:
-            display.show_slits(viewer, ch, self.slits_left, self.slits_right)
+            display.show_slits(
+                viewer, ch, self.slits_left, self.slits_right, slit_ids=self.slits.slitord_id
+            )
+
+        if block:
+            display.show()
 
     def __repr__(self):
         txt = '<{:s}: nimg={:d}'.format(self.__class__.__name__,
@@ -761,8 +778,7 @@ class MultiSlitFindObjects(FindObjects):
         show_fits : :obj:`bool`, optional
             Generate QA  showing fits to traces
         show_trace : :obj:`bool`, optional
-            Generate QA  showing traces identified. Requires an open ginga RC
-            modules window
+            Show the traces identified in PypeIt's ginga viewer
         show : :obj:`bool`, optional
             Show all the QA
         save_objfindQA : :obj:`bool`, optional
@@ -918,7 +934,7 @@ class EchelleFindObjects(FindObjects):
         show_fits : :obj:`bool`, optional
             Generate QA  showing fits to traces
         show_trace : :obj:`bool`, optional
-            Generate QA  showing traces identified. Requires an open ginga RC modules window
+            Show the traces identified in PypeIt's ginga viewer
         save_objfindQA : :obj:`bool`, optional
             Save to disk (png file) QA showing the object profile
         neg : :obj:`bool`, optional
@@ -934,8 +950,17 @@ class EchelleFindObjects(FindObjects):
             Number of objects identified
         """
 
+        reduce_gpm = np.logical_not(self.reduce_bpm)
+        if not np.any(reduce_gpm):
+            log.warning('All echelle orders are masked; skipping object finding.')
+            return specobjs.SpecObjs(), 0
+
+        # The slitmask can retain orders rejected during sky fitting. Exclude
+        # their pixels as well as their per-order edge and order arrays below.
+        ech_slitmask = self.slitmask.copy()
+        ech_slitmask[~np.isin(ech_slitmask, self.slits.spat_id[reduce_gpm])] = -1
         plate_scale = self.spectrograph.order_platescale(self.order_vec, binning=self.binning)
-        inmask = self.sciImg.select_flag(invert=True)
+        inmask = self.sciImg.select_flag(invert=True) & (ech_slitmask != -1)
         # Find objects
         # TODO: Not sure how this fairs if self.det is a tuple...
         specobj_dict = {'SLITID': 999, 'DET': self.sciImg.detector.name,
@@ -948,9 +973,8 @@ class EchelleFindObjects(FindObjects):
         # finding cannot work because the smashed spatial profile has no
         # peak.  Instead, force one object per order at the order center.
         if self.par['reduce']['findobj']['force_center_obj']:
-            reduce_gpm = np.logical_not(self.reduce_bpm)
             sobjs_ech = findobj_skymask.ech_slit_center_objs(
-                image, ivar, self.slitmask,
+                image, ivar, ech_slitmask,
                 self.slits_left[:, reduce_gpm],
                 self.slits_right[:, reduce_gpm],
                 self.slits.spat_id[reduce_gpm], self.order_vec[reduce_gpm],
@@ -970,9 +994,8 @@ class EchelleFindObjects(FindObjects):
         nperorder =  self.par['reduce']['findobj']['maxnumber_std'] if self.std_redux \
             else self.par['reduce']['findobj']['maxnumber_sci']
 
-        reduce_gpm = np.logical_not(self.reduce_bpm)
         sobjs_ech = findobj_skymask.ech_objfind(
-            image, ivar, self.slitmask, self.slits_left[:, reduce_gpm], self.slits_right[:, reduce_gpm],
+            image, ivar, ech_slitmask, self.slits_left[:, reduce_gpm], self.slits_right[:, reduce_gpm],
             self.slits.spat_id[reduce_gpm], self.order_vec[reduce_gpm],
             np.vstack((self.slits.specmin, self.slits.specmax))[:, reduce_gpm],
             det=self.det,
@@ -1371,6 +1394,9 @@ class FiberFindObjects(FindObjects):
         sobjs_obj : :class:`~pypeit.specobjs.SpecObjs`
             List of objects found (one per fiber).
         """
+        if self.par['reduce']['findobj']['skip_objfind']:
+            raise PypeItError('skip_objfind cannot be used with fiber spectrographs, where each '
+                              'fiber is an object.')
         if self.waveimg is None:
             if self.wv_calib is None:
                 raise PypeItError("Wavelength calibration required for "

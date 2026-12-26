@@ -24,7 +24,10 @@ any standard image viewer, e.g.:
 
 .. code-block:: console
 
-    ginga Calibrations/Bias_A_1_01.fits
+    pypeit_show_calib Calibrations/Bias_A_1_01.fits
+
+For a mosaic, the file has a separate image for each detector, shown one at a
+time; see :ref:`pypeit_show_calib`.
 
 It should resemble any one of your input bias frames aside from:
 
