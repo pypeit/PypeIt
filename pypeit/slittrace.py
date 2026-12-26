@@ -6,6 +6,8 @@ Implements the objects used to hold slit edge data.
 
 """
 
+import dataclasses
+
 from IPython import embed
 
 import numpy as np
@@ -25,6 +27,41 @@ from pypeit import calibframe
 from pypeit import specobj
 from pypeit.core.bitmask import BitMask
 from pypeit.core import parse
+
+
+@dataclasses.dataclass
+class EdgeShowData:
+    """
+    Data needed to show a set of slit edges.
+
+    See :func:`pypeit.edgetrace.EdgeTraceSet.show_data` and
+    :func:`SlitTraceSet.show_data`.  Arrays with the positions of the edges
+    have shape (nspec, nedge), and those with one value per edge have length
+    nedge.
+    """
+    cen: np.ndarray
+    """Measured spatial positions of the edges."""
+    fit: np.ndarray
+    """Positions of the edges from the fit to the measurements.  Can be None."""
+    err: np.ndarray
+    """Errors in the measured positions.  Can be None."""
+    msk: np.ndarray
+    """Measured positions that are masked, if they are to be shown.  Can be
+    None."""
+    is_left: np.ndarray
+    """Boolean array selecting the left edges."""
+    is_right: np.ndarray
+    """Boolean array selecting the right edges."""
+    gpm: np.ndarray
+    """Boolean array selecting the good edges."""
+    traceid: np.ndarray
+    """ID number of each edge."""
+    synced: bool
+    """The left and right edges are synchronized into slits."""
+    slit_ids: np.ndarray
+    """Slit (or order) IDs, if the edges are synchronized.  Can be None."""
+    maskdef_ids: np.ndarray
+    """Slit-mask design IDs of the slits.  Can be None."""
 
 
 class SlitTraceBitMask(BitMask):
@@ -623,6 +660,24 @@ class SlitTraceSet(calibframe.CalibFrame):
             pad_global = self.pad
         # Now add on the delta pad if it is provided.  If not, use the global pad.
         return pad_global if pad is None else pad_global + pad
+
+    def show_data(self):
+        """
+        Collect the slit-edge data needed to show the slits.
+
+        Returns:
+            :class:`EdgeShowData`: The edge data.  All the slits are included,
+            with negative IDs for the left edges.
+        """
+        left, right, _ = self.select_edges()
+        edges = np.hstack((left, right))
+        is_left = np.arange(2*self.nslits) < self.nslits
+        return EdgeShowData(
+            cen=edges, fit=edges, err=None, msk=None, is_left=is_left,
+            is_right=np.logical_not(is_left), gpm=np.ones(2*self.nslits, dtype=bool),
+            traceid=np.concatenate((-np.arange(self.nslits), np.arange(self.nslits))),
+            synced=True, slit_ids=self.slitord_id, maskdef_ids=self.maskdef_id
+        )
 
     def select_edges(self, initial=False, flexure=None, pad=None):
         """

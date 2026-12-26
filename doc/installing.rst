@@ -582,21 +582,6 @@ by installing them manually via ``pip`` or ``conda`` and then setting the ``QT_A
 environment variable. See the `QtPy documentation <https://github.com/spyder-ide/qtpy>`_
 for more details.
 
-ginga Plugins
--------------
-
-PypeIt requires the ``ginga`` viewer and uses at least one ``ginga`` plugin
-to enable specific display functionality. No special considerations are needed
-to have these plugins installed; however, you can check that they're enabled by
-running the following script with the following result::
-
-    $ pypeit_chk_plugins
-    [INFO]    :: All required plugins found: SlitWavelength, Spec1dView
-
-If the check is unsuccessful, you will see an error message listing
-the missing plugins. If you have a problem, please `submit an issue
-<https://github.com/pypeit/PypeIt/issues>`__.
-
 ----
 
 .. _dependencies:

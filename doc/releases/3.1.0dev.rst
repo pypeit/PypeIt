@@ -5,7 +5,14 @@ Version 3.1.0dev
 Breaking Changes
 ----------------
 
-- placeholder
+- The ``--embed`` options of ``pypeit_show_2dspec`` and ``pypeit_view_fits``
+  have been removed.  The scripts no longer read the data themselves (they are
+  read inside the PypeIt viewer), so there is nothing to inspect in an
+  embedded IPython session.
+- The ``pypeit_chk_plugins`` script has been removed.  The PypeIt viewer loads
+  its plugins directly, so they no longer need to be registered with ``ginga``.
+- The ``--mpl`` options of ``pypeit_chk_edges`` and ``pypeit_chk_tilts`` have
+  been removed, because showing the data in ``ginga`` is now about as fast.
 
 
 Documentation Updates
@@ -44,6 +51,27 @@ Functionality/Performance Improvements and Additions
   extrapolates) every row of a 2D array at once, giving the same result (to
   within rounding errors) as applying ``scipy.interpolate.interp1d`` to each
   row.
+- Much faster ``ginga`` displays.  All displays are now shown in a single
+  window, the *PypeIt viewer*, which reads the files itself and is started
+  automatically when needed.  There is no need to start ``ginga
+  --modules=RC,SlitWavelength`` anymore.  See :ref:`pypeit_ginga_viewer`.
+- Slit edges and object traces are only drawn for the part of the image in
+  view, so panning and zooming stay fast.  ``pypeit_show_2dspec`` now also
+  shows them for the Binospec IFU.
+- Most displays have a control panel to reload the file, toggle the overlays,
+  change the options, and go to a given slit; see
+  :ref:`ginga_viewer_workflow`.
+- Debugging displays (e.g., ``run_pypeit --show``) now pause the reduction
+  until the user presses **Continue** in the PypeIt viewer.
+- Added ``pypeit_show_calib``, which shows single-image calibration files
+  (e.g., Bias, Arc, Dark, Tiltimg); see :ref:`pypeit_show_calib`.
+- Added ``pypeit_ginga``, which starts the PypeIt viewer by hand; see
+  :ref:`pypeit_ginga`.
+- The legends of the debugging displays now stay in the corner of the window when
+  the image is panned or zoomed.
+- The debugging displays of the reduction now label the slits with their slit
+  IDs (or order numbers for echelle spectrographs), instead of numbering them
+  from 0.
 
 
 Instrument-specific Updates
@@ -61,7 +89,24 @@ Instrument-specific Updates
 Script Changes
 --------------
 
-- placeholder
+- The ``Spec1dView`` panel of ``pypeit_show_1dspec`` has new arrows to step
+  through the spectra in the file, and a "Keys" button that lists the keyboard
+  shortcuts.  The documented ``singlequote`` key now works.
+- ``pypeit_show_1dspec`` can now show files with a single spectrum
+  (:class:`~pypeit.onespec.OneSpec`), such as coadded spectra.
+- All display scripts now clear the PypeIt viewer before showing their data,
+  unless ``--no_clear`` is used.  They also have new ``--timeout`` and
+  ``--port`` options.
+- The display scripts that find the Slits file automatically now also look for
+  it next to the calibration file.
+- ``pypeit_chk_flats --type`` now only accepts ``pixel``, ``illum`` or ``all``.
+- The Setup GUI now shows raw files in the PypeIt viewer, and so does the
+  dashboard for the Bias, Dark, Arc and Tiltimg files.
+- ``pypeit_qlview`` always opens a window of its own, and runs until the window
+  is closed.
+- ``pypeit_chk_alignments`` no longer ignores ``--chname``.
+- ``pypeit_show_1dspec --flux`` now warns if the spectrum is not flux calibrated
+  and its counts are shown instead.
 
 
 Testing
@@ -69,6 +114,8 @@ Testing
 
 - Added a unit test for 1D position matching when the measured positions are
   shifted relative to the nominal positions.
+- Added tests for the PypeIt viewer, its overlays and panels, and its
+  communication with the scripts.
 
 
 Under-the-hood Improvements
@@ -79,6 +126,16 @@ Under-the-hood Improvements
   provide archived order widths for orders inserted by
   ``[calibrations][[slitedges]] add_missed_orders``; currently only Keck/ESI
   does.
+- Added the ``PypeItRemote`` ginga plugin and ``pypeit.display.remote``, which
+  connect the PypeIt viewer and the scripts through a local port.
+- ``EdgeTraceSet``, ``FlatImages``, ``WaveTilts`` and ``ScatteredLight`` have
+  new ``ginga_products`` methods that collect what their ``show`` methods
+  display.
+- Removed the ``SlitWavelength`` ginga plugin; the wavelength readout is now
+  provided by :class:`~pypeit.display.viewer.slitimage.SlitImage`.
+- ``pypeit.scripts.show_2dspec.show_trace`` and
+  ``pypeit.display.display.show_1dspec`` have been removed, and
+  ``wave_rms_image`` is now in ``pypeit.display.views.spec2d``.
 
 
 Bug Fixes
@@ -113,4 +170,18 @@ Bug Fixes
   arc lines by using a constant map of the configured FWHM.  Honor configured
   ``sigdetect`` and ``fwhm`` values when building FWHM maps, including
   validated per-slit detection thresholds (PR #2242).
+- ``pypeit_view_fits --proc --showmask`` failed because it read the
+  bad-pixel mask from the wrong attribute.
+- ``WaveTilts.show`` (``pypeit_chk_tilts``) failed when the Slits file was
+  not found.
+- ``ScatteredLight.show`` (``pypeit_chk_scattlight``) multiplied the stored
+  scattered-light frame by the slit mask in place.
+- When no source is found in a datacube (e.g., by ``pypeit_extract_datacube``),
+  the image used for the search is now only displayed in debugging mode.
+- ``FlatImages.show`` always read the Slits file, even if the slits were
+  provided.
+- ``pypeit_chk_flats`` failed for flats without a fit to the spatial
+  illumination profile (e.g., JWST/NIRSpec).
+- ``pypeit_chk_tilts`` failed if the Slits file was written by a previous
+  version of PypeIt.  It now shows the tilts without the slits.
 

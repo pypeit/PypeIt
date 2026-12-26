@@ -256,6 +256,19 @@ for it.  Do not reformat or restyle code that you are not otherwise changing.
   `pypeit.display.qlview` (these depend on the core, not the reverse).  The
   ginga helpers in `pypeit.display.display` are the exception.
 
+- All ginga displays are shown in the *PypeIt viewer*, which runs in its own
+  process.  The display scripts only send it their command-line arguments; the
+  viewer reads the files and shows them.  Read `doc/dev/ginga_displays.rst`
+  before adding or changing a display.
+
+- Core code shows images with the `show_*` functions in
+  `pypeit.display.display`, followed by `display.show()`, which waits for the
+  user to press **Continue**.  Only do this if the user asks for it (e.g., with
+  `--show`); displays must never block headless runs or tests.
+
+- Never import ginga GUI modules at the top of a module that can be imported
+  outside the viewer: ginga must choose its Qt toolkit first.
+
 ## Testing
 
 - All unit tests are collected in the `pypeit/tests` directory.

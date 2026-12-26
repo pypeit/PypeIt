@@ -174,8 +174,8 @@ class TraceAlignment:
              show_peaks (bool, optional):
                Generate QA showing peaks identified by alignment profile tracing
              show_trace (bool, optional):
-               Generate QA showing traces identified. Requires an open ginga RC modules window.
-               Launch with ``ginga --modules=RC,SlitWavelength &``
+               Show the traces identified in PypeIt's ginga viewer.  Execution
+               continues when the user presses Continue.
              debug (bool, optional):
                Debug the alignment tracing algorithm
 
@@ -300,14 +300,13 @@ def show_alignment(alignframe, align_traces=None, slits=None, clear=False):
     -------
 
     """
-    display.connect_to_ginga(raise_err=True, allow_new=True)
     ch_name = 'alignment'
     viewer, channel = display.show_image(alignframe, chname=ch_name, clear=clear, wcs_match=False)
 
     # Display the slit edges
     if slits is not None and viewer is not None:
         left, right, mask = slits.select_edges()
-        display.show_slits(viewer, channel, left, right)
+        display.show_slits(viewer, channel, left, right, slit_ids=slits.slitord_id)
 
     # Display the alignment traces
     if align_traces is not None and viewer is not None:
@@ -319,6 +318,9 @@ def show_alignment(alignframe, align_traces=None, slits=None, clear=False):
                     color = 'magenta'
                 # Display the trace
                 display.show_trace(viewer, channel, align_traces[:, bar, slt], color=color)
+
+    # Wait for the user
+    display.show()
 
 
 class AlignmentSplines:

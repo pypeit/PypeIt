@@ -32,7 +32,7 @@ have gone wrong, and it puts the existing inspection tools one click away.
 The dashboard concentrates on the **core run** of PypeIt — the reduction and the
 inspection / QA of its calibrations.  It reads the reduction **state** that
 ``run_pypeit`` records on disk (see :ref:`state`) and **reuses the existing
-PypeIt inspection scripts** (``pypeit_chk_*`` / ``pypeit_view_fits`` / ``ginga``)
+PypeIt inspection scripts** (``pypeit_chk_*`` / ``pypeit_show_*`` / ``pypeit_view_fits``)
 rather than reimplementing any plotting.
 
 .. note::
@@ -247,7 +247,7 @@ status bar reports the launch and where the result appears (e.g. a Ginga window)
      - Viewer
    * - ``bias`` / ``dark`` / ``arc`` / ``tiltimg``
      - processed calibration image
-     - ``ginga`` (opened directly)
+     - :ref:`pypeit_show_calib`
    * - ``slits``
      - ``Edges_*``
      - ``pypeit_chk_edges`` (Ginga)
@@ -277,7 +277,7 @@ PypeIt convention (spectral axis vertical) — so what you see is the frame as
 PypeIt will use it, on the detector (or mosaic) selected in the scope
 drop-down, rather than the bare FITS as it came off the instrument.  The
 status bar shows the exact command it runs, in quotes,
-so you can reproduce it from the command line.  See :ref:`qa` and
+so you can reproduce it from the command line.  See :ref:`inspection` and
 :ref:`pypeit_scripts` for more on the inspection tools.
 
 .. _dashboard-rebuild:

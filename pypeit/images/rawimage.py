@@ -919,12 +919,13 @@ class RawImage:
             illum_flat = flatimages.fit2illumflat(slits, spat_flexure=self.spat_flexure_shift, finecorr=False)
             illum_flat *= flatimages.fit2illumflat(slits, spat_flexure=self.spat_flexure_shift, finecorr=True)
             if debug:
-                left, right = slits.select_edges(flexure=self.spat_flexure_shift)
+                left, right, _ = slits.select_edges(flexure=self.spat_flexure_shift)
                 viewer, ch = display.show_image(illum_flat, chname='illum_flat')
-                display.show_slits(viewer, ch, left, right)  # , slits.id)
+                display.show_slits(viewer, ch, left, right, slit_ids=slits.slitord_id)
                 #
                 viewer, ch = display.show_image(self.image[0], chname='orig_image')
-                display.show_slits(viewer, ch, left, right)  # , slits.id)
+                display.show_slits(viewer, ch, left, right, slit_ids=slits.slitord_id)
+                display.show()
 
         # Retrieve the relative spectral illumination profile
         spec_illum = flatimages.pixelflat_spec_illum if self.par['use_specillum'] else 1.

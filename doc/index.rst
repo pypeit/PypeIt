@@ -71,7 +71,7 @@ PypeIt BibTeX Entries
    pypeit_par
    Execution <running>
    outputs
-   QA <qa>
+   Inspection <qa>
 
 .. toctree::
    :caption: Processing Details

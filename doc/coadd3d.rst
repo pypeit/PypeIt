@@ -204,6 +204,9 @@ There are several recommended steps of the coadd3d process that can be run separ
 
         pypeit_extract_datacube StandardStarName.fits -o
 
+    Use the ``--debug`` option to inspect the extraction.  If no source is found, this also shows the
+    image used for the search.
+
     This script is only designed for point sources. Both a boxcar and an optimal extraction are calculated.
     The boxcar extraction uses a circular aperture with a radius set by the ``boxcar_radius`` parameter.
     The optimal extraction uses the white light image as the object profile. Also note that the extraction

@@ -5,6 +5,7 @@ Module for guiding Arc/Sky line tracing
 .. include:: ../include/links.rst
 
 """
+import dataclasses
 import inspect
 
 from IPython import embed
@@ -13,7 +14,6 @@ import gc
 
 import numpy as np
 from matplotlib import pyplot as plt
-from matplotlib.lines import Line2D
 
 from astropy import stats, visualization
 from astropy import table
@@ -29,6 +29,26 @@ from pypeit.core import tracewave
 from pypeit.core.wavecal import autoid
 from pypeit.images import buildimage
 from pypeit.qa import arc_tilts_2d_qa, arc_tilts_spat_qa, arc_tilts_spec_qa
+
+
+@dataclasses.dataclass
+class TiltShowData:
+    """
+    Data needed to show the tilts; see :func:`WaveTilts.ginga_products`.
+    """
+    image: np.ndarray
+    """Tilt image.  If the slits are known, the pixels outside them are 0."""
+    cuts: tuple
+    """Lower and upper cut levels of the image."""
+    waveimg: np.ndarray
+    """Wavelength image.  Can be None."""
+    left: np.ndarray
+    """Left edges of the unmasked slits, with shape (nspec, nslits).  None if
+    the Slits file could not be read."""
+    right: np.ndarray
+    """Right edges of the slits; see ``left``."""
+    slit_ids: np.ndarray
+    """IDs of the slits; see ``left``."""
 
 
 class WaveTilts(calibframe.CalibFrame):
@@ -184,49 +204,58 @@ class WaveTilts(calibframe.CalibFrame):
         mtch = self.spat_id == spat_id
         return np.where(mtch)[0][0]
 
-    def show(self, waveimg=None, wcs_match=True, in_ginga=True, show_traces=False,
-             calib_dir=None, chk_version=True):
+    def ginga_products(self, waveimg=None, calib_dir=None, chk_version=True):
         """
-        Show in ginga or mpl Tiltimg with the tilts traced and fitted overlaid
+        Collect the tilt image, slit edges and wavelength image to show the
+        tilts.
+
+        This does not interact with any viewer; see :func:`show` and
+        :func:`pypeit.display.views.tilts.chk_tilts`.
 
         Args:
             waveimg (`numpy.ndarray`_, optional):
-                Image with the wavelength solution.
-            wcs_match (bool, optional):
-                If True, use this image as a reference image for the WCS and match all
-                image in other channels to it.
-            in_ginga (bool, optional):
-                If True, show the image in ginga. Otherwise, use matplotlib.
-            show_traces (bool, optional):
-                If True, show the traces of the tilts on the image.
-            calib_dir (`Path`_):
-                Path to the calibration directory.  If None, the path is taken from the
-                WaveTilts object.
+                Image with the wavelength solution.  If None, it is built from
+                the WaveCalib file, if found and the slits match the tilt
+                image.
+            calib_dir (:class:`pathlib.Path`, optional):
+                Directory with the Tiltimg, Slits and WaveCalib files.  If None
+                or it does not exist, the directory recorded in this object is
+                used.
             chk_version (:obj:`bool`, optional):
-                When reading in existing files written by PypeIt, perform strict
-                version checking to ensure a valid file.  If False, the code
-                will try to keep going, but this may lead to faults and quiet
-                failures.  User beware!
+                When reading the other calibration files, perform strict
+                version checking.
+
+        Returns:
+            :class:`TiltShowData`: The data to show.
         """
-        # get tilt_img_dict
         _calib_dir = self.calib_dir
-        if calib_dir is not None and calib_dir.exists():
+        if calib_dir is not None and Path(calib_dir).exists():
             _calib_dir = calib_dir
             log.info(f'Searching for other calibration files in {str(_calib_dir)}')
         else:
-            log.info(f'Searching for other calibration files in the default directory {str(_calib_dir)}')
+            log.info(
+                'Searching for other calibration files in the default directory '
+                f'{str(_calib_dir)}'
+            )
 
         cal_file = Path(_calib_dir).absolute() / self.tiltimg_filename
-        if cal_file.exists():
-            tilt_img_dict = buildimage.TiltImage.from_file(cal_file, chk_version=chk_version)
-        else:
+        if not cal_file.exists():
             raise PypeItError(f'Tilt image {str(cal_file)} NOT FOUND.')
+        tilt_img_dict = buildimage.TiltImage.from_file(cal_file, chk_version=chk_version)
 
         # get slits
-        slitmask = None
+        left, right, slit_ids = None, None, None
+        slitmask, slits = None, None
         cal_file = Path(_calib_dir).absolute() / self.slits_filename
         if cal_file.exists():
-            slits = slittrace.SlitTraceSet.from_file(cal_file, chk_version=chk_version)
+            try:
+                slits = slittrace.SlitTraceSet.from_file(cal_file, chk_version=chk_version)
+            except (PypeItError, TypeError) as e:
+                # Files written by older versions of PypeIt
+                log.warning(f'Could not read {cal_file}; the slits will not be shown.  ({e})')
+        else:
+            log.warning(f'Slits file {str(cal_file)} NOT FOUND.')
+        if slits is not None:
             _slitmask = slits.slit_img(initial=True, flexure=self.spat_flexure)
             _left, _right, _mask = slits.select_edges(flexure=self.spat_flexure)
             gpm = _mask == 0
@@ -234,14 +263,16 @@ class WaveTilts(calibframe.CalibFrame):
             slitmask = arc.resize_mask2arc(tilt_img_dict.image.shape, _slitmask)
             left = arc.resize_slits2arc(tilt_img_dict.image.shape, _slitmask.shape, _left)
             right = arc.resize_slits2arc(tilt_img_dict.image.shape, _slitmask.shape, _right)
-        else:
-            slits = None
-            log.warning(f'Slits file {str(cal_file)} NOT FOUND.')
+            left, right, slit_ids = left[:,gpm], right[:,gpm], slits.spat_id[gpm]
 
         # get waveimg
-        same_size = (slits.nspec, slits.nspat) == tilt_img_dict.image.shape
-        if waveimg is None and slits is not None and same_size and in_ginga:
-            wv_calib_name = wavecalib.WaveCalib.construct_file_name(self.calib_key, calib_dir=_calib_dir)
+        if (
+            waveimg is None and slits is not None
+            and (slits.nspec, slits.nspat) == tilt_img_dict.image.shape
+        ):
+            wv_calib_name = wavecalib.WaveCalib.construct_file_name(
+                self.calib_key, calib_dir=_calib_dir
+            )
             if Path(wv_calib_name).absolute().exists():
                 wv_calib = wavecalib.WaveCalib.from_file(wv_calib_name, chk_version=chk_version)
                 tilts = self.fit2tiltimg(slitmask, flexure=self.spat_flexure)
@@ -249,33 +280,52 @@ class WaveTilts(calibframe.CalibFrame):
             else:
                 log.warning('Could not load Wave image to show with tilts image.')
 
-        # Show
-        # tilt image
-        tilt_img = tilt_img_dict.image * (slitmask != -1) if slitmask is not None else tilt_img_dict.image
-        # set cuts
+        # tilt image and its cuts
+        tilt_img = (
+            tilt_img_dict.image * (slitmask != -1) if slitmask is not None else tilt_img_dict.image
+        )
         zmax = stats.sigma_clip(tilt_img, sigma=10, return_bounds=True)[2]
         zmin = stats.sigma_clip(tilt_img, sigma=5, return_bounds=True)[1] * 2
-        cut = (zmin, zmax)
-        # show in ginga
-        if in_ginga:
-            # connect to ginga
-            display.connect_to_ginga(raise_err=True, allow_new=True)
-            # display image
-            viewer, ch = display.show_image(tilt_img, chname='Tilts', cuts=cut,
-                                            wcs_match=wcs_match, waveimg=waveimg, clear=True)
-            # show tilts
-            display.show_tilts(viewer, ch, self.tilt_traces, points=show_traces, nspec=tilt_img.shape[0])
-            # show slit edges
-            if slits is not None:
-                display.show_slits(viewer, ch, left[:, gpm], right[:, gpm], slit_ids=slits.spat_id[gpm])
+        return TiltShowData(
+            image=tilt_img, cuts=(zmin, zmax), waveimg=waveimg, left=left, right=right,
+            slit_ids=slit_ids
+        )
 
-        # show in matplotlib
-        else:
-            if slits is not None:
-                show_tilts_mpl(tilt_img, self.tilt_traces, show_traces=show_traces, left_edges=left[:, gpm],
-                               right_edges=right[:, gpm], slit_ids=slits.spat_id[gpm], cut=cut)
-            else:
-                show_tilts_mpl(tilt_img, self.tilt_traces, show_traces=show_traces, cut=cut)
+    def show(
+        self, waveimg=None, wcs_match=True, show_traces=False, calib_dir=None, chk_version=True
+    ):
+        """
+        Show Tiltimg in ginga with the tilts traced and fitted overlaid
+
+        Args:
+            waveimg (:class:`numpy.ndarray`, optional):
+                Image with the wavelength solution.
+            wcs_match (bool, optional):
+                If True, use this image as a reference image for the WCS and
+                match all image in other channels to it.
+            show_traces (bool, optional):
+                If True, show the traces of the tilts on the image.
+            calib_dir (:class:`pathlib.Path`):
+                Path to the calibration directory.  If None, the path is taken
+                from the WaveTilts object.
+            chk_version (:obj:`bool`, optional):
+                When reading in existing files written by PypeIt, perform strict
+                version checking to ensure a valid file.  If False, the code
+                will try to keep going, but this may lead to faults and quiet
+                failures.  User beware!
+        """
+        data = self.ginga_products(waveimg=waveimg, calib_dir=calib_dir, chk_version=chk_version)
+        viewer, ch = display.show_image(
+            data.image, chname='Tilts', cuts=data.cuts, wcs_match=wcs_match, waveimg=data.waveimg,
+            clear=True
+        )
+        display.show_tilts(
+            viewer, ch, self.tilt_traces, points=show_traces, nspec=data.image.shape[0]
+        )
+        if data.left is not None:
+            display.show_slits(viewer, ch, data.left, data.right, slit_ids=data.slit_ids)
+        # Wait for the user
+        display.show()
 
 
 class BuildWaveTilts:
@@ -879,12 +929,10 @@ class BuildWaveTilts:
             self.tilts = None
             gc.collect(2)
     
-        if show:
+        if show or debug:
             viewer, ch = display.show_image(self.mstilt.image * (self.slitmask != -1), chname='tilts')
             display.show_tilts(viewer, ch, self.make_tbl_tilt_traces())
-
-        if debug:
-            show_tilts_mpl(self.mstilt.image*(self.slitmask != -1), self.make_tbl_tilt_traces())
+            display.show()
 
         # Record the Mask
         bpmtilts = np.zeros_like(self.slits.mask, dtype=self.slits.bitmask.minimum_dtype())
@@ -1040,90 +1088,3 @@ class BuildWaveTilts:
             txt = txt[:-2]+']'  # Trim the trailing comma
         txt += '>'
         return txt
-
-
-def show_tilts_mpl(tilt_img, tilt_traces, show_traces=False, left_edges=None,
-                   right_edges=None, slit_ids=None, cut=None):
-    """Show the TiltImage with the traced and 2D fitted tilts overlaid
-
-    Args:
-        tilt_img (`numpy.ndarray`_):
-            TiltImage
-        tilt_traces (`astropy.table.Table`_):
-            Table containing the traced and fitted tilts.  See
-            :func:`~pypeit.wavetilts.BuiltWaveTilts.make_tbl_tilt_traces` for
-            information on the table columns.
-        show_traces (bool, optional):
-            Show the traced tilts
-        left_edges (`numpy.ndarray`_, optional):
-            Left edges of the slits
-        right_edges (`numpy.ndarray`_, optional):
-            Right edges of the slits
-        slit_ids (`numpy.ndarray`_, optional):
-            Slit IDs
-        cut (tuple, optional):
-            Lower and upper levels cut for the image display
-    """
-
-    if tilt_traces is None:
-        raise PypeItError('No tilts have been traced or fitted')
-
-    if cut is None:
-        cut = utils.growth_lim(tilt_img, 0.98, fac=1)
-
-    w, h = plt.figaspect(1)
-    fig = plt.figure(figsize=(1.5 * w, 1.5 * h))
-
-    plt.imshow(tilt_img, origin='lower', interpolation='nearest', aspect='auto', cmap='gray',
-               vmin=cut[0], vmax=cut[1], zorder=0)
-
-    # traced tilts
-    if show_traces:
-        if 'goodpix_tilt' in tilt_traces.keys() and tilt_traces['goodpix_tilt'][0].size > 0:
-            plt.scatter(tilt_traces['goodpix_spat'][0], tilt_traces['goodpix_tilt'][0], color='cyan',
-                        edgecolors=None, marker='s', s=10, alpha=0.3, lw=0, label='Good pixel', zorder=1)
-    # masked tilts
-    if 'badpix_tilt' in tilt_traces.keys() and tilt_traces['badpix_tilt'][0].size > 0:
-        plt.scatter(tilt_traces['badpix_spat'], tilt_traces['badpix_tilt'], color='red',
-                    edgecolors=None, marker='s', s=10, alpha=0.3, lw=0, label='Masked pixel', zorder=2)
-    # 2D fit tilts
-    # loop over each line so that we can plot lines instead of points
-    if 'good2dfit_lid' in tilt_traces.keys():
-        for iline in np.unique(tilt_traces['good2dfit_lid'][0]):
-            this_line = tilt_traces['good2dfit_lid'][0] == iline
-            if np.any(this_line):
-                good2dfit_spat = tilt_traces['good2dfit_spat'][0][this_line]
-                good2dfit_tilt = tilt_traces['good2dfit_tilt'][0][this_line]
-                plt.plot(good2dfit_spat, good2dfit_tilt, color='blue', lw=1, alpha=0.4, zorder=3)
-
-    # rejected point in 2D fit
-    if 'bad2dfit_tilt' in tilt_traces.keys() and tilt_traces['bad2dfit_tilt'][0].size > 0:
-        plt.scatter(tilt_traces['bad2dfit_spat'][0], tilt_traces['bad2dfit_tilt'][0], color='yellow',
-                    edgecolors=None, marker='s', s=5, alpha=0.3, lw=0, label='Rejected in fit', zorder=4)
-
-    if left_edges is not None and right_edges is not None:
-        pstep = 50
-        for i in range(left_edges.shape[1]):
-            spec = np.arange(left_edges[:, i].size)
-            plt.plot(left_edges[::pstep, i], spec[::pstep], color='green', lw=2, zorder=5)
-            plt.plot(right_edges[::pstep, i], spec[::pstep], color='magenta', lw=2, zorder=5)
-            x_spatid = left_edges[spec.size//2, i] + 0.10*(right_edges[spec.size//2, i] - left_edges[spec.size//2, i])
-            y_spatid = spec[spec.size//2]
-            if slit_ids is not None:
-                plt.text(x_spatid, y_spatid, str(slit_ids[i]), color='aquamarine', fontsize=10, alpha=1,
-                         weight='bold', rotation='vertical', zorder=5)
-
-    # add legend for 2D fitted tilts
-    legend_element = [Line2D([0], [0], color='blue', ls='-', lw=1, label='Good tilt fit')]
-    handles, labels = plt.gca().get_legend_handles_labels()
-    handles.append(legend_element[0])
-
-    lcolors = ['cyan', 'red', 'yellow', 'blue'] if show_traces else ['red', 'yellow', 'blue']
-    legend = plt.legend(handles=handles, labelcolor=lcolors, loc=3, markerscale=2, frameon=False)
-    for h in legend.legend_handles:
-        h.set_alpha(1)
-    
-    plt.ylabel('Spectral pixel index')
-    plt.xlabel('Spatial pixel index')
-    plt.show()
-
