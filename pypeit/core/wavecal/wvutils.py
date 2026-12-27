@@ -15,6 +15,7 @@ import scipy
 from astropy.table import Table
 from astropy import convolution
 from astropy import constants
+from astropy import stats
 
 from pypeit import log
 from pypeit.pkg import cache
@@ -413,12 +414,135 @@ def shift_and_stretch(spec, shift, stretch, stretch2, stretch_func='quadratic'):
     # Positive value of shift means features shift to larger pixel values
 
     nspec = spec.shape[0]
-    
-    # Can do the stretch and shift in one operation
-    if stretch_func == 'linear': stretch2 = 0.0
 
-    return scipy.interpolate.interp1d(np.arange(nspec)**2*stretch2 + np.arange(nspec)*stretch + shift, 
-                                           spec, kind=stretch_func, bounds_error=False, fill_value=0.0)(np.arange(nspec))
+    # Can do the stretch and shift in one operation
+    if stretch_func == 'linear':
+        stretch2 = 0.0
+        if stretch > 0.0 and nspec >= 2:
+            x_grid = np.arange(nspec, dtype=float)
+            return np.interp(x_grid, x_grid * stretch + shift, spec, left=0.0, right=0.0)
+
+    x_grid = np.arange(nspec)
+    return scipy.interpolate.interp1d(
+        x_grid**2 * stretch2 + x_grid * stretch + shift, spec, kind=stretch_func,
+        bounds_error=False, fill_value=0.0
+    )(x_grid)
+
+
+def _build_shift_stretch_ppoly(y2):
+    """
+    Precompute the quadratic interpolating spline of ``y2`` on the uniform
+    pixel grid ``0, 1, ..., nspec - 1`` in piecewise-polynomial form.
+
+    Parameters
+    ----------
+    y2 : :class:`numpy.ndarray`
+        1D spectrum of length ``nspec >= 3``.
+
+    Returns
+    -------
+    u_grid : :class:`numpy.ndarray`
+        Uniform pixel coordinates ``np.arange(nspec, dtype=float)``.
+    pp_x : :class:`numpy.ndarray`
+        Strictly increasing piecewise-polynomial knot positions.
+    c0 : :class:`numpy.ndarray`
+        Quadratic coefficients for each polynomial interval.
+    c1 : :class:`numpy.ndarray`
+        Linear coefficients for each polynomial interval.
+    c2 : :class:`numpy.ndarray`
+        Constant coefficients for each polynomial interval.
+    """
+    u_grid = np.arange(y2.size, dtype=float)
+    spl = scipy.interpolate.make_interp_spline(u_grid, y2, k=2)
+    pp = scipy.interpolate.PPoly.from_spline(spl)
+    keep = np.diff(pp.x) > 0.0
+    pp_x = np.ascontiguousarray(np.concatenate([pp.x[:-1][keep], [pp.x[-1]]]))
+    pp_c = pp.c[:, keep]
+    return (
+        u_grid, pp_x, np.ascontiguousarray(pp_c[0]), np.ascontiguousarray(pp_c[1]),
+        np.ascontiguousarray(pp_c[2])
+    )
+
+
+def _zerolag_shift_stretch_ppoly(theta, y1, y2, y1_norm2, u_grid, pp_x, c0, c1, c2):
+    """
+    Fast objective for :func:`xcorr_shift_stretch` using a precomputed
+    piecewise quadratic spline of ``y2``.
+
+    This is equivalent to :func:`zerolag_shift_stretch` to within round-off if
+    ``stretch2`` is 0.  Otherwise, it is a close approximation: the spline here
+    is constructed using the original pixel coordinates of ``y2``, whereas
+    :func:`zerolag_shift_stretch` constructs it using the transformed
+    coordinates.
+
+    Inverts the monotone pixel mapping
+    :math:`x(u) = s_2 u^2 + s_1 u + s_0` onto ``u_grid`` and evaluates the
+    precomputed quadratic :class:`~scipy.interpolate.PPoly` directly over the
+    contiguous in-bounds pixel slice.  Falls back to
+    :func:`zerolag_shift_stretch` if the mapping is not strictly increasing.
+
+    Parameters
+    ----------
+    theta : :class:`numpy.ndarray`
+        Parameters ``(shift, stretch, stretch2)``.
+    y1 : :class:`numpy.ndarray`
+        Reference spectrum, shape ``(nspec,)``.
+    y2 : :class:`numpy.ndarray`
+        Spectrum to transform, shape ``(nspec,)`` (used only for fallback).
+    y1_norm2 : :obj:`float`
+        Precomputed squared norm ``np.dot(y1, y1)``.
+    u_grid : :class:`numpy.ndarray`
+        Uniform pixel grid ``np.arange(nspec, dtype=float)``.
+    pp_x : :class:`numpy.ndarray`
+        Piecewise-polynomial breakpoints from
+        :func:`_build_shift_stretch_ppoly`.
+    c0, c1, c2 : :class:`numpy.ndarray`
+        Quadratic, linear, and constant polynomial coefficients per interval.
+
+    Returns
+    -------
+    corr_norm : :obj:`float`
+        Negative zero-lag normalized cross-correlation coefficient.
+    """
+    shift, stretch, stretch2 = theta
+    nspec = y2.size
+    nm1 = float(nspec - 1)
+    if stretch <= 0.0 or (stretch + 2.0 * stretch2 * nm1) <= 0.0:
+        return zerolag_shift_stretch(theta, y1, y2, stretch_func='quadratic')
+
+    x_lo = shift
+    x_hi = (stretch2 * nm1 + stretch) * nm1 + shift
+    i_lo = max(0, int(np.ceil(x_lo)))
+    i_hi = min(nspec, int(np.floor(x_hi)) + 1)
+    if i_lo >= i_hi:
+        log.warning(
+            'The shifted and stretched spectrum is zero everywhere. '
+            'Cross-correlation cannot be performed. There is likely a bug somewhere'
+        )
+        raise PypeItError()
+
+    dx = u_grid[i_lo:i_hi] - shift
+    if stretch2 == 0.0:
+        ub = dx / stretch
+    else:
+        ub = (2.0 * dx) / (stretch + np.sqrt(stretch * stretch + 4.0 * stretch2 * dx))
+
+    # The breakpoints of the quadratic spline are at 0, 1.5, 2.5, ..., i.e.,
+    # half-way between pixels except at the ends, so the interval containing ub is
+    # floor(ub - 0.5), limited to the valid range.
+    idx = (ub - 0.5).astype(np.intp)
+    np.clip(idx, 0, c0.size - 1, out=idx)
+    du = ub - pp_x[idx]
+    yb = (c0[idx] * du + c1[idx]) * du + c2[idx]
+
+    corr_denom = np.sqrt(y1_norm2 * float(np.dot(yb, yb)))
+    if corr_denom == 0.0:
+        log.warning(
+            'The shifted and stretched spectrum is zero everywhere. '
+            'Cross-correlation cannot be performed. There is likely a bug somewhere'
+        )
+        raise PypeItError()
+    return -float(np.dot(y1[i_lo:i_hi], yb)) / corr_denom
 
 
 def zerolag_shift_stretch(theta, y1, y2, stretch_func = 'quadratic'):
@@ -517,18 +641,89 @@ def get_xcorr_arc(inspec1, sigdetect=5.0, input_thresh=None,
         log.warning('No lines were detected in the arc spectrum. Cannot create a synthetic arc spectrum for cross-correlation.')
         return np.zeros_like(inspec1)
 
-    # Make a fake arc by plopping down Gaussians at the location of every centroided line we found
+    # Make a fake arc by plopping down Gaussians at the location of every centroided line we found.
+    # Evaluate each Gaussian only within +/- 38 sigma, beyond which it is negligible (<1e-313 of
+    # the peak).
     xcorr_arc = np.zeros_like(inspec1)
-    spec_vec = np.arange(inspec1.size)
+    nspec = inspec1.size
+    spec_vec = np.arange(nspec)
+    sigma = fwhm / 2.35
+    inv_2sigma2 = -0.5 / (sigma * sigma)
+    half_w = int(np.ceil(38.0 * abs(sigma)))
     for ind in range(ampl_clip.size):
-        # If just the width is a bad, use the width implied by the fwhm
-        #sigma = twid1[ind] if twid1[ind] != -999.0 else fwhm/2.35
-        sigma = fwhm/2.35
-        if tcent1[ind] == -999.0:
+        tc = tcent1[ind]
+        if tc == -999.0:
             continue
-        xcorr_arc += ampl_clip[ind]*np.exp(-0.5*((spec_vec - tcent1[ind])/sigma)**2)
+        cen = int(tc)
+        lo = max(0, cen - half_w)
+        hi = min(nspec, cen + half_w + 2)
+        if lo < hi:
+            dx = spec_vec[lo:hi] - tc
+            xcorr_arc[lo:hi] += ampl_clip[ind] * np.exp(inv_2sigma2 * (dx * dx))
 
     return xcorr_arc
+
+
+def _xcorr_find_peak(corr_norm, cont_subtract=True):
+    """
+    Find and centroid the single highest peak in a cross-correlation function.
+
+    Equivalent to calling :func:`~pypeit.core.arc.detect_lines` with
+    ``sigdetect=3.0, fit_frac_fwhm=1.5, fwhm=5.0, cont_frac_fwhm=1.0,
+    cont_samp=30, nfind=1``, except that Gaussian centroiding via
+    :func:`~pypeit.core.arc.fit_arcspec` is only performed on the single
+    highest-significance peak rather than every peak in ``corr_norm``.  Any
+    changes to the peak finding in :func:`~pypeit.core.arc.detect_lines` should
+    also be made here.
+
+    Parameters
+    ----------
+    corr_norm : :class:`numpy.ndarray`
+        Normalized 1D cross-correlation function.
+    cont_subtract : :obj:`bool`, optional
+        If True, iteratively subtract the continuum before peak finding.
+
+    Returns
+    -------
+    pix_max : :class:`numpy.ndarray`
+        1-element array containing the Gaussian-fitted centroid of the highest
+        peak, or an empty array if no peak exceeds the threshold.
+    """
+    bpm_out = corr_norm == 0.0
+    gpm = np.logical_not(bpm_out)
+    xrng = np.arange(corr_norm.size, dtype=float)
+
+    if cont_subtract:
+        cont_now, cont_mask = arc.iter_continuum(
+            corr_norm, gpm=gpm, fwhm=5.0, niter_cont=3, cont_samp=30, cont_frac_fwhm=1.0
+        )
+    else:
+        cont_mask = np.ones(corr_norm.size, dtype=bool)
+        cont_now = np.zeros_like(corr_norm)
+
+    corr_sub = (corr_norm - cont_now) * gpm
+    _, med, stddev = stats.sigma_clipped_stats(
+        corr_sub[cont_mask & gpm], sigma_lower=3.0, sigma_upper=3.0,
+        cenfunc=np.nanmedian, stdfunc=np.nanstd
+    )
+    if stddev == 0.0:
+        log.warning('stddev = 0.0, so resetting to 0.1')
+        stddev = 0.1
+    thresh = med + 3.0 * stddev
+
+    pixt = arc.detect_peaks(corr_sub, mph=thresh, mpd=5.0 * 0.75, show=False)
+    if pixt.size == 0:
+        log.warning(
+            'Requested 1 peaks but only found 0.   Returning all the peaks found.'
+        )
+        return np.array([], dtype=float)
+
+    tampl = corr_sub[pixt]
+    nsig = (tampl - med) / stddev
+    ikeep = (nsig.argsort()[::-1])[0:1]
+    nfitpix = int(np.round(1.5 * 5.0))
+    _, pix_max, _, _ = arc.fit_arcspec(xrng, corr_sub, pixt[ikeep], nfitpix)
+    return pix_max
 
 
 # ToDO can we speed this code up? I've heard numpy.correlate is faster. Someone should investigate optimization. Also we don't need to compute
@@ -626,11 +821,8 @@ def xcorr_shift(inspec1, inspec2, percent_ceil=50.0, use_raw_arc=False, sigdetec
     corr_denom = np.sqrt(np.sum(y1*y1)*np.sum(y2*y2))
     corr_norm = corr/corr_denom
 
-    # Find the peak
-    tampl_true, tampl, pix_max, twid, centerr, ww, arc_cont, nsig = arc.detect_lines(
-        corr_norm, sigdetect=3.0, fit_frac_fwhm=1.5, fwhm=5.0,
-        cont_frac_fwhm=1.0, cont_samp=30, nfind=1,
-        cont_subtract=cont_subtract)
+    # Find the single highest peak in the CCF without fitting all lower peaks
+    pix_max = _xcorr_find_peak(corr_norm, cont_subtract=cont_subtract)
 
     corr_max = np.interp(pix_max, np.arange(lags.shape[0]),corr_norm)
     lag_max  = np.interp(pix_max, np.arange(lags.shape[0]),lags)
@@ -649,7 +841,7 @@ def xcorr_shift(inspec1, inspec2, percent_ceil=50.0, use_raw_arc=False, sigdetec
 def xcorr_shift_stretch(inspec1, inspec2, cc_thresh=-1.0, percent_ceil=50.0, use_raw_arc=False,
                         shift_mnmx=(-0.2,0.2), stretch_mnmx=(0.95,1.05), sigdetect=5.0, sig_ceil=10.0,
                         fwhm = 4.0, max_lag_frac=1.0, lag_range=None, debug=False, toler=1e-5, seed=None,
-                        stretch_func='quadratic'):
+                        stretch_func='quadratic', do_xcorr_arc=True):
 
     """
     Determine the shift and stretch of inspec2 relative to inspec1.  This
@@ -724,6 +916,10 @@ def xcorr_shift_stretch(inspec1, inspec2, cc_thresh=-1.0, percent_ceil=50.0, use
         Show plots to the screen useful for debugging.
     stretch_func : str, optional, default = 'quadratic'
         Use quadratic ('quadratic') or linear ('linear') stretch.
+    do_xcorr_arc : :obj:`bool`, optional
+        If True (default), build synthetic cross-correlation arcs via
+        :func:`get_xcorr_arc`.  Set to False if ``inspec1`` and ``inspec2``
+        have already been processed by :func:`get_xcorr_arc`.
 
     Returns
     -------
@@ -769,10 +965,17 @@ def xcorr_shift_stretch(inspec1, inspec2, cc_thresh=-1.0, percent_ceil=50.0, use
 
 
     nspec = inspec1.size
-    y1 = get_xcorr_arc(inspec1, percent_ceil=percent_ceil, use_raw_arc=use_raw_arc, sigdetect=sigdetect,
-                       sig_ceil=sig_ceil, fwhm=fwhm)
-    y2 = get_xcorr_arc(inspec2, percent_ceil=percent_ceil, use_raw_arc=use_raw_arc, sigdetect=sigdetect,
-                       sig_ceil=sig_ceil, fwhm=fwhm)
+    if do_xcorr_arc:
+        y1 = get_xcorr_arc(
+            inspec1, percent_ceil=percent_ceil, use_raw_arc=use_raw_arc, sigdetect=sigdetect,
+            sig_ceil=sig_ceil, fwhm=fwhm
+        )
+        y2 = get_xcorr_arc(
+            inspec2, percent_ceil=percent_ceil, use_raw_arc=use_raw_arc, sigdetect=sigdetect,
+            sig_ceil=sig_ceil, fwhm=fwhm
+        )
+    else:
+        y1, y2 = inspec1, inspec2
 
     if np.all(y1 == 0) or np.all(y2 == 0):
         log.warning('No lines detected punting on shift/stretch')
@@ -798,9 +1001,21 @@ def xcorr_shift_stretch(inspec1, inspec2, cc_thresh=-1.0, percent_ceil=50.0, use
             x0_guess = np.array([shift_cc, 1.0, 0.0])        
         else:
             raise PypeItError('Unrecognized stretch_func')
-        result = scipy.optimize.differential_evolution(
-                zerolag_shift_stretch, args=(y1,y2), x0=x0_guess, tol=toler, 
-                bounds=bounds, disp=False, polish=True, seed=seed)
+        # NOTE: The quadratic spline is used for both stretch functions.  For
+        # 'linear', the bounds force stretch2 to be 0.
+        if nspec >= 3:
+            u_grid, pp_x, c0, c1, c2 = _build_shift_stretch_ppoly(y2)
+            y1_norm2 = float(np.dot(y1, y1))
+            result = scipy.optimize.differential_evolution(
+                _zerolag_shift_stretch_ppoly,
+                args=(y1, y2, y1_norm2, u_grid, pp_x, c0, c1, c2), x0=x0_guess, tol=toler,
+                bounds=bounds, disp=False, polish=True, seed=seed
+            )
+        else:
+            result = scipy.optimize.differential_evolution(
+                zerolag_shift_stretch, args=(y1, y2), x0=x0_guess, tol=toler,
+                bounds=bounds, disp=False, polish=True, seed=seed
+            )
     except PypeItError:
         log.warning("Differential evolution failed.")
         return 0, None, None, None, None, None, None

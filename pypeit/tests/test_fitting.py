@@ -8,6 +8,7 @@ from IPython import embed
 import pytest
 
 import numpy as np
+from scipy.optimize import OptimizeWarning, curve_fit
 
 from pypeit import dataPaths
 from pypeit import PypeItError
@@ -181,3 +182,41 @@ def test_evaluate_fit_2d_chunked_dtype():
     chunked = fitting._chunked_val2d(np.polynomial.legendre.legval2d, x, y, c, chunk=1000)
     assert chunked.dtype == full.dtype, 'Chunked evaluation changed the output type'
     assert np.array_equal(chunked, full), 'Chunked evaluation changed the result'
+
+
+def test_fit_gauss_fast_path_parity():
+    rng = np.random.default_rng(17)
+    x = np.arange(7, dtype=float)
+    y = 120.0 * np.exp(-0.5 * ((x - 3.2) / 1.3)**2) + rng.normal(0.0, 0.5, size=x.size)
+
+    popt_fast, pcov_fast = fitting.fit_gauss(x, y)
+    p0 = list(fitting.guess_gauss(x, y)[:3])
+    popt_ref, pcov_ref = curve_fit(fitting.gauss_3deg, x, y, p0=p0)
+
+    assert np.array_equal(popt_fast, popt_ref), (
+        'Fast 3-param fit_gauss parameters must match scipy.optimize.curve_fit'
+    )
+    assert np.array_equal(pcov_fast, pcov_ref), (
+        'Fast 3-param fit_gauss covariance must match scipy.optimize.curve_fit'
+    )
+
+    # 3-param weighted and 4-param paths still match curve_fit
+    w = np.full_like(y, 2.0)
+    popt_w, _ = fitting.fit_gauss(x, y, w_out=w)
+    popt_w_ref, _ = curve_fit(fitting.gauss_3deg, x, y, p0=p0, sigma=1.0 / w)
+    assert np.array_equal(popt_w, popt_w_ref), (
+        'Weighted 3-param fit_gauss must match curve_fit'
+    )
+
+    y4 = y + 5.0
+    popt_4, _ = fitting.fit_gauss(x, y4, nparam=4)
+    g4 = fitting.guess_gauss(x, y4)
+    popt_4_ref, _ = curve_fit(fitting.gauss_4deg, x, y4, p0=[g4[3], g4[0], g4[1], g4[2]])
+    assert np.array_equal(popt_4, popt_4_ref), '4-param fit_gauss must match curve_fit'
+
+    # Underdetermined 3-point window emits OptimizeWarning and infinite covariance
+    with pytest.warns(OptimizeWarning):
+        _, pcov_small = fitting.fit_gauss(x[:3], y[:3])
+    assert np.all(np.isinf(pcov_small)), (
+        '3-point fit_gauss should return infinite covariance'
+    )

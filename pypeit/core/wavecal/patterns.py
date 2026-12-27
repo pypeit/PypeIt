@@ -268,6 +268,84 @@ def score_quad_matches(fidx):
     return scores
 
 
+def _tri_index_arrays(sz, srch):
+    """
+    Build the ordered index triplets ``(start, mid, end)`` for triangle pattern
+    matching.
+
+    Parameters
+    ----------
+    sz : :obj:`int`
+        Number of lines.
+    srch : :obj:`int`
+        Maximum window of consecutive lines to combine (``-1`` uses all lines).
+
+    Returns
+    -------
+    starts, mids, ends : :class:`numpy.ndarray`
+        1D ``uint64`` index arrays in the exact iteration order of
+        :func:`triangles`.
+    """
+    nptn = 3
+    starts = []
+    mids = []
+    ends = []
+    for d in range(0, sz - nptn + 1):
+        dup = sz if (srch == -1 or d + srch > sz) else d + srch
+        for dd in range(d + nptn - 1, dup):
+            nmid = dd - (d + 1)
+            if nmid > 0:
+                starts.append(np.full(nmid, d, dtype=np.uint64))
+                mids.append(np.arange(d + 1, dd, dtype=np.uint64))
+                ends.append(np.full(nmid, dd, dtype=np.uint64))
+    if len(starts) == 0:
+        empty = np.empty(0, dtype=np.uint64)
+        return empty, empty, empty
+    return np.concatenate(starts), np.concatenate(mids), np.concatenate(ends)
+
+
+def _quad_index_arrays(sz, srch):
+    """
+    Build the ordered index quadruplets ``(left, mid_a, mid_b, right)`` for
+    quadrangle pattern matching.
+
+    Parameters
+    ----------
+    sz : :obj:`int`
+        Number of lines.
+    srch : :obj:`int`
+        Maximum window of consecutive lines to combine (``-1`` uses all lines).
+
+    Returns
+    -------
+    lefts, mid_a, mid_b, rights : :class:`numpy.ndarray`
+        1D ``uint64`` index arrays in the exact iteration order of
+        :func:`quadrangles`.
+    """
+    nptn = 4
+    lefts = []
+    mid_a = []
+    mid_b = []
+    rights = []
+    for dl in range(0, sz - nptn + 1):
+        dup = sz if (srch == -1 or dl + srch > sz) else dl + srch
+        for dr in range(dl + nptn - 1, dup):
+            for da in range(dl + 1, dr - 1):
+                nb = dr - (da + 1)
+                if nb > 0:
+                    lefts.append(np.full(nb, dl, dtype=np.uint64))
+                    mid_a.append(np.full(nb, da, dtype=np.uint64))
+                    mid_b.append(np.arange(da + 1, dr, dtype=np.uint64))
+                    rights.append(np.full(nb, dr, dtype=np.uint64))
+    if len(lefts) == 0:
+        empty = np.empty(0, dtype=np.uint64)
+        return empty, empty, empty, empty
+    return (
+        np.concatenate(lefts), np.concatenate(mid_a), np.concatenate(mid_b),
+        np.concatenate(rights)
+    )
+
+
 #@nb.jit(nopython=True, cache=True)
 def triangles(detlines, linelist, npixels, detsrch=5, lstsrch=10, pixtol=1.0):
     """
@@ -319,71 +397,70 @@ def triangles(detlines, linelist, npixels, detsrch=5, lstsrch=10, pixtol=1.0):
 
     nptn = 3  # Number of lines used to create a pattern
 
-    sz_d = detlines.size
-    sz_l = linelist.size
+    d0, d1, d2 = _tri_index_arrays(detlines.size, detsrch)
+    l0, l1, l2 = _tri_index_arrays(linelist.size, lstsrch)
+    nd = d0.size
+    nl = l0.size
+    tot = nd * nl
 
-    # Count the number of detlines patterns that will be created
-    cntdet = 0
-    dup = 0
-    for d in range(detsrch-nptn+1):
-        dup += d+1
-        if d == detsrch-nptn:
-            cntdet += dup*(sz_d-detsrch+1)
-        else:
-            cntdet += dup
+    lindex = np.zeros((tot, nptn), dtype=np.uint64)
+    dindex = np.zeros((tot, nptn), dtype=np.uint64)
+    wvcen = np.zeros(tot, dtype=float)
+    disps = np.zeros(tot, dtype=float)
+    if tot == 0:
+        return dindex, lindex, wvcen, disps
 
-    # Count the number of linelist patterns that will be created
-    cntlst = 0
-    lup = 0
-    for l in range(lstsrch-nptn+1):
-        lup += l+1
-        if l == lstsrch-nptn:
-            cntlst += lup*(sz_l-lstsrch+1)
-        else:
-            cntlst += lup
+    d_span = detlines[d2] - detlines[d0]
+    dval = (detlines[d1] - detlines[d0]) / d_span
+    tol = pixtol / d_span
 
-    lindex = np.zeros((cntdet*cntlst, nptn),dtype=np.uint64) #, dtype=nb.types.uint64)
-    dindex = np.zeros((cntdet*cntlst, nptn),dtype=np.uint64) #, dtype=nb.types.uint64)
-    wvcen = np.zeros((cntdet*cntlst))
-    disps = np.zeros((cntdet*cntlst))
+    l_span = linelist[l2] - linelist[l0]
+    lval = (linelist[l1] - linelist[l0]) / l_span
 
-    # Test each detlines combination
-    cntdet = 0
-    for d in range(0, sz_d-nptn+1):      # d is the starting point of the pattern
-        dup = d + detsrch
-        if dup > sz_d:
-            dup = sz_d
-        if detsrch == -1:
-            dup = sz_d
-        for dd in range(d+nptn-1, dup):  # dd is the end point of the pattern
-            for xd in range(d+1, dd):  # xd is the mid point of the pattern
-                # Create the test pattern
-                dval = (detlines[xd]-detlines[d])/(detlines[dd]-detlines[d])
-                tol = pixtol/(detlines[dd]-detlines[d])
-                # Search through all possible patterns in the linelist
-                for l in range(0, sz_l-nptn+1):
-                    lup = l + lstsrch
-                    if lup > sz_l:
-                        lup = sz_l
-                    if lstsrch == -1:
-                        lup = sz_l
-                    for ll in range(l+nptn-1, lup):
-                        for xl in range(l+1, ll):
-                            lval = (linelist[xl]-linelist[l])/(linelist[ll]-linelist[l])
-                            tst = lval-dval
-                            if tst < 0.0:
-                                tst *= -1.0
-                            if tst <= tol:
-                                lindex[cntdet, 0] = l
-                                lindex[cntdet, 1] = xl
-                                lindex[cntdet, 2] = ll
-                                dindex[cntdet, 0] = d
-                                dindex[cntdet, 1] = xd
-                                dindex[cntdet, 2] = dd
-                                tst = (linelist[ll]-linelist[l]) / (detlines[dd]-detlines[d])
-                                wvcen[cntdet] = (npixels/2.0) * tst + (linelist[ll]-tst*detlines[dd])
-                                disps[cntdet] = tst
-                            cntdet += 1
+    # Sort the linelist ratios and use a binary search to find the range that matches
+    # each detected triangle.  The range is slightly larger than the tolerance so that
+    # round-off error cannot exclude a match; the exact criterion is applied below.
+    pad = 4 * np.finfo(float).eps * (1. + tol)
+    order = np.argsort(lval, kind='mergesort')
+    lval_s = lval[order]
+    lo = np.searchsorted(lval_s, dval - tol - pad, side='left')
+    hi = np.searchsorted(lval_s, dval + tol + pad, side='right')
+    counts = hi - lo
+    matched_d = np.flatnonzero(counts > 0)
+    if matched_d.size == 0:
+        return dindex, lindex, wvcen, disps
+
+    # Expand the ranges into a list of all candidate pairs of detected (di_rep) and
+    # linelist (lj_idx) patterns
+    c_m = counts[matched_d]
+    di_rep = np.repeat(matched_d, c_m)
+    starts_rep = np.repeat(lo[matched_d], c_m)
+    tot_m = int(c_m.sum())
+    grp_start = np.empty(matched_d.size, dtype=np.intp)
+    grp_start[0] = 0
+    if matched_d.size > 1:
+        np.cumsum(c_m[:-1], out=grp_start[1:])
+    within = np.arange(tot_m, dtype=np.intp) - np.repeat(grp_start, c_m)
+    lj_idx = order[starts_rep + within]
+
+    # Apply the exact tolerance
+    ok = np.abs(lval[lj_idx] - dval[di_rep]) <= tol[di_rep]
+    di_rep = di_rep[ok]
+    lj_idx = lj_idx[ok]
+    if di_rep.size == 0:
+        return dindex, lindex, wvcen, disps
+
+    # The output has one row for every pair of patterns, with zeros if they do not match
+    flat = di_rep * nl + lj_idx
+    lindex[flat, 0] = l0[lj_idx]
+    lindex[flat, 1] = l1[lj_idx]
+    lindex[flat, 2] = l2[lj_idx]
+    dindex[flat, 0] = d0[di_rep]
+    dindex[flat, 1] = d1[di_rep]
+    dindex[flat, 2] = d2[di_rep]
+    tst = l_span[lj_idx] / d_span[di_rep]
+    wvcen[flat] = (npixels / 2.0) * tst + (linelist[l2[lj_idx]] - tst * detlines[d2[di_rep]])
+    disps[flat] = tst
     return dindex, lindex, wvcen, disps
 
 
@@ -438,60 +515,81 @@ def quadrangles(detlines, linelist, npixels, detsrch=5, lstsrch=10, pixtol=1.0):
 
     nptn = 4  # Number of lines used to create a pattern
 
-    sz_d = detlines.size
-    sz_l = linelist.size
+    dl, da, db, dr = _quad_index_arrays(detlines.size, detsrch)
+    ll, la, lb, lr = _quad_index_arrays(linelist.size, lstsrch)
+    if dl.size == 0 or ll.size == 0:
+        return (
+            np.zeros((0, nptn), dtype=np.uint64), np.zeros((0, nptn), dtype=np.uint64),
+            np.zeros((0,), dtype=np.ulonglong), np.zeros((0,), dtype=np.ulonglong)
+        )
 
-    lindex = np.zeros((1, nptn),dtype=np.uint64) #, dtype=nb.types.uint64)
-    dindex = np.zeros((1, nptn),dtype=np.uint64) #, dtype=nb.types.uint64)
-    wvcen = np.zeros((1,), dtype=np.ulonglong) #, dtype=nb.types.ulong)
-    disps = np.zeros((1,), dtype=np.ulonglong) #, dtype=nb.types.ulong)
+    d_span = detlines[dr] - detlines[dl]
+    daval = (detlines[da] - detlines[dl]) / d_span
+    dbval = (detlines[db] - detlines[dl]) / d_span
+    tol = pixtol / d_span
 
-    # Generate the patterns
-    for dl in range(0, sz_d-nptn+1):  # dl is the starting point of the detlines pattern
-        dup = dl + detsrch
-        if dup > sz_d:
-            dup = sz_d
-        if detsrch == -1:
-            dup = sz_d
-        for dr in range(dl+nptn-1, dup):  # dr is the end point of the detlines pattern
-            # Set the tolerance
-            tol = pixtol / (detlines[dr] - detlines[dl])
-            for da in range(dl+1, dr-1):  # da is the left mid point of the detlines pattern
-                # Create the test pattern
-                daval = (detlines[da]-detlines[dl])/(detlines[dr]-detlines[dl])
-                for db in range(da+1, dr):  # db is the right mid point of the detlines pattern
-                    # Create the test pattern
-                    dbval = (detlines[db]-detlines[dl])/(detlines[dr]-detlines[dl])
-                    # Search through all possible patterns in the linelist
-                    for ll in range(0, sz_l-nptn+1):  # ll is the start point of the linelist pattern
-                        lup = ll + lstsrch
-                        if lup > sz_l:
-                            lup = sz_l
-                        if lstsrch == -1:
-                            lup = sz_l
-                        for lr in range(ll+nptn-1, lup):  # lr is the end point of the linelist pattern
-                            for la in range(ll+1, lr-1):  # la is the end point of the linelist pattern
-                                laval = (linelist[la] - linelist[ll]) / (linelist[lr] - linelist[ll])
-                                tst = laval - daval
-                                if tst < 0.0:
-                                    tst *= -1.0
-                                if tst <= tol:
-                                    # The first pattern matches, check the second one.
-                                    for lb in range(la+1, lr):  # la is the end point of the linelist pattern
-                                        lbval = (linelist[lb] - linelist[ll]) / (linelist[lr] - linelist[ll])
-                                        tst = lbval - dbval
-                                        if tst < 0.0:
-                                            tst *= -1.0
-                                        if tst <= tol:
-                                            # The second pattern matches, store the result!
-                                            lindex = np.vstack((lindex, np.array([[ll, la, lb, lr]], dtype=np.uint64))) #, dtype=nb.types.uint64)))
-                                            dindex = np.vstack((dindex, np.array([[dl, da, db, dr]], dtype=np.uint64))) #, dtype=nb.types.uint64)))
-                                            tst = (linelist[lr] - linelist[ll]) / (detlines[dr] - detlines[dl])
-                                            wvl = (npixels/2.)*tst + (linelist[lr]-tst*detlines[dr])
-                                            wvcen = np.hstack((wvcen, np.array([wvl], dtype=np.ulonglong))) #, dtype=nb.types.ulong)))
-                                            disps = np.hstack((disps, np.array([tst], dtype=np.ulonglong))) # , dtype=nb.types.ulong)))
-    # Return, but first remove the spurious first entry due to array creation
-    return dindex[1:, :], lindex[1:, :], wvcen[1:], disps[1:]
+    l_span = linelist[lr] - linelist[ll]
+    laval = (linelist[la] - linelist[ll]) / l_span
+    lbval = (linelist[lb] - linelist[ll]) / l_span
+
+    # Sort the linelist quadrangles by the first ratio and use a binary search to find
+    # the range that matches each detected quadrangle.  The range is slightly larger
+    # than the tolerance so that round-off error cannot exclude a match; the exact
+    # criteria are applied below.
+    pad = 4 * np.finfo(float).eps * (1. + tol)
+    order = np.argsort(laval, kind='mergesort')
+    laval_s = laval[order]
+    lo = np.searchsorted(laval_s, daval - tol - pad, side='left')
+    hi = np.searchsorted(laval_s, daval + tol + pad, side='right')
+    counts = hi - lo
+    matched_d = np.flatnonzero(counts > 0)
+    if matched_d.size == 0:
+        return (
+            np.zeros((0, nptn), dtype=np.uint64), np.zeros((0, nptn), dtype=np.uint64),
+            np.zeros((0,), dtype=np.ulonglong), np.zeros((0,), dtype=np.ulonglong)
+        )
+
+    # Expand the ranges into a list of all candidate pairs of detected (di_rep) and
+    # linelist (lj_idx) patterns
+    c_m = counts[matched_d]
+    di_rep = np.repeat(matched_d, c_m)
+    starts_rep = np.repeat(lo[matched_d], c_m)
+    tot_m = int(c_m.sum())
+    grp_start = np.empty(matched_d.size, dtype=np.intp)
+    grp_start[0] = 0
+    if matched_d.size > 1:
+        np.cumsum(c_m[:-1], out=grp_start[1:])
+    within = np.arange(tot_m, dtype=np.intp) - np.repeat(grp_start, c_m)
+    lj_idx = order[starts_rep + within]
+
+    # Apply the exact tolerance to both ratios
+    ok = (
+        (np.abs(laval[lj_idx] - daval[di_rep]) <= tol[di_rep])
+        & (np.abs(lbval[lj_idx] - dbval[di_rep]) <= tol[di_rep])
+    )
+    di_rep = di_rep[ok]
+    lj_idx = lj_idx[ok]
+    if di_rep.size == 0:
+        return (
+            np.zeros((0, nptn), dtype=np.uint64), np.zeros((0, nptn), dtype=np.uint64),
+            np.zeros((0,), dtype=np.ulonglong), np.zeros((0,), dtype=np.ulonglong)
+        )
+
+    # Restore exact (di, lj) lexicographic order matching the nested loops
+    lex = np.lexsort((lj_idx, di_rep))
+    di_rep = di_rep[lex]
+    lj_idx = lj_idx[lex]
+
+    dindex = np.column_stack((dl[di_rep], da[di_rep], db[di_rep], dr[di_rep]))
+    lindex = np.column_stack((ll[lj_idx], la[lj_idx], lb[lj_idx], lr[lj_idx]))
+    tst = l_span[lj_idx] / d_span[di_rep]
+    wvl = (npixels / 2.) * tst + (linelist[lr[lj_idx]] - tst * detlines[dr[di_rep]])
+    # TODO: Converting to integers truncates the central wavelengths and, more
+    # importantly, the dispersions (e.g., 1.7 becomes 1).  This is unlike triangles,
+    # which returns floats, and is likely a bug.
+    wvcen = wvl.astype(np.ulonglong)
+    disps = tst.astype(np.ulonglong)
+    return dindex, lindex, wvcen, disps
 
 
 #@nb.jit(nopython=True, cache=True)
