@@ -48,19 +48,24 @@ def scattered_light_model_pad(param, img, detpad=300):
         Model parameters that determine the scattered light based on the input img.
         Here is a list of the individual parameter meanings:
 
-        * param[0] = Gaussian kernel width in the spectral direction
-        * param[1] = Gaussian kernel width in the spatial direction
-        * param[2] = Lorentzian kernel width in the spectral direction
-        * param[3] = Lorentzian kernel width in the spatial direction
+        * param[0] = Gaussian kernel width in the spatial direction
+        * param[1] = Gaussian kernel width in the spectral direction
+        * param[2] = Lorentzian kernel width in the spatial direction
+        * param[3] = Lorentzian kernel width in the spectral direction
+                        (directions are for a kernel angle of 0)
         * param[4] = Pixel shift of the scattered light in the spectral direction
         * param[5] = Pixel shift of the scattered light in the spatial direction
-        * param[6] = Zoom factor of the scattered light (~1)
-        * param[7] = constant offset for scattered light (independent of img)
-        * param[8] = Kernel angle
-        * param[9] = Relative importance of Gaussian vs Lorentzian.
+        * param[6] = Zoom factor of the scattered light in the spectral direction (~1)
+        * param[7] = Zoom factor of the scattered light in the spatial direction (~1)
+        * param[8] = constant offset for scattered light (independent of img)
+        * param[9] = Kernel angle
+        * param[10] = Relative importance of Gaussian vs Lorentzian.
                         0 < value < 1 means Lorentzian is weighted more
                         value > 1 means Gaussian is weighted more.
-        * param[10:] = Polynomial scaling coefficients
+        * param[11] = Linear polynomial coefficient in the spatial direction
+        * param[12] = Polynomial coefficient of the spatial-spectral cross term
+        * param[13:] = Polynomial coefficients in the spectral direction, in
+                        order of increasing degree
     img : `numpy.ndarray`_
         Image used to generate the scattered light model
     detpad : int
@@ -73,6 +78,289 @@ def scattered_light_model_pad(param, img, detpad=300):
     """
     _frame_pad = pad_frame(img, detpad=detpad)
     return scattered_light_model(param, _frame_pad)[detpad:-detpad, detpad:-detpad]
+
+
+def _build_scattered_light_kernel(param):
+    """
+    Construct the normalized 2D Gaussian+Lorentzian scattered-light kernel.
+
+    Parameters
+    ----------
+    param : :class:`numpy.ndarray`
+        Scattered-light model parameter vector.
+
+    Returns
+    -------
+    kernel : :class:`numpy.ndarray`
+        Normalized 2D smoothing kernel.
+    """
+    sigmx_g, sigmy_g, sigmx_l, sigmy_l = param[0], param[1], param[2], param[3]
+    kern_angle, kern_scale = param[9], param[10]
+    sigmx, sigmy = max(sigmx_g, sigmx_l), max(sigmy_g, sigmy_l)
+    xk = np.arange(int(10 * sigmx)) - 5 * sigmx
+    yk = np.arange(int(10 * sigmy)) - 5 * sigmy
+    cos_a = np.cos(kern_angle)
+    sin_a = np.sin(kern_angle)
+    xkernrot = xk[None, :] * cos_a - yk[:, None] * sin_a
+    ykernrot = xk[None, :] * sin_a + yk[:, None] * cos_a
+
+    kernel_gaussian = np.exp(-((xkernrot / sigmx_g) ** 2 + (ykernrot / sigmy_g) ** 2))
+    kernel_gaussian /= np.sum(kernel_gaussian)
+
+    kernel_lorentzian = 1.0 / ((xkernrot / sigmx_l) ** 2 + (ykernrot / sigmy_l) ** 2 + 1.0)
+    kernel_lorentzian /= np.sum(kernel_lorentzian)
+
+    kernel = kernel_lorentzian + kern_scale * kernel_gaussian
+    kernel /= np.sum(kernel)
+    return kernel
+
+
+def _eval_polyscale_1d(param, nspec, nspat):
+    """
+    Evaluate the separable 1D components of the scattered-light polynomial.
+
+    The 2D polynomial scaling is ``poly_spec[y] + poly_spat[y] * spat_1d[x]``.
+
+    Parameters
+    ----------
+    param : :class:`numpy.ndarray`
+        Scattered-light model parameter vector.
+    nspec : :obj:`int`
+        Number of spectral pixels.
+    nspat : :obj:`int`
+        Number of spatial pixels.
+
+    Returns
+    -------
+    poly_spec : :class:`numpy.ndarray`
+        Spectral polynomial component of shape ``(nspec,)``.
+    poly_spat : :class:`numpy.ndarray`
+        Spectral coefficient of the linear spatial term of shape ``(nspec,)``.
+    spat_1d : :class:`numpy.ndarray`
+        Normalized spatial coordinates of shape ``(nspat,)``.
+    """
+    polyterms_spat = param[11:13]
+    polyterms_spec = param[13:]
+    spec_1d = np.arange(nspec) / (nspec - 1)
+    spat_1d = np.arange(nspat) / (nspat - 1)
+    poly_spec = (
+        np.polyval(polyterms_spec[::-1], spec_1d)
+        if polyterms_spec.size > 0 else np.zeros(nspec, dtype=float)
+    )
+    poly_spat = polyterms_spat[0] + polyterms_spat[1] * spec_1d
+    return poly_spec, poly_spat, spat_1d
+
+
+def _bilinear_clamped_separable(img, yq, xq):
+    """
+    Evaluate clamped bilinear interpolation on a unit-spaced separable grid.
+
+    Matches :class:`scipy.interpolate.RectBivariateSpline` with ``kx=1, ky=1``
+    evaluated on ``(yq, xq)`` over coordinates ``(arange(ny), arange(nx))``.
+
+    Parameters
+    ----------
+    img : :class:`numpy.ndarray`
+        2D image array of shape ``(ny, nx)``.
+    yq : :class:`numpy.ndarray`
+        1D query coordinates along axis 0.
+    xq : :class:`numpy.ndarray`
+        1D query coordinates along axis 1.
+
+    Returns
+    -------
+    out : :class:`numpy.ndarray`
+        Interpolated 2D array of shape ``(yq.size, xq.size)``.
+    """
+    ny, nx = img.shape
+    if ny < 2 or nx < 2:
+        spl = interpolate.RectBivariateSpline(
+            np.arange(ny), np.arange(nx), img, kx=1, ky=1
+        )
+        return spl(yq, xq)
+    yq_c = np.clip(yq, 0.0, ny - 1.0)
+    xq_c = np.clip(xq, 0.0, nx - 1.0)
+    iy = np.minimum(np.floor(yq_c).astype(np.intp), ny - 2)
+    ix = np.minimum(np.floor(xq_c).astype(np.intp), nx - 2)
+    fy = (yq_c - iy)[:, None]
+    fx = (xq_c - ix)[None, :]
+    tmp = img[iy, :] + fy * (img[iy + 1, :] - img[iy, :])
+    return tmp[:, ix] + fx * (tmp[:, ix + 1] - tmp[:, ix])
+
+
+def _eval_model_at_wpix(param, conv_img, wpix, spec_1d, spat_1d):
+    """
+    Evaluate the scattered-light model directly at ``wpix`` coordinates.
+
+    Parameters
+    ----------
+    param : :class:`numpy.ndarray`
+        Scattered-light model parameter vector.
+    conv_img : :class:`numpy.ndarray`
+        Convolved image of shape ``(nspec, nspat)``.
+    wpix : :obj:`tuple`
+        Two-tuple ``(y_idx, x_idx)`` of pixel coordinates to evaluate.
+    spec_1d : :class:`numpy.ndarray`
+        Normalized spectral coordinates of shape ``(nspec,)``.
+    spat_1d : :class:`numpy.ndarray`
+        Normalized spatial coordinates of shape ``(nspat,)``.
+
+    Returns
+    -------
+    model_wpix : :class:`numpy.ndarray`
+        1D model values at ``wpix``.
+    """
+    ny, nx = conv_img.shape
+    shft_spec, shft_spat, zoom_spec, zoom_spat = param[4], param[5], param[6], param[7]
+    constant = param[8]
+    polyterms_spat = param[11:13]
+    polyterms_spec = param[13:]
+    poly_spec = (
+        np.polyval(polyterms_spec[::-1], spec_1d)
+        if polyterms_spec.size > 0 else np.zeros(ny, dtype=float)
+    )
+    poly_spat = polyterms_spat[0] + polyterms_spat[1] * spec_1d
+
+    yq = np.clip(zoom_spec * (wpix[0] + shft_spec), 0.0, ny - 1.0)
+    xq = np.clip(zoom_spat * (wpix[1] + shft_spat), 0.0, nx - 1.0)
+    iy = np.minimum(np.floor(yq).astype(np.intp), ny - 2)
+    ix = np.minimum(np.floor(xq).astype(np.intp), nx - 2)
+    fy = yq - iy
+    fx = xq - ix
+
+    p0 = poly_spec[iy]
+    p1 = poly_spec[iy + 1]
+    s0 = poly_spat[iy]
+    s1 = poly_spat[iy + 1]
+    x0 = spat_1d[ix]
+    x1 = spat_1d[ix + 1]
+
+    z00 = (p0 + s0 * x0) * conv_img[iy, ix]
+    z01 = (p0 + s0 * x1) * conv_img[iy, ix + 1]
+    z10 = (p1 + s1 * x0) * conv_img[iy + 1, ix]
+    z11 = (p1 + s1 * x1) * conv_img[iy + 1, ix + 1]
+
+    v0 = z00 + fx * (z01 - z00)
+    v1 = z10 + fx * (z11 - z10)
+    return constant + v0 + fy * (v1 - v0)
+
+
+class _ScattLightResidEvaluator:
+    """
+    Residual evaluator for :func:`scattered_light` with convolution caching.
+
+    During finite-difference Jacobian evaluation in
+    :func:`scipy.optimize.least_squares`, parameters that do not affect the 2D
+    convolution kernel reuse the cached convolved image, avoiding redundant
+    2D overlap-add convolutions.
+
+    Parameters
+    ----------
+    wpix : :obj:`tuple`
+        Two-tuple ``(y_idx, x_idx)`` of off-slit pixels included in the fit.
+    img : :class:`numpy.ndarray`
+        Padded data image of shape ``(nspec, nspat)``.
+    """
+
+    def __init__(self, wpix, img):
+        self.wpix = wpix
+        self.img = img
+        self.img_wpix = img[wpix]
+        ny, nx = img.shape
+        self.spec_1d = np.arange(ny) / (ny - 1)
+        self.spat_1d = np.arange(nx) / (nx - 1)
+        self.last_kern_key = None
+        self.last_conv = None
+
+    @staticmethod
+    def kernel_key(param):
+        """
+        Return a hashable key for the kernel-dependent parameters.
+
+        Parameters
+        ----------
+        param : :class:`numpy.ndarray`
+            Scattered-light model parameter vector.
+
+        Returns
+        -------
+        key : :obj:`tuple`
+            Tuple of the six kernel parameters.
+        """
+        return (
+            float(param[0]), float(param[1]), float(param[2]), float(param[3]),
+            float(param[9]), float(param[10])
+        )
+
+    def get_convolved(self, param):
+        """
+        Return the convolved image for ``param``, using the cache when valid.
+
+        Parameters
+        ----------
+        param : :class:`numpy.ndarray`
+            Scattered-light model parameter vector.
+
+        Returns
+        -------
+        conv_img : :class:`numpy.ndarray`
+            2D image convolved with the scattered-light kernel.
+        """
+        key = self.kernel_key(param)
+        if key != self.last_kern_key:
+            kernel = _build_scattered_light_kernel(param)
+            self.last_conv = signal.oaconvolve(self.img, kernel, mode='same')
+            self.last_kern_key = key
+        return self.last_conv
+
+    def __call__(self, param):
+        """
+        Compute the 1D residual vector at ``wpix`` for ``param``.
+
+        Parameters
+        ----------
+        param : :class:`numpy.ndarray`
+            Scattered-light model parameter vector.
+
+        Returns
+        -------
+        resid : :class:`numpy.ndarray`
+            1D residual vector ``img[wpix] - model[wpix]``.
+        """
+        conv_img = self.get_convolved(param)
+        if conv_img.shape[0] < 2 or conv_img.shape[1] < 2:
+            model = _scattered_light_model_from_conv(param, conv_img)
+            return self.img_wpix - model[self.wpix]
+        return self.img_wpix - _eval_model_at_wpix(
+            param, conv_img, self.wpix, self.spec_1d, self.spat_1d
+        )
+
+
+def _scattered_light_model_from_conv(param, conv_img):
+    """
+    Build the full 2D scattered-light model from a pre-convolved image.
+
+    Parameters
+    ----------
+    param : :class:`numpy.ndarray`
+        Scattered-light model parameter vector.
+    conv_img : :class:`numpy.ndarray`
+        Convolved image of shape ``(nspec, nspat)``.
+
+    Returns
+    -------
+    model : :class:`numpy.ndarray`
+        2D scattered-light model of shape ``(nspec, nspat)``.
+    """
+    shft_spec, shft_spat, zoom_spec, zoom_spat = param[4], param[5], param[6], param[7]
+    constant = param[8]
+    nspec, nspat = conv_img.shape
+    poly_spec, poly_spat, spat_1d = _eval_polyscale_1d(param, nspec, nspat)
+    polyscale = poly_spec[:, None] + poly_spat[:, None] * spat_1d[None, :]
+    scale_img = polyscale * conv_img
+    yq = zoom_spec * (np.arange(nspec) + shft_spec)
+    xq = zoom_spat * (np.arange(nspat) + shft_spat)
+    return constant + _bilinear_clamped_separable(scale_img, yq, xq)
 
 
 def scattered_light_model(param, img):
@@ -90,19 +378,24 @@ def scattered_light_model(param, img):
         Model parameters that determine the scattered light based on the input img.
         Here is a list of the individual parameter meanings:
 
-        * param[0] = Gaussian kernel width in the spectral direction
-        * param[1] = Gaussian kernel width in the spatial direction
-        * param[2] = Lorentzian kernel width in the spectral direction
-        * param[3] = Lorentzian kernel width in the spatial direction
+        * param[0] = Gaussian kernel width in the spatial direction
+        * param[1] = Gaussian kernel width in the spectral direction
+        * param[2] = Lorentzian kernel width in the spatial direction
+        * param[3] = Lorentzian kernel width in the spectral direction
+                        (directions are for a kernel angle of 0)
         * param[4] = Pixel shift of the scattered light in the spectral direction
         * param[5] = Pixel shift of the scattered light in the spatial direction
-        * param[6] = Zoom factor of the scattered light (~1)
-        * param[7] = constant offset for scattered light (independent of img)
-        * param[8] = Kernel angle
-        * param[9] = Relative importance of Gaussian vs Lorentzian.
+        * param[6] = Zoom factor of the scattered light in the spectral direction (~1)
+        * param[7] = Zoom factor of the scattered light in the spatial direction (~1)
+        * param[8] = constant offset for scattered light (independent of img)
+        * param[9] = Kernel angle
+        * param[10] = Relative importance of Gaussian vs Lorentzian.
                         0 < value < 1 means Lorentzian is weighted more
                         value > 1 means Gaussian is weighted more.
-        * param[10:] = Polynomial scaling coefficients
+        * param[11] = Linear polynomial coefficient in the spatial direction
+        * param[12] = Polynomial coefficient of the spatial-spectral cross term
+        * param[13:] = Polynomial coefficients in the spectral direction, in
+                        order of increasing degree
     img : `numpy.ndarray`_
         Raw image that you want to compute the scattered light model.
         shape is (nspec, nspat)
@@ -115,44 +408,9 @@ def scattered_light_model(param, img):
     model : `numpy.ndarray`_
         Model of the scattered light for the input
     """
-    # Extract the parameters into more conveniently named variables
-    sigmx_g, sigmy_g, sigmx_l, sigmy_l = param[0], param[1], param[2], param[3]
-    shft_spec, shft_spat, zoom_spec, zoom_spat = param[4], param[5], param[6], param[7]
-    constant, kern_angle, kern_scale = param[8], param[9], param[10]
-    polyterms_spat = param[11:13]
-    polyterms_spec = param[13:]
-
-    # Make a grid of coordinates
-    specvec, spatvec = np.arange(img.shape[0]), np.arange(img.shape[1])
-    spat, spec = np.meshgrid(spatvec/(spatvec.size-1), specvec/(specvec.size - 1))
-    # Generate the polynomial efficiency scaling in the spatial direction
-    polyscale = spat*(polyterms_spat[0] + polyterms_spat[1]*spec)  # linear term and a spectral cross-term
-    # Now include the spectral direction
-    for pp in range(polyterms_spec.size):
-        polyscale += polyterms_spec[pp] * spec**pp
-
-    # Generate a 2D smoothing kernel, composed of a 2D Gaussian and a 2D Lorentzian
-    sigmx, sigmy = max(sigmx_g, sigmx_l), max(sigmy_g, sigmy_l),
-    xkern, ykern = np.meshgrid(np.arange(int(10 * sigmx)) - 5 * sigmx,
-                               np.arange(int(10 * sigmy)) - 5 * sigmy)
-    # Rotate the kernel
-    xkernrot = (xkern * np.cos(kern_angle) - ykern * np.sin(kern_angle))
-    ykernrot = (xkern * np.sin(kern_angle) + ykern * np.cos(kern_angle))
-    # Create and normalise the Gaussian kernel
-    kernel_gaussian = np.exp(-((xkernrot/sigmx_g)**2 + (ykernrot/sigmy_g)**2))
-    kernel_gaussian /= np.sum(kernel_gaussian)
-    # Create and normalise the Lorenztian kernel
-    kernel_lorentzian = 1 / ((xkernrot/sigmx_l) ** 2 + (ykernrot/sigmy_l) ** 2 + 1)
-    kernel_lorentzian /= np.sum(kernel_lorentzian)
-    # Add the individual kernels into a single kernel. Arbitrarily scale the Gaussian kernel (either is fine).
-    # The point of this is to make it so either a lorentzian, gaussian, or something in-between can be
-    # used as the kernel, making it more flexible for different spectrographs.
-    kernel = kernel_lorentzian + kern_scale * kernel_gaussian
-    kernel /= np.sum(kernel)
-
-    scale_img = polyscale * signal.oaconvolve(img, kernel, mode='same')
-    spl = interpolate.RectBivariateSpline(specvec, spatvec, scale_img, kx=1, ky=1)
-    return constant + spl(zoom_spec * (specvec + shft_spec), zoom_spat * (spatvec + shft_spat))
+    kernel = _build_scattered_light_kernel(param)
+    conv_img = signal.oaconvolve(img, kernel, mode='same')
+    return _scattered_light_model_from_conv(param, conv_img)
 
 
 def scattlight_resid(param, wpix, img):
@@ -173,8 +431,15 @@ def scattlight_resid(param, wpix, img):
     resid : `numpy.ndarray`_
         A 1D vector of the residuals
     """
-    model = scattered_light_model(param, img)
-    return img[wpix] - model[wpix]
+    if img.shape[0] < 2 or img.shape[1] < 2:
+        model = scattered_light_model(param, img)
+        return img[wpix] - model[wpix]
+    kernel = _build_scattered_light_kernel(param)
+    conv_img = signal.oaconvolve(img, kernel, mode='same')
+    ny, nx = img.shape
+    spec_1d = np.arange(ny) / (ny - 1)
+    spat_1d = np.arange(nx) / (nx - 1)
+    return img[wpix] - _eval_model_at_wpix(param, conv_img, wpix, spec_1d, spat_1d)
 
 
 def scattered_light(frame, bpm, offslitmask, x0, bounds, detpad=300, debug=False):
@@ -222,14 +487,17 @@ def scattered_light(frame, bpm, offslitmask, x0, bounds, detpad=300, debug=False
 
     # Compute the best-fitting model parameters
     log.info("Performing a least-squares fit to the scattered light")
-    res_lsq = least_squares(scattlight_resid, x0, bounds=bounds, args=(wpix, _frame_pad),
-                            verbose=2, ftol=1.0E-4)
+    resid_eval = _ScattLightResidEvaluator(wpix, _frame_pad)
+    res_lsq = least_squares(resid_eval, x0, bounds=bounds, verbose=2, ftol=1.0E-4)
 
     # Store if this is a successful fit
     success = res_lsq.success
     if success:
         log.info("Generating best-fitting scattered light model")
-        scatt_img = scattered_light_model(res_lsq.x, _frame_pad)[detpad:-detpad, detpad:-detpad]
+        conv_best = resid_eval.get_convolved(res_lsq.x)
+        scatt_img = _scattered_light_model_from_conv(
+            res_lsq.x, conv_best
+        )[detpad:-detpad, detpad:-detpad]
     else:
         log.warning("Scattered light model fitting failed")
         scatt_img = np.zeros_like(frame)
@@ -356,14 +624,41 @@ def fine_correction(frame, bpm, offslitmask, method='median', polyord=2, debug=F
 
         # Define some useful variables
         xspat = np.linspace(0, 1, nspat)
-        model = np.zeros_like(frame)
+        fit_mask = offslitmask & gpm
+        ncoeff = polyord + 1
+        # Set up the normal equations for a polynomial fit to each row.  Element (i,j)
+        # of the matrix is the sum of x**(2*polyord - i - j) over the fitted pixels,
+        # so it only depends on i+j and all the elements can be pulled from the same
+        # set of moments.
+        vand = np.vander(xspat, N=ncoeff)
+        pows = np.vander(xspat, N=2 * polyord + 1)
+        mask_f = fit_mask.astype(float)
+        moments = mask_f @ pows
+        hankel_idx = np.arange(ncoeff)[:, None] + np.arange(ncoeff)[None, :]
+        lhs = moments[:, hankel_idx]
+        rhs = (frame * mask_f) @ vand
 
-        # Loop over the residual scattered light in the spectral direction and perform
-        # a low order polynomial fit to the scattered light in the spatial direction.
-        for yy in range(nspec):
-            ext = frame[yy, :]
-            gd = np.where(offslitmask[yy, :] & gpm[yy, :])
-            coeff = np.polyfit(xspat[gd], ext[gd], polyord)
+        # Solve all well-conditioned rows in one batch, falling back to
+        # np.polyfit for any under-determined or ill-conditioned rows
+        # The last moment is the sum of x**0, i.e., the number of fitted pixels
+        counts = moments[:, -1]
+        good_rows = counts >= ncoeff
+        cond_ok = np.zeros(nspec, dtype=bool)
+        if np.any(good_rows):
+            cond_ok[good_rows] = np.linalg.cond(lhs[good_rows]) < 1.0e12
+
+        model = np.zeros_like(frame, dtype=float)
+        if np.any(cond_ok):
+            try:
+                coeff_ok = np.linalg.solve(lhs[cond_ok], rhs[cond_ok, :, None])[:, :, 0]
+                model[cond_ok, :] = coeff_ok @ vand.T
+            except np.linalg.LinAlgError:
+                cond_ok[:] = False
+
+        fallback_rows = np.flatnonzero(np.logical_not(cond_ok))
+        for yy in fallback_rows:
+            gd = np.where(fit_mask[yy, :])
+            coeff = np.polyfit(xspat[gd], frame[yy, :][gd], polyord)
             model[yy, :] = np.polyval(coeff, xspat)
         # Median filter in the spectral direction to smooth out irregularities in the fine correction
         model_med = ndimage.median_filter(model, size=(50, 1))  # Median filter to get rid of CRs

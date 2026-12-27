@@ -759,6 +759,128 @@ class Resample:
         return A
 
 
+def _rectify_image_step(img_data, img_mask, col, ocol, max_ocol, mask_threshold):
+    """
+    Vectorized flux-conserving step resampling for :func:`rectify_image`.
+
+    Inverts ``col[i, :] -> ocol`` onto input pixel centers and integrates the
+    piecewise-constant input rows over unit-spaced output bins
+    ``[-0.5, 0.5, ..., max_ocol + 0.5]``, matching row-by-row
+    :class:`Resample` with ``conserve=True, newLog=False, ext_value=0.0``.
+
+    Parameters
+    ----------
+    img_data : :class:`numpy.ndarray`
+        Unmasked 2D image values with shape ``(nrow, ncol)``.
+    img_mask : :class:`numpy.ndarray`
+        2D boolean mask (``True`` = masked) with shape ``(nrow, ncol)``, or
+        ``numpy.ma.nomask``.
+    col : :class:`numpy.ndarray`
+        Column mapping array with shape ``(nrow, n_map)``.
+    ocol : :class:`numpy.ndarray`
+        1D output column coordinates with length ``n_map``.
+    max_ocol : :obj:`int`
+        Maximum output column index (output has ``max_ocol + 1`` columns).
+    mask_threshold : :obj:`float`
+        Minimum fractional input pixel coverage for an output pixel to remain
+        unmasked.
+
+    Returns
+    -------
+    result : :obj:`tuple` or None
+        ``(out_img, out_bpm)`` if all rows have strictly increasing inverted
+        pixel borders, or ``None`` to signal fallback to row-by-row
+        :class:`Resample`.
+    """
+    nrow, ncol = img_data.shape
+    n_map = col.shape[1]
+    n_out = int(max_ocol) + 1
+    if ncol < 2 or n_map < 2 or n_out < 1:
+        return None
+
+    ocol_f = numpy.asarray(ocol, dtype=float)
+    icol = numpy.arange(ncol, dtype=float)
+    idx = numpy.empty((nrow, ncol), dtype=numpy.intp)
+    for i in range(nrow):
+        idx[i] = numpy.searchsorted(col[i], icol, side='right') - 1
+    numpy.clip(idx, 0, n_map - 2, out=idx)
+
+    rows = numpy.arange(nrow)[:, None]
+    c0 = col[rows, idx]
+    c1 = col[rows, idx + 1]
+    dc = c1 - c0
+    if numpy.any(dc == 0.0):
+        return None
+    x_in = ocol_f[idx] + (icol[None, :] - c0) * (ocol_f[idx + 1] - ocol_f[idx]) / dc
+
+    # Convert centers to borders along axis 1 (matches centers_to_borders)
+    dx = numpy.diff(x_in, axis=1)
+    xb = numpy.empty((nrow, ncol + 1), dtype=float)
+    xb[:, :-2] = x_in[:, :-1] - 0.5 * dx
+    xb[:, -2] = x_in[:, -1] - 0.5 * dx[:, -1]
+    xb[:, -1] = x_in[:, -1] + 0.5 * dx[:, -1]
+    dxb = numpy.diff(xb, axis=1)
+    if not numpy.all(dxb > 0.0):
+        return None
+
+    has_mask = img_mask is not numpy.ma.nomask and numpy.ndim(img_mask) > 0
+    if has_mask:
+        gpm = numpy.logical_not(img_mask).astype(float)
+        y_vals = numpy.where(img_mask, 0.0, img_data).astype(float, copy=False)
+    else:
+        gpm = numpy.ones((nrow, ncol), dtype=float)
+        y_vals = numpy.asarray(img_data, dtype=float)
+    y_dens = y_vals / dxb
+
+    outb = numpy.arange(n_out + 1, dtype=float) - 0.5
+    lo = numpy.empty((nrow, n_out + 1), dtype=numpy.intp)
+    for i in range(nrow):
+        lo[i] = numpy.searchsorted(xb[i], outb, side='right') - 1
+    numpy.clip(lo, 0, ncol - 1, out=lo)
+
+    lo_a = lo[:, :-1]
+    lo_b = lo[:, 1:]
+    a = outb[None, :-1]
+    b = outb[None, 1:]
+
+    # Use local overlap directly for bins spanning 1 or 2 input pixels to avoid
+    # cumulative-sum cancellation, and add interior cumulative sums only where
+    # an output bin spans >= 3 input pixels.
+    same = lo_a == lo_b
+    w_left = numpy.clip(xb[rows, lo_a + 1] - a, 0.0, dxb[rows, lo_a])
+    w_right = numpy.clip(b - xb[rows, lo_b], 0.0, dxb[rows, lo_b])
+
+    out_y = numpy.where(
+        same,
+        y_dens[rows, lo_a],
+        y_dens[rows, lo_a] * w_left + y_dens[rows, lo_b] * w_right
+    )
+    out_f = numpy.where(
+        same,
+        gpm[rows, lo_a],
+        gpm[rows, lo_a] * w_left + gpm[rows, lo_b] * w_right
+    )
+
+    multi = lo_b > lo_a + 1
+    if numpy.any(multi):
+        cum_y = numpy.zeros((nrow, ncol + 1), dtype=float)
+        numpy.cumsum(y_vals, axis=1, out=cum_y[:, 1:])
+        cum_f = numpy.zeros((nrow, ncol + 1), dtype=float)
+        numpy.cumsum(gpm * dxb, axis=1, out=cum_f[:, 1:])
+        m_r, m_c = numpy.where(multi)
+        la = lo_a[m_r, m_c] + 1
+        lb = lo_b[m_r, m_c]
+        out_y[m_r, m_c] += cum_y[m_r, lb] - cum_y[m_r, la]
+        out_f[m_r, m_c] += cum_f[m_r, lb] - cum_f[m_r, la]
+
+    ext = (a < xb[:, 0:1]) | (b > xb[:, -1:])
+    if numpy.any(ext):
+        out_y[ext] = 0.0
+        out_f[ext] = 0.0
+
+    return out_y, out_f < mask_threshold
+
+
 def rectify_image(img, col, bpm=None, ocol=None, max_ocol=None, extract_width=None,
                   mask_threshold=0.5):
     r"""
@@ -861,8 +983,14 @@ def rectify_image(img, col, bpm=None, ocol=None, max_ocol=None, extract_width=No
     # instead of having a function that provides the output column as a
     # function of the input column, we want a function that provies the
     # input column as a function of the output column.
+    # First try inverting and resampling all rows at once.
+    fast_res = _rectify_image_step(
+        _img.data, _img.mask, col, _ocol, _max_ocol, mask_threshold
+    )
+    if fast_res is not None:
+        return fast_res
 
-    # Instantiate the output image
+    # Fallback: row-by-row Resample for degenerate/non-monotonic rows
     out_img = numpy.zeros((nrow,_max_ocol+1), dtype=float)
     out_bpm = numpy.zeros((nrow,_max_ocol+1), dtype=bool)
     icol = numpy.arange(ncol)

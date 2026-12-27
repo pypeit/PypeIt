@@ -87,3 +87,21 @@ def test_flex_image():
     xshft, yshft = flexure.calculate_image_offset(img[:-1, :-1], img[:-1, :-1])
     assert(np.abs(xshft) < 1.0e-6 and np.abs(yshft) < 1.0e-6)
 
+
+def test_calculate_image_offset_shifts():
+    rng = np.random.default_rng(401)
+    for shape in [(64, 64), (65, 63), (64, 63)]:
+        ny, nx = shape
+        yy, xx = np.meshgrid(np.arange(ny, dtype=float), np.arange(nx, dtype=float), indexing='ij')
+        dy, dx = 2.35, -1.75
+        im_ref = 500.0 * np.exp(-0.5 * ((yy - ny / 2.0) ** 2 + (xx - nx / 2.0) ** 2) / 9.0)
+        im_shifted = 500.0 * np.exp(
+            -0.5 * ((yy - (ny / 2.0 + dy)) ** 2 + (xx - (nx / 2.0 + dx)) ** 2) / 9.0
+        )
+        noise = rng.normal(0.0, 0.01, size=shape)
+        y_off, x_off = flexure.calculate_image_offset(im_ref + noise, im_shifted + noise)
+        assert np.isclose(y_off, -dy, atol=1e-2), \
+            f'Expected y offset {-dy} for shape {shape}, got {y_off}'
+        assert np.isclose(x_off, -dx, atol=1e-2), \
+            f'Expected x offset {-dx} for shape {shape}, got {x_off}'
+

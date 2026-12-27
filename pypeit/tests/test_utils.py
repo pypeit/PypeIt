@@ -311,3 +311,19 @@ def test_interp1d_rows():
                                rtol=1e-12, atol=1e-12)
     # Exact at the abscissae
     assert np.array_equal(utils.interp1d_rows(x, y, x), y)
+
+
+def test_occurrences_sorted_parity():
+    rng = np.random.default_rng(301)
+    arr = rng.integers(0, 7, size=(40, 25))
+    # Include edge-case rows: all equal and all unique
+    arr[0, :] = 42
+    arr[1, :] = np.arange(25)
+    actual = utils.occurrences_sorted(arr)
+    expected = np.concatenate([utils.occurrences(row) for row in arr])
+    assert np.array_equal(actual, expected), \
+        'occurrences_sorted should match row-wise occurrences for all rows'
+
+    single_col = np.array([[5], [5], [9]])
+    assert np.array_equal(utils.occurrences_sorted(single_col), np.array([1, 1, 1])), \
+        'occurrences_sorted should return ones for single-column input'
