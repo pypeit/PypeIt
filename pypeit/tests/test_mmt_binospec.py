@@ -30,6 +30,7 @@ from pypeit.spectrographs import mmt_binospec
 from pypeit.spectrographs.mmt_binospec import (binospec_read_amp,
                                                MMTBINOSPECSpectrograph,
                                                MMTBINOSPECIFUSpectrograph)
+from pypeit.metadata import PypeItMetaData
 from pypeit.spectrographs.util import load_spectrograph
 from pypeit.scripts.binospec_ifu_extract import BinospecIFUExtract
 from pypeit.core.datacube import (
@@ -703,6 +704,68 @@ def test_ra_dec_meta_decimal_hours():
     dec = spec.get_meta_value([Header(), hdr], 'dec')
     np.testing.assert_allclose(ra, 15 * 4.66308278, atol=1e-6)
     np.testing.assert_allclose(dec, 16.57105833, atol=1e-6)
+
+
+@pytest.mark.parametrize('spec_name', ['mmt_binospec', 'mmt_binospec_ifu'])
+@pytest.mark.parametrize(
+    'catra,catdec', [('-1:00:00.0', '-100:00:00.0'), (-1.0, -100.0)]
+)
+def test_ra_dec_meta_placeholder_coords(spec_name, catra, catdec):
+    """Frames taken with no target loaded have placeholder coordinates."""
+    spec = load_spectrograph(spec_name)
+    hdr = Header()
+    hdr.update({'CATRA': catra, 'CATDEC': catdec, 'RA': catra, 'DEC': catdec})
+    for key in ['ra', 'dec']:
+        assert spec.get_meta_value([Header(), hdr], key) is None, \
+            f'Placeholder catalog coordinates should give no {key}, not raise an error'
+
+
+@pytest.mark.parametrize('spec_name', ['mmt_binospec', 'mmt_binospec_ifu'])
+def test_ra_dec_required_only_on_sky(spec_name):
+    """Coordinates are required for science/standard frames, not calibrations."""
+    spec = load_spectrograph(spec_name)
+    hdr = Header()
+    hdr.update({'CATRA': -1.0, 'CATDEC': -100.0})
+    for key in ['ra', 'dec']:
+        assert spec.get_meta_value(
+            [Header(), hdr], key, required=True, usr_row={'frametype': 'arc,tilt'}
+        ) is None, f'{key} should not be required for an arc'
+        with pytest.raises(PypeItError):
+            spec.get_meta_value(
+                [Header(), hdr], key, required=True, usr_row={'frametype': 'science'}
+            )
+
+
+def test_merge_without_coordinates():
+    """A pypeit file in which no frame has coordinates can be read."""
+    spec = load_spectrograph('mmt_binospec')
+    data = Table({'filename': ['a.fits', 'b.fits']})
+    for key in ['ra', 'dec']:
+        data[key] = np.array([None, None], dtype=object)
+    fitstbl = PypeItMetaData(spec, spec.default_pypeit_par(), data=data)
+    usrdata = Table({
+        'filename': ['a.fits', 'b.fits'], 'ra': ['None', 'None'], 'dec': ['None', 'None']
+    })
+    for key in ['ra', 'dec']:
+        usrdata[key] = usrdata[key].astype(object)
+    fitstbl.merge(usrdata)
+    for key in ['ra', 'dec']:
+        assert all(value is None for value in fitstbl[key]), \
+            f'Missing {key} values should be read as None'
+
+
+def test_comb_group_without_coordinates():
+    """Frames with no coordinates are kept separate and do not affect others."""
+    rows = [
+        ('standard', None, None, 60819.10), ('standard', None, None, 60819.11),
+        ('science', RA0, DEC0, 60819.14), ('science', RA0, DEC0, 60819.15),
+        ('standard', None, None, 60819.16)
+    ]
+    t = _IFU_SPEC.get_comb_group(_comb_table(rows, setups=['A', 'A', 'A', 'A', 'B']))
+    comb = np.asarray(t['comb_id'])
+    assert comb[2] == comb[3], 'Frames at the same pointing should be combined'
+    assert len(np.unique(comb)) == 4, 'Frames with no coordinates should not be combined'
+    assert np.all(comb > 0), 'Every science/standard frame should have a combination group'
 
 
 def _raw_headers(**kwargs):
