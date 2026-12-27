@@ -923,19 +923,34 @@ def map_fwhm(image, gpm, slits_left, slits_right, slitmask, npixel=None, nsample
         # Fraction along the slit in the spatial direction to sample the arc line width
         nmeas = int(0.5+slit_lengths[sl]/_npixel) if nsample is None else nsample
         slitsamp = np.linspace(0.05, 0.95, nmeas)
-        this_samp, this_cent, this_fwhm = np.array([]), np.array([]), np.array([])
+        # Extract all spatial samples for this slit in one call so that get_censpec
+        # only builds its detector-wide mask once per slit.
+        spat_vecs = (
+            (1.0 - slitsamp[None,:]) * slits_left[:,sl,None]
+            + slitsamp[None,:] * slits_right[:,sl,None]
+        )
+        arc_spec, arc_spec_bpm, bpm_mask = arc.get_censpec(
+            spat_vecs, slitmask, image, gpm=gpm, box_rad=box_rad,
+            slit_bpm=np.full(nmeas, _slit_bpm[sl], dtype=bool), verbose=False
+        )
+        this_samp_list, this_cent_list, this_fwhm_list = [], [], []
         for ss in range(nmeas):
-            spat_vec = np.atleast_2d((1-slitsamp[ss]) * slits_left[:, sl] + slitsamp[ss] * slits_right[:, sl]).T
-            arc_spec, arc_spec_bpm, bpm_mask = arc.get_censpec(spat_vec, slitmask, image, gpm=gpm, box_rad=box_rad,
-                                                               slit_bpm=np.array([_slit_bpm[sl]]), verbose=False)
-            if bpm_mask[0]:
+            if bpm_mask[ss]:
                 log.warning('Failed to extract the arc at fractional location {0:.2f} along slit {1:d}'.format(slitsamp[ss], sl+1))
                 continue
             # Detect lines and store the spectral FWHM
-            _, _, cent, wdth, _, best, _, nsig = arc.detect_lines(arc_spec.squeeze(), sigdetect=slit_sigdetect, fwhm=fwhm, bpm=arc_spec_bpm.squeeze())
-            this_cent = np.append(this_cent, cent[best])
-            this_fwhm = np.append(this_fwhm, scale*wdth[best])  # Scale convert sig to spectral FWHM
-            this_samp = np.append(this_samp, slitsamp[ss]*np.ones(wdth[best].size))
+            _, _, cent, wdth, _, best, _, nsig = arc.detect_lines(
+                arc_spec[:,ss], sigdetect=slit_sigdetect, fwhm=fwhm, bpm=arc_spec_bpm[:,ss]
+            )
+            this_cent_list.append(cent[best])
+            this_fwhm_list.append(scale * wdth[best])  # Scale convert sig to spectral FWHM
+            this_samp_list.append(np.full(wdth[best].size, slitsamp[ss]))
+        if len(this_cent_list) > 0:
+            this_cent = np.concatenate(this_cent_list)
+            this_fwhm = np.concatenate(this_fwhm_list)
+            this_samp = np.concatenate(this_samp_list)
+        else:
+            this_samp, this_cent, this_fwhm = np.array([]), np.array([]), np.array([])
         if this_cent.size == 0:
             log.warning(f'No arc lines found for FWHM map in slit {sl+1}/{nslits}; '
                         f'using a constant FWHM of {fwhm:.1f} pixels.')

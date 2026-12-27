@@ -15,6 +15,67 @@ from pypeit.core import procimg
 from pypeit.core.moment import moment1d
 
 
+def _crop_spatial(image, columns):
+    """
+    Select a slice of spatial columns from an image.
+
+    Parameters
+    ----------
+    image : :class:`numpy.ndarray`, scalar, or None
+        2D image or an input with no spatial axis.
+    columns : :obj:`slice`
+        Column slice along the second (spatial) axis.
+
+    Returns
+    -------
+    :class:`numpy.ndarray`, scalar, or None
+        Sliced image, or ``image`` unchanged when it is ``None`` or has fewer
+        than two dimensions.
+    """
+    if image is None or np.ndim(image) < 2:
+        return image
+    return image[:, columns]
+
+
+def _aperture_column_slice(trace, radius, nspat):
+    """
+    Return a non-empty spatial column slice covering a boxcar aperture.
+
+    The returned slice covers every in-bounds detector column that
+    :func:`~pypeit.core.moment.moment1d` can assign nonzero uniform weight to
+    for the given trace and half-width, while preserving out-of-bounds masking
+    when the trace lies completely off the detector.
+
+    Parameters
+    ----------
+    trace : :class:`numpy.ndarray`
+        Spatial trace coordinate(s).
+    radius : :obj:`float` or :class:`numpy.ndarray`
+        Aperture half-width in pixels.
+    nspat : :obj:`int`
+        Total number of spatial columns in the image.
+
+    Returns
+    -------
+    :obj:`slice`
+        Spatial column slice ``slice(cmin, cmax)`` within ``[0, nspat]``.
+    """
+    _trace = np.asarray(trace, dtype=float)
+    _radius = np.abs(np.asarray(radius, dtype=float))
+    if (
+        nspat == 0 or _trace.size == 0 or not np.all(np.isfinite(_trace))
+        or not np.all(np.isfinite(_radius))
+    ):
+        return slice(0, nspat)
+    lo = int(np.floor(np.min(_trace - _radius + 0.5))) - 1
+    hi = int(np.floor(np.max(_trace + _radius + 0.5))) + 2
+    if hi <= 0:
+        return slice(0, 1)
+    if lo >= nspat:
+        return slice(nspat - 1, nspat)
+    return slice(max(0, lo), min(nspat, hi))
+
+
 def extract_optimal(
     imgminsky, ivar, mask, waveimg, skyimg, thismask, oprof, min_frac_use=0.9, fwhmimg=None,
     flatimg=None, base_var=None, count_scale=None, noise_floor=None, box_radius=None,
@@ -132,41 +193,38 @@ def extract_optimal(
     chi2 : :class:`numpy.ndarray`
         Wavelength-dependent reduced chi-square of the model fit.
     """
-    # TODO This makes no sense for difference imaging? Not sure we need NIVAR anyway
-    var_no = None if base_var is None \
-                else procimg.variance_model(base_var, counts=skyimg, count_scale=count_scale,
-                                            noise_floor=noise_floor)
-
-    ispec, ispat = np.where(oprof > 0.0)
+    cols = np.flatnonzero(np.any(oprof > 0.0, axis=0))
 
     # Exit gracefully if we have no positive object profiles, since that means something was wrong with object fitting
-    if not np.any(oprof > 0.0):
+    if cols.size == 0:
         log.warning('Object profile is zero everywhere. This aperture is junk.')
         # TODO: Returning 12 Nones is obnoxious!
         return None, None, None, None, None, None, None, None, None, None, None, None
 
-    mincol = np.min(ispat)
-    maxcol = np.max(ispat) + 1
-    nsub = maxcol - mincol
+    mincol = int(cols[0])
+    maxcol = int(cols[-1]) + 1
+    columns = slice(mincol, maxcol)
 
-    mask_sub = mask[:,mincol:maxcol]
-    thismask_sub = thismask[:, mincol:maxcol]
-    wave_sub = waveimg[:,mincol:maxcol]
-    ivar_sub = np.fmax(ivar[:,mincol:maxcol],0.0) # enforce positivity since these are used as weights
-    vno_sub = None if var_no is None else np.fmax(var_no[:,mincol:maxcol],0.0)
+    mask_sub = mask[:, columns]
+    thismask_sub = thismask[:, columns]
+    wave_sub = waveimg[:, columns]
+    ivar_sub = np.fmax(ivar[:, columns], 0.0)  # enforce positivity since these are used as weights
+    base_sub = _crop_spatial(base_var, columns)
+    img_sub = imgminsky[:, columns]
+    sky_sub = skyimg[:, columns]
+    oprof_sub = oprof[:, columns]
+    fwhmimg_sub = _crop_spatial(fwhmimg, columns)
+    flatimg_sub = _crop_spatial(flatimg, columns)
 
-    base_sub = None if base_var is None else base_var[:,mincol:maxcol]
-    img_sub = imgminsky[:,mincol:maxcol]
-    sky_sub = skyimg[:,mincol:maxcol]
-    oprof_sub = oprof[:,mincol:maxcol]
-    if fwhmimg is not None:
-        fwhmimg_sub = fwhmimg[:,mincol:maxcol]
-    if flatimg is not None:
-        flatimg_sub = flatimg[:,mincol:maxcol]
+    # TODO This makes no sense for difference imaging? Not sure we need NIVAR anyway
+    var_no = None if base_sub is None else procimg.variance_model(
+        base_sub, counts=sky_sub, count_scale=_crop_spatial(count_scale, columns),
+        noise_floor=noise_floor
+    )
+    vno_sub = None if var_no is None else np.fmax(var_no, 0.0)
     # enforce normalization and positivity of object profiles
-    norm = np.nansum(oprof_sub,axis = 1)
-    norm_oprof = np.outer(norm, np.ones(nsub))
-    oprof_sub = np.fmax(oprof_sub/norm_oprof, 0.0)
+    norm = np.nansum(oprof_sub, axis=1)
+    oprof_sub = np.fmax(oprof_sub / norm[:, None], 0.0)
 
     ivar_denom = np.nansum(mask_sub*oprof_sub, axis=1)
     mivar_num = np.nansum(mask_sub*ivar_sub*oprof_sub**2, axis=1)
@@ -236,12 +294,18 @@ def extract_optimal(
                     'Spectral and spatial locations of the extraction trace must have the same '
                     'length.'
                 )
-            box_denom_no_mask = moment1d(waveimg > 0.0, trace_spat, 2 * box_radius, row=trace_spec)[0]
-            wave_no_mask = moment1d(waveimg, trace_spat, 2 * box_radius, row=trace_spec)[0] / (
-                        box_denom_no_mask + (box_denom_no_mask == 0.0))
+            box_cols = _aperture_column_slice(trace_spat, box_radius, waveimg.shape[1])
+            wave_box_sub = waveimg[:, box_cols]
+            trace_spat_sub = trace_spat - box_cols.start
+            box_denom_no_mask = moment1d(
+                wave_box_sub > 0.0, trace_spat_sub, 2 * box_radius, row=trace_spec
+            )[0]
+            wave_no_mask = moment1d(
+                wave_box_sub, trace_spat_sub, 2 * box_radius, row=trace_spec
+            )[0] / (box_denom_no_mask + (box_denom_no_mask == 0.0))
             wave_opt[oprof_bad] = wave_no_mask[oprof_bad]
 
-    flux_model = np.outer(flux_opt,np.ones(nsub))*oprof_sub
+    flux_model = flux_opt[:, None] * oprof_sub
     chi2_num = np.nansum((img_sub - flux_model)**2*ivar_sub*mask_sub,axis=1)
     chi2_denom = np.fmax(np.nansum(ivar_sub*mask_sub > 0.0, axis=1) - 1.0, 1.0)
     chi2 = chi2_num/chi2_denom
@@ -316,20 +380,25 @@ def extract_asym_boxcar(sciimg, left_trace, righ_trace, gpm=None, ivar=None):
         the input parameter `ivar` is not None.
 
     """
-    ivar1 = np.ones_like(sciimg) if ivar is None else ivar
-    gpm1 = ivar1 > 0.0 if gpm is None else gpm
+    center = (left_trace + righ_trace) / 2.0
+    width = righ_trace - left_trace
+    columns = _aperture_column_slice(center, width / 2.0, sciimg.shape[1])
+    center_sub = center - columns.start
+    sci_sub = sciimg[:, columns]
+    ivar1 = np.ones_like(sci_sub) if ivar is None else ivar[:, columns]
+    gpm1 = ivar1 > 0.0 if gpm is None else gpm[:, columns]
 
-    flux_box = moment1d(sciimg*gpm1, (left_trace+righ_trace)/2.0, (righ_trace-left_trace))[0]
-    #box_denom = moment1d(gpm1, (left_trace+righ_trace)/2.0, (righ_trace-left_trace))[0]
+    flux_box = moment1d(sci_sub * gpm1, center_sub, width)[0]
+    #box_denom = moment1d(gpm1, center_sub, width)[0]
 
-    pixtot = moment1d(sciimg*0 + 1.0, (left_trace+righ_trace)/2.0, (righ_trace-left_trace))[0]
-    pixmsk = moment1d(ivar1*gpm1 == 0.0, (left_trace+righ_trace)/2.0, (righ_trace-left_trace))[0]
+    pixtot = moment1d(np.ones(sci_sub.shape, dtype=float), center_sub, width)[0]
+    pixmsk = moment1d(ivar1 * gpm1 == 0.0, center_sub, width)[0]
 
     # If every pixel is masked then mask the boxcar extraction
     gpm_box = (pixmsk != pixtot)
 
     varimg = 1.0 / (ivar1 + (ivar1 == 0.0))
-    var_box = moment1d(varimg * gpm1, (left_trace+righ_trace)/2.0, (righ_trace-left_trace))[0]
+    var_box = moment1d(varimg * gpm1, center_sub, width)[0]
 
     ivar_box = 1.0/(var_box + (var_box == 0.0))
 
@@ -450,44 +519,66 @@ def extract_boxcar(
             'Spectral and spatial locations of the extraction trace must have the same length.'
         )
 
+    columns = _aperture_column_slice(trace_spat, box_radius, imgminsky.shape[1])
+    trace_spat_sub = trace_spat - columns.start
+    img_sub = imgminsky[:, columns]
+    ivar_sub = ivar[:, columns]
+    mask_sub = mask[:, columns]
+    wave_sub = waveimg[:, columns]
+    sky_sub = skyimg[:, columns]
+    fwhm_sub = _crop_spatial(fwhmimg, columns)
+    flat_sub = _crop_spatial(flatimg, columns)
+    base_sub = _crop_spatial(base_var, columns)
+
     # TODO This makes no sense for difference imaging? Not sure we need NIVAR anyway
-    var_no = None if base_var is None \
-                else procimg.variance_model(base_var, counts=skyimg, count_scale=count_scale,
-                                            noise_floor=noise_floor)
+    var_no = None if base_sub is None else procimg.variance_model(
+        base_sub, counts=sky_sub, count_scale=_crop_spatial(count_scale, columns),
+        noise_floor=noise_floor
+    )
 
     # Fill in the boxcar extraction tags
-    flux_box = moment1d(imgminsky*mask, trace_spat, 2*box_radius, row=trace_spec)[0]
+    flux_box = moment1d(img_sub * mask_sub, trace_spat_sub, 2*box_radius, row=trace_spec)[0]
     # Denom is computed in case the trace goes off the edge of the image
-    box_denom = moment1d(waveimg*mask > 0.0, trace_spat, 2*box_radius, row=trace_spec)[0]
-    wave_box = moment1d(waveimg*mask, trace_spat, 2*box_radius,
-                        row=trace_spec)[0] / (box_denom + (box_denom == 0.0))
+    box_denom = moment1d(
+        wave_sub * mask_sub > 0.0, trace_spat_sub, 2*box_radius, row=trace_spec
+    )[0]
+    wave_box = moment1d(
+        wave_sub * mask_sub, trace_spat_sub, 2*box_radius, row=trace_spec
+    )[0] / (box_denom + (box_denom == 0.0))
     fwhm_box = None
-    if fwhmimg is not None:
-        fwhm_box = moment1d(fwhmimg*mask, trace_spat, 2*box_radius, row=trace_spec)[0]
+    if fwhm_sub is not None:
+        fwhm_box = moment1d(fwhm_sub * mask_sub, trace_spat_sub, 2*box_radius, row=trace_spec)[0]
     blaze_box = None
-    if flatimg is not None:
-        blaze_box = moment1d(flatimg*mask, trace_spat, 2*box_radius, row=trace_spec)[0]
-    varimg = 1.0/(ivar + (ivar == 0.0))
-    var_box = moment1d(varimg*mask, trace_spat, 2*box_radius, row=trace_spec)[0]
-    nvar_box = None if var_no is None \
-                else moment1d(var_no*mask, trace_spat, 2*box_radius, row=trace_spec)[0]
-    sky_box = moment1d(skyimg*mask, trace_spat, 2*box_radius, row=trace_spec)[0]
-    if base_var is None:
+    if flat_sub is not None:
+        blaze_box = moment1d(flat_sub * mask_sub, trace_spat_sub, 2*box_radius, row=trace_spec)[0]
+    varimg = 1.0 / (ivar_sub + (ivar_sub == 0.0))
+    var_box = moment1d(varimg * mask_sub, trace_spat_sub, 2*box_radius, row=trace_spec)[0]
+    nvar_box = None if var_no is None else moment1d(
+        var_no * mask_sub, trace_spat_sub, 2*box_radius, row=trace_spec
+    )[0]
+    sky_box = moment1d(sky_sub * mask_sub, trace_spat_sub, 2*box_radius, row=trace_spec)[0]
+    if base_sub is None:
         base_box = None
     else:
-        _base_box = moment1d(base_var*mask, trace_spat, 2*box_radius, row=trace_spec)[0]
+        _base_box = moment1d(base_sub * mask_sub, trace_spat_sub, 2*box_radius, row=trace_spec)[0]
         base_posind = (_base_box > 0.0)
         base_box = np.zeros(_base_box.shape, dtype=float)
         base_box[base_posind] = np.sqrt(_base_box[base_posind])
-    pixtot = moment1d(ivar*0 + 1.0, trace_spat, 2*box_radius, row=trace_spec)[0]
-    pixmsk = moment1d(ivar*mask == 0.0, trace_spat, 2*box_radius, row=trace_spec)[0]
+    pixtot = moment1d(
+        np.ones(ivar_sub.shape, dtype=float), trace_spat_sub, 2*box_radius, row=trace_spec
+    )[0]
+    pixmsk = moment1d(ivar_sub * mask_sub == 0.0, trace_spat_sub, 2*box_radius, row=trace_spec)[0]
     # If every pixel is masked then mask the boxcar extraction
     mask_box = (pixmsk != pixtot) & np.isfinite(wave_box) & (wave_box > 0.0)
     bad_box = (wave_box <= 0.0) | np.logical_not(np.isfinite(wave_box)) | (box_denom == 0.0)
     # interpolate bad wavelengths over masked pixels
     if bad_box.any():
-        box_denom_no_mask = moment1d(waveimg > 0.0, trace_spat, 2 * box_radius, row=trace_spec)[0]
-        wave_no_mask = moment1d(waveimg, trace_spat, 2 * box_radius, row=trace_spec)[0] / (box_denom_no_mask + (box_denom_no_mask == 0.0))
+        box_denom_no_mask = moment1d(
+            wave_sub > 0.0, trace_spat_sub, 2 * box_radius, row=trace_spec
+        )[0]
+        wave_no_mask = moment1d(
+            wave_sub, trace_spat_sub, 2 * box_radius, row=trace_spec
+        )[0] / (box_denom_no_mask + (box_denom_no_mask == 0.0))
         wave_box[bad_box] = wave_no_mask[bad_box]
 
     ivar_box = 1.0/(var_box + (var_box == 0.0))

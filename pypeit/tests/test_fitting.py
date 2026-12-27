@@ -181,3 +181,43 @@ def test_evaluate_fit_2d_chunked_dtype():
     chunked = fitting._chunked_val2d(np.polynomial.legendre.legval2d, x, y, c, chunk=1000)
     assert chunked.dtype == full.dtype, 'Chunked evaluation changed the output type'
     assert np.array_equal(chunked, full), 'Chunked evaluation changed the result'
+
+
+def test_robust_fit_convergence_paths():
+    rng = np.random.default_rng(7)
+    x = np.linspace(0.0, 1.0, 200)
+    y_clean = 1.5 - 2.0 * x + 0.5 * x**2
+    y_noisy = y_clean + rng.normal(scale=0.01, size=x.size)
+    y_outliers = y_noisy.copy()
+    y_outliers[[10, 50, 120]] += 5.0
+
+    # maxiter=0 must still perform the fit
+    fit0 = fitting.robust_fit(x, y_clean, 2, function='legendre', maxiter=0)
+    assert fit0.success == 1, 'robust_fit with maxiter=0 must still perform the fit'
+    assert np.allclose(fit0.eval(x), y_clean, atol=1e-12), \
+        'robust_fit with maxiter=0 must reproduce clean polynomial'
+
+    # Converged fit (qdone=True) must match a direct PypeItFit on the resulting mask
+    fit_conv = fitting.robust_fit(
+        x, y_outliers, 2, function='legendre', lower=3.0, upper=3.0, maxiter=10
+    )
+    ref_fit = fitting.PypeItFit(
+        xval=x, yval=y_outliers, func='legendre', order=np.atleast_1d(2),
+        weights=np.ones_like(x), gpm=fit_conv.gpm.copy()
+    )
+    ref_fit.fit()
+    assert not np.any(fit_conv.bool_gpm[[10, 50, 120]]), 'Outliers should be rejected'
+    assert np.array_equal(fit_conv.fitc, ref_fit.fitc), \
+        'Converged robust_fit coefficients must match a fresh fit on the final mask'
+
+    # Maxiter reached with rejections on last pass (qdone=False) must still refit final mask
+    fit_one = fitting.robust_fit(
+        x, y_outliers, 2, function='legendre', lower=3.0, upper=3.0, maxiter=1
+    )
+    ref_one = fitting.PypeItFit(
+        xval=x, yval=y_outliers, func='legendre', order=np.atleast_1d(2),
+        weights=np.ones_like(x), gpm=fit_one.gpm.copy()
+    )
+    ref_one.fit()
+    assert np.array_equal(fit_one.fitc, ref_one.fitc), \
+        'robust_fit exiting at maxiter must refit using the updated mask'

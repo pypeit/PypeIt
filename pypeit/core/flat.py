@@ -245,6 +245,10 @@ def construct_illum_profile(
         ax.set_ylabel('Spectrally collapsed, normalized flux')
         plt.show()
 
+    # If no data were rejected, the profile constructed above is already final
+    if np.all(spat_gpm_data_raw):
+        return _spat_gpm, spat_srt, spat_coo_data, spat_flat_data_raw, spat_flat_data
+
     # Include the rejected data in the full image good-pixel mask
     _spat_gpm[_spat_gpm] = spat_gpm_data_raw[np.argsort(spat_srt, kind='stable')]
     # Recreate the illumination profile data

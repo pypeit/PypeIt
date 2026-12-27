@@ -963,8 +963,8 @@ class BSpline:
         mininf = 1.0e-10 * (y.size if ivar is None else ivar.sum()) / nfull
         sol, chol, bad_cols = self._solve_banded(alpha, beta, mininf)
 
-        self.yfit = self._evaluate_model(A, lower, upper)
         if bad_cols[0] != -1:
+            self.yfit = self._evaluate_model(A, lower, upper)
             return self._mask_breakpoints(bad_cols), self.yfit
 
         goodbk_idx = goodbk.nonzero()[0]
@@ -1009,7 +1009,9 @@ class BSpline:
         xsort = x.argsort(kind='stable')
         A, lower, upper = self._build_design_matrix(x[xsort])
         yfit = self._evaluate_model(A, lower, upper)
-        return yfit[np.argsort(xsort, kind='stable')], gpm
+        out = np.empty_like(yfit)
+        out[xsort] = yfit
+        return out, gpm
 
     def reset_knots(self, x, required=False):
         """
@@ -1737,8 +1739,8 @@ class BSpline2D(BSpline):
         mininf = 1.0e-10 * (y.size if ivar is None else ivar.sum()) / nfull
         sol, chol, bad_cols = self._solve_banded(alpha, beta, mininf)
 
-        self.yfit = self._evaluate_model(A, lower, upper)
         if bad_cols[0] != -1:
+            self.yfit = self._evaluate_model(A, lower, upper)
             return self._mask_breakpoints(bad_cols), self.yfit
 
         goodbk_idx = goodbk.nonzero()[0]
@@ -1851,7 +1853,9 @@ class BSpline2D(BSpline):
                                                     lazy=True)
         yfit = self._evaluate_model(A, lower, upper, coeff=coeff, npoly=eval_npoly)
 
-        return yfit[np.argsort(xsort, kind='stable')], gpm
+        out = np.empty_like(yfit)
+        out[xsort] = yfit
+        return out, gpm
 
     def reset_coeff(self):
         """
