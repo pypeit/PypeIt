@@ -93,21 +93,16 @@ def test_flux_calib(tmp_path, monkeypatch):
 
 
 @pytest.mark.remote_data
-def test_extinction_correction_uvis():
-    extinction_correction_tester('UVIS')
+def test_extinction_correction_uvis(tmp_path):
+    extinction_correction_tester('UVIS', tmp_path)
 
 @pytest.mark.remote_data
-def test_extinction_correction_ir():
-    extinction_correction_tester('IR')
+def test_extinction_correction_ir(tmp_path):
+    extinction_correction_tester('IR', tmp_path)
 
-def extinction_correction_tester(algorithm):
-    spec1d_file = data_output_path('spec1d_test.fits')
-    sens_file = data_output_path('sens_test.fits')
-
-    if os.path.isfile(spec1d_file):
-        os.remove(spec1d_file)
-    if os.path.isfile(sens_file):
-        os.remove(sens_file)
+def extinction_correction_tester(algorithm, tmp_path):
+    spec1d_file = str(tmp_path / 'spec1d_test.fits')
+    sens_file = str(tmp_path / 'sens_test.fits')
 
     # make a bogus spectrum that has N_lam = 1
     wave = np.linspace(4000, 6000)
@@ -157,7 +152,3 @@ def extinction_correction_tester(algorithm):
     elif algorithm == 'IR':
         assert np.isclose(sobjs[0]['OPT_FLAM'][0], sobjs[0]['OPT_FLAM'][-1]), \
             "IR sensfunc was extinction corrected by default, but shouldn't have been"
-
-    # clean up
-    os.remove(spec1d_file)
-    os.remove(sens_file)

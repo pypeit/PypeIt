@@ -477,6 +477,19 @@ failing.
     not add these test files to the repository.**  We try to include clean-up as
     part of the tests, but these are not always caught.
 
+The unit tests can be run in parallel if you install ``pytest-xdist``, which is
+not one of the PypeIt test dependencies.  For example, to use 8 processes:
+
+.. code-block:: bash
+
+    pip install pytest-xdist
+    pytest -n 8 pypeit/tests
+
+For this to work, tests must not write to paths that are shared with other
+tests.  Write files to the directory provided by the ``tmp_path`` fixture of
+`pytest`_, not to ``pypeit/data/tests``.  Each test is also run with its own
+temporary directory as the current directory (see ``pypeit/tests/conftest.py``).
+
 Note also that the use of `pytest`_ requires the test dependencies to be
 installed. It is also possible, and often preferable, to run tests within their
 own isolated environments using `tox <https://tox.readthedocs.io/en/latest/>`_.

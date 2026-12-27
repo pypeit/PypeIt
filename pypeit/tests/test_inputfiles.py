@@ -39,11 +39,9 @@ def _pypeitfile_components():
 
 
 @pytest.mark.remote_data
-def test_grab_rawfiles():
+def test_grab_rawfiles(tmp_path):
 
-    tst_file = Path(tstutils.data_output_path('test.rawfiles')).absolute()
-    if tst_file.exists():
-        tst_file.unlink()
+    tst_file = tmp_path / 'test.rawfiles'
 
     # Download and move all the b*fits.gz files into the local package
     # installation
@@ -69,8 +67,6 @@ def test_grab_rawfiles():
     assert len(_raw_files) == 9, 'Found the wrong number of files'
     assert all([str(root / f) in _raw_files for f in tbl['filename']]), \
         'Missing expected files'
-
-    tst_file.unlink()
 
 
 @pytest.mark.remote_data
@@ -134,17 +130,12 @@ def test_write_pypeitfile():
     outfile.unlink()
 
 
-def test_path_and_files_commented_and_skip_blank():
+def test_path_and_files_commented_and_skip_blank(tmp_path):
     # Prepare a small test directory and files
-    root = Path(tstutils.data_output_path('')).absolute()
+    root = tmp_path
 
     f1 = root / 'good.fits'
     f2 = root / 'masked.fits'
-    # Ensure clean state
-    if f1.exists():
-        f1.unlink()
-    if f2.exists():
-        f2.unlink()
     f1.touch()
     f2.touch()
 
@@ -171,10 +162,6 @@ def test_path_and_files_commented_and_skip_blank():
     res2 = pfile.path_and_files(key='filename', skip_blank=True, include_commented_out=True)
     assert any(Path(r) == f2 for r in res2), \
         'include_commented_out should return the masked file without # prefix'
-
-    # Clean up
-    f1.unlink()
-    f2.unlink()
 
 
 def test_path_and_files_check_exists_flag():
@@ -323,14 +310,10 @@ def test_find_block():
 #    sci.unlink()
 #    arc.unlink()
 
-def test_preserve_comments_in_filenames_property():
-    root = Path(tstutils.data_output_path('')).absolute()
+def test_preserve_comments_in_filenames_property(tmp_path):
+    root = tmp_path
     f1 = root / 'good.fits'
     f2 = root / 'masked.fits'
-    if f1.exists():
-        f1.unlink()
-    if f2.exists():
-        f2.unlink()
     f1.touch()
     f2.touch()
 
@@ -354,10 +337,6 @@ def test_preserve_comments_in_filenames_property():
     fnames2 = pfile.filenames
     assert all('masked.fits' not in f for f in fnames2), \
         'When preserve_comments=False, commented-out filenames should be omitted'
-
-    # Clean up
-    f1.unlink()
-    f2.unlink()
 
 
 def test_readlines_tab_and_missing():

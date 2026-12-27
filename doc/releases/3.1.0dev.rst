@@ -124,6 +124,8 @@ Testing
 - The CI tests now copy the data files hosted on GitHub from the repository to
   the PypeIt cache, instead of downloading them in every job.
 - Fixed a test of the PypeIt viewer that could fail on slow computers.
+- The unit tests no longer write to files that are shared with other tests, so
+  they can be run in parallel with ``pytest-xdist``.
 
 
 Under-the-hood Improvements

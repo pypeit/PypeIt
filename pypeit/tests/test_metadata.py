@@ -1,5 +1,4 @@
 from pathlib import Path
-import shutil
 import os
 
 from IPython import embed
@@ -18,14 +17,9 @@ from pypeit import PypeItError
 
 
 @pytest.mark.remote_data
-def test_read_combid():
+def test_read_combid(tmp_path):
 
-    # ------------------------------------------------------------------
-    # In case of failed tests
-    config_dir = Path(tstutils.data_output_path('shane_kast_blue_A')).absolute()
-    if config_dir.exists():
-        shutil.rmtree(config_dir)
-    # ------------------------------------------------------------------
+    config_dir = tmp_path / 'shane_kast_blue_A'
 
     tstutils.install_shane_kast_blue_raw_data()
 
@@ -61,8 +55,6 @@ def test_read_combid():
     assert pmd['comb_id'][b24_indx] > 0, 'Standard file should have a combination group ID'
     assert pmd['comb_id'][b27_indx] != pmd['comb_id'][b24_indx], 'Science and standard should not have same combination group ID'
     assert pmd['comb_id'][np.where(no_combid_indx)[0][0]] == -1, 'Incorrect combination group ID'
-
-    shutil.rmtree(config_dir)
 
 
 def test_nirspec_lamps():
@@ -182,11 +174,9 @@ def test_multiple_setups():
 
 
 @pytest.mark.remote_data
-def test_get_row_for_filename():
+def test_get_row_for_filename(tmp_path):
     ## Clone of above test, just trying to get a metadata object
-    config_dir = Path(tstutils.data_output_path('shane_kast_blue_A')).absolute()
-    if config_dir.exists():
-        shutil.rmtree(config_dir)
+    config_dir = tmp_path / 'shane_kast_blue_A'
     tstutils.install_shane_kast_blue_raw_data()
     droot = tstutils.data_output_path('b')
     pargs = Setup.parse_args(['-r', droot, '-s', 'shane_kast_blue', '-c', 'all', '-b',
@@ -212,15 +202,10 @@ def test_get_row_for_filename():
         row = pmd.get_row_for_filename('not_a_kast_file.fits')
 
 
-def test_skip_invalid_file_with_usrdata():
+def test_skip_invalid_file_with_usrdata(tmp_path):
     """Skipping an unreadable file must also drop its row from the user metadata."""
 
-    # ------------------------------------------------------------------
-    # In case of failed tests
-    config_dir = Path(tstutils.data_output_path('shane_kast_blue_A')).absolute()
-    if config_dir.exists():
-        shutil.rmtree(config_dir)
-    # ------------------------------------------------------------------
+    config_dir = tmp_path / 'shane_kast_blue_A'
 
     tstutils.install_shane_kast_blue_raw_data()
 
@@ -254,8 +239,6 @@ def test_skip_invalid_file_with_usrdata():
     for row in pmd.table:
         assert row['frametype'] == usr_ftype[row['filename']], \
             'User metadata is misaligned with the metadata table'
-
-    shutil.rmtree(config_dir)
 
 
 def test_cache_metadata_hook():
