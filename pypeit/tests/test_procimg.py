@@ -274,6 +274,7 @@ def test_trim():
     _datasec = procimg.trim_frame(datasec, datasec < 1)
     assert _datasec.shape == (10,7), 'Trimming error'
     assert np.array_equal(datasec[datasec > 0], _datasec.flat), 'Values changed'
+    assert _datasec.flags.c_contiguous, 'The trimmed image must be C-contiguous'
 
 
 def test_var_model():
