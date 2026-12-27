@@ -77,7 +77,7 @@ without a display.  Concretely:
        SV & CV & SCV --> PAL
        CV & SCV --> INS
        INS --> LA
-       LA --> SUB["subprocesses:<br/>pypeit_chk_*, ginga,<br/>pypeit_show_*,<br/>pypeit_run_to_calibstep,<br/>pypeit_reduce_by_step"]
+       LA --> SUB["subprocesses:<br/>pypeit_chk_*, pypeit_view_fits,<br/>pypeit_show_*,<br/>pypeit_run_to_calibstep,<br/>pypeit_reduce_by_step"]
        LA --> AB
        LOG --> RL
        SJ --> RL
