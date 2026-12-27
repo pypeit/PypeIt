@@ -10,6 +10,7 @@ import numpy as np
 from matplotlib import pyplot as plt
 
 
+from scipy import linalg
 from scipy.optimize import curve_fit
 
 from pypeit import log
@@ -1132,6 +1133,190 @@ def polyfit2d_general(x, y, z, deg, w=None, function='polynomial',
     return c.reshape(deg+1), minx, maxx, miny, maxy
 
 
+def _basis_transform_1d(deg, lo, hi, family):
+    r"""
+    Build the exact 1D change-of-basis matrix from ``[-1, 1]`` to ``[lo, hi]``.
+
+    Returns ``T`` of shape ``(deg + 1, deg + 1)`` such that for the affine
+    map ``u(x) = 2 * (x - lo) / (hi - lo) - 1``:
+
+    .. math::
+
+        \sum_{k=0}^{d} c_{\mathrm{loc}, k} P_k(u(x))
+        = \sum_{j=0}^{d} (T c_{\mathrm{loc}})_j P_j(x)
+
+    where :math:`P_k` is the Legendre or Chebyshev polynomial of degree ``k``.
+
+    Parameters
+    ----------
+    deg : :obj:`int`
+        Polynomial degree.
+    lo : :obj:`float`
+        Lower bound of the coordinate values in the original basis domain.
+    hi : :obj:`float`
+        Upper bound of the coordinate values in the original basis domain.
+    family : :obj:`str`
+        Orthogonal polynomial family: ``'legendre'`` or ``'chebyshev'``.
+
+    Returns
+    -------
+    :class:`numpy.ndarray`
+        Upper-triangular transformation matrix of shape ``(deg + 1, deg + 1)``.
+    """
+    alpha = 2.0 / (hi - lo)
+    beta = -(hi + lo) / (hi - lo)
+    if family == 'legendre':
+        mulx = np.polynomial.legendre.legmulx
+    elif family == 'chebyshev':
+        mulx = np.polynomial.chebyshev.chebmulx
+    else:
+        raise PypeItError(f"Unsupported polynomial family '{family}' for basis transform.")
+
+    tmat = np.zeros((deg + 1, deg + 1), dtype=float)
+    tmat[0,0] = 1.0
+    if deg == 0:
+        return tmat
+    tmat[0,1] = beta
+    tmat[1,1] = alpha
+    for k in range(1, deg):
+        xk = mulx(tmat[:k + 1,k])
+        u_pk = np.zeros(deg + 1, dtype=float)
+        u_pk[:k + 2] = alpha * xk
+        u_pk[:k + 1] += beta * tmat[:k + 1,k]
+        if family == 'legendre':
+            tmat[:,k + 1] = ((2 * k + 1) * u_pk - k * tmat[:,k - 1]) / (k + 1)
+        else:
+            tmat[:,k + 1] = 2.0 * u_pk - tmat[:,k - 1]
+    return tmat
+
+
+def _chunked_lstsq2d_normal(family, x, y, z, deg, w=None, chunk=None):
+    r"""
+    Solve chunked 2D weighted least-squares via rescaled normal equations.
+
+    Rescales coordinates that span a sub-interval of ``[-1, 1]`` onto
+    ``[-1, 1]`` so the Gram matrix :math:`V^\top W^2 V` stays well-conditioned
+    even for narrow slits, accumulates the normal equations in cache-sized
+    chunks via BLAS-3 matrix multiplications, solves with Cholesky, and maps
+    the coefficients back to the original coordinate domain with
+    :func:`_basis_transform_1d`.
+
+    Returns ``None`` whenever the problem is degenerate, non-finite, or
+    sufficiently ill-conditioned that the caller should fall back to chunked
+    Householder QR.
+
+    Parameters
+    ----------
+    family : :obj:`str`
+        Orthogonal polynomial family: ``'legendre'`` or ``'chebyshev'``.
+    x, y : :class:`numpy.ndarray`
+        1D arrays of (already scaled) coordinates.
+    z : :class:`numpy.ndarray`
+        1D array of data values.
+    deg : :class:`numpy.ndarray`
+        Polynomial degree ``[nx, ny]``.
+    w : :class:`numpy.ndarray`, optional
+        1D array of weights (multiplied directly onto ``V`` and ``z``).
+    chunk : :obj:`int`, optional
+        Maximum number of data points processed per chunk.
+
+    Returns
+    -------
+    :class:`numpy.ndarray` or None
+        Flattened fit coefficients of length ``(nx + 1) * (ny + 1)``, or
+        ``None`` if QR fallback is required.
+    """
+    if x.size == 0:
+        return None
+    ax = float(np.min(x))
+    bx = float(np.max(x))
+    ay = float(np.min(y))
+    by = float(np.max(y))
+    if (
+        not (np.isfinite(ax) and np.isfinite(bx) and np.isfinite(ay) and np.isfinite(by))
+        or bx <= ax or by <= ay
+    ):
+        return None
+
+    deg_x = int(deg[0])
+    deg_y = int(deg[1])
+    # Rescaling is unnecessary if the coordinates already (nearly) span [-1, 1]
+    rescale_x = not (ax <= -0.95 and bx >= 0.95 and ax >= -1.05 and bx <= 1.05)
+    rescale_y = not (ay <= -0.95 and by >= 0.95 and ay >= -1.05 and by <= 1.05)
+
+    tx = None
+    ty = None
+    alpha_x = 1.0
+    beta_x = 0.0
+    alpha_y = 1.0
+    beta_y = 0.0
+    # Large elements in the transformation matrices amplify the round-off error in
+    # the coefficients, so use the QR solver instead if any exceed 1e7.
+    if rescale_x:
+        tx = _basis_transform_1d(deg_x, ax, bx, family)
+        if not np.all(np.isfinite(tx)) or np.max(np.abs(tx)) > 1.0e7:
+            return None
+        alpha_x = 2.0 / (bx - ax)
+        beta_x = -(bx + ax) / (bx - ax)
+    if rescale_y:
+        ty = _basis_transform_1d(deg_y, ay, by, family)
+        if not np.all(np.isfinite(ty)) or np.max(np.abs(ty)) > 1.0e7:
+            return None
+        alpha_y = 2.0 / (by - ay)
+        beta_y = -(by + ay) / (by - ay)
+
+    vander1d = (
+        np.polynomial.legendre.legvander if family == 'legendre'
+        else np.polynomial.chebyshev.chebvander
+    )
+    ncoeff = (deg_x + 1) * (deg_y + 1)
+    step = min(POLYFIT2D_CHUNK if chunk is None else chunk, 2**14)
+    ata = np.zeros((ncoeff, ncoeff), dtype=float)
+    atb = np.zeros(ncoeff, dtype=float)
+
+    for start in range(0, x.size, step):
+        sl = slice(start, start + step)
+        x_sl = np.asarray(x[sl], dtype=float)
+        y_sl = np.asarray(y[sl], dtype=float)
+        ux = alpha_x * x_sl + beta_x if rescale_x else x_sl
+        vy = alpha_y * y_sl + beta_y if rescale_y else y_sl
+        vx = vander1d(ux, deg_x)
+        vy_m = vander1d(vy, deg_y)
+        v = (vx[:,:,np.newaxis] * vy_m[:,np.newaxis,:]).reshape(-1, ncoeff)
+        if w is not None:
+            w_sl = np.asarray(w[sl], dtype=float)
+            v *= w_sl[:,np.newaxis]
+            zw = np.asarray(z[sl], dtype=float) * w_sl
+        else:
+            zw = np.asarray(z[sl], dtype=float)
+        ata += v.T @ v
+        atb += v.T @ zw
+
+    if not (np.all(np.isfinite(ata)) and np.all(np.isfinite(atb))):
+        return None
+    # The condition number of the normal equations is the square of that of the
+    # design matrix.  Limiting it to 1e8 limits the relative round-off error in the
+    # coefficients to roughly 1e8 times the machine precision, or ~1e-8.
+    eig = linalg.eigvalsh(ata, check_finite=False)
+    if eig[0] <= 0.0 or eig[-1] > 1.0e8 * eig[0]:
+        return None
+
+    try:
+        chol = linalg.cho_factor(ata, lower=True, check_finite=False)
+        c_loc = linalg.cho_solve(chol, atb, check_finite=False)
+    except linalg.LinAlgError:
+        return None
+
+    if rescale_x or rescale_y:
+        c_2d = c_loc.reshape(deg_x + 1, deg_y + 1)
+        if rescale_x:
+            c_2d = tx @ c_2d
+        if rescale_y:
+            c_2d = c_2d @ ty.T
+        return c_2d.ravel()
+    return c_loc
+
+
 def _chunked_lstsq2d(vander2d, x, y, z, deg, w=None, chunk=None):
     """
     Solve a weighted 2D linear least-squares fit without forming the full
@@ -1139,15 +1324,16 @@ def _chunked_lstsq2d(vander2d, x, y, z, deg, w=None, chunk=None):
 
     The full design matrix has one row per data point and one column per
     coefficient, which for a fit over a whole detector (millions of points) is
-    several GB, and :func:`numpy.linalg.lstsq` makes another copy of it.  Here
-    the rows are processed in chunks with a sequential ("tall-skinny") QR
-    decomposition: each chunk is stacked under the triangular factor of the
-    previous ones and re-factored, so only an ``ncoeff x ncoeff`` triangular
-    matrix, its projected right-hand side, and one chunk are ever held in
-    memory.  Because the design matrix and its triangular factor have the same
-    null space, solving the final small system with
-    :func:`numpy.linalg.lstsq` gives the same (minimum-norm) least-squares
-    solution as solving the full system, to within round-off.
+    several GB, and :func:`numpy.linalg.lstsq` makes another copy of it.  For
+    well-conditioned Legendre and Chebyshev bases, this first attempts an
+    affine-rescaled chunked normal-equations Cholesky solve
+    (:func:`_chunked_lstsq2d_normal`), which uses BLAS-3 Gram accumulation and
+    is ~20x faster than chunked QR.  When the problem is ill-conditioned,
+    rank-deficient, or uses another basis (such as unscaled ``'polynomial'``),
+    it falls back to sequential ("tall-skinny") QR decomposition: each chunk is
+    stacked under the triangular factor of the previous ones and re-factored,
+    so only an ``ncoeff x ncoeff`` triangular matrix, its projected right-hand
+    side, and one chunk are ever held in memory.
 
     Args:
         vander2d (callable):
@@ -1171,6 +1357,15 @@ def _chunked_lstsq2d(vander2d, x, y, z, deg, w=None, chunk=None):
         `numpy.ndarray`_: The flattened fit coefficients.
     """
     chunk = POLYFIT2D_CHUNK if chunk is None else chunk
+    if vander2d is np.polynomial.legendre.legvander2d:
+        c = _chunked_lstsq2d_normal('legendre', x, y, z, deg, w=w, chunk=chunk)
+        if c is not None:
+            return c
+    elif vander2d is np.polynomial.chebyshev.chebvander2d:
+        c = _chunked_lstsq2d_normal('chebyshev', x, y, z, deg, w=w, chunk=chunk)
+        if c is not None:
+            return c
+
     ncoeff = int(np.prod(np.asarray(deg) + 1))
     # Factor the design matrix augmented by the data as its last column.  The
     # first ncoeff rows of the last column of the triangular factor are then

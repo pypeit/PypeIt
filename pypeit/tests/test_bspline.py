@@ -21,7 +21,10 @@ from IPython import embed
 import numpy as np
 import pytest
 
+from scipy import special
+
 from pypeit import dataPaths
+from pypeit.core import bspline
 from pypeit.core.bspline import BSpline, BSpline2D, Knots, _cholesky_banded
 from pypeit.core.fitting import iterative_bspline_fit
 from pypeit.core.fitting import bspline_qa
@@ -1978,3 +1981,117 @@ def test_bspline_qa_breakpoint_y_from_value():
     expected_bky, _ = sset.value(sset.breakpoints[sset.bkpt_gpm])
     assert np.allclose(plotted_bky, expected_bky), 'breakpoint y positions on axes must equal BSpline.value at breakpoints'
     matplotlib.pyplot.close('all')
+
+
+# ============================================================================
+# Vectorized BSpline assembly/evaluation and polynomial basis parity
+# ============================================================================
+
+def test_contiguous_span_indices():
+    """_contiguous_span_indices builds per-point spans or returns None."""
+    lower = np.array([0, 0, 4])
+    upper = np.array([3, -1, 9])
+    span = bspline._contiguous_span_indices(lower, upper, 10)
+    assert span is not None, 'Contiguous partition with an empty span must succeed'
+    assert np.array_equal(span, np.array([0, 0, 0, 0, 2, 2, 2, 2, 2, 2])), (
+        'Contiguous span indices do not match expected span assignments'
+    )
+    # Gap between spans must return None
+    gap_span = bspline._contiguous_span_indices(np.array([0, 5]), np.array([3, 9]), 10)
+    assert gap_span is None, 'Gapped spans must return None to trigger fallback'
+    # Overlapping spans must return None
+    overlap_span = bspline._contiguous_span_indices(np.array([0, 3]), np.array([4, 9]), 10)
+    assert overlap_span is None, 'Overlapping spans must return None to trigger fallback'
+
+
+def test_bspline_1d_vectorized_matches_span_loop(monkeypatch):
+    """Vectorized 1D bincount assembly and chunked eval match span-by-span loop."""
+    rng = np.random.default_rng(77)
+    npts = 3000
+    x = np.sort(rng.uniform(0.0, 200.0, npts))
+    y = np.sin(x / 10.0) + 0.01 * rng.standard_normal(npts)
+    ivar = rng.uniform(50.0, 200.0, npts)
+    spl = BSpline(x=x, knots=Knots(spacing=0.6), nord=4)
+    err, yfit_vec = spl.fit(x, y, ivar=ivar)
+    assert err == 0, 'Vectorized 1D BSpline fit failed'
+    A, lower, upper = spl._cached_design
+    alpha_vec, beta_vec = spl._assemble_normal_equations(A, y, lower, upper, w=ivar)
+    y_eval_vec = spl._evaluate_model(A, lower, upper)
+
+    # Force span-by-span fallback by returning None from _contiguous_span_indices
+    monkeypatch.setattr(bspline, '_contiguous_span_indices', lambda lo, hi, n: None)
+    alpha_ref, beta_ref = spl._assemble_normal_equations(A, y, lower, upper, w=ivar)
+    y_eval_ref = spl._evaluate_model(A, lower, upper)
+
+    assert np.allclose(alpha_vec, alpha_ref, rtol=1.0e-13, atol=1.0e-12), (
+        'Vectorized 1D alpha differs from span-by-span reference'
+    )
+    assert np.allclose(beta_vec, beta_ref, rtol=1.0e-13, atol=1.0e-12), (
+        'Vectorized 1D beta differs from span-by-span reference'
+    )
+    # NOTE: The summation order differs, so the two only agree to round-off
+    assert np.allclose(y_eval_vec, y_eval_ref, rtol=1.0e-13, atol=1.0e-13), (
+        'Chunked 1D _evaluate_model differs from span-by-span reference'
+    )
+
+
+@pytest.mark.parametrize('npoly', [2, 3])
+@pytest.mark.parametrize('weighted', [True, False])
+def test_bspline2d_vectorized_matches_span_loop(monkeypatch, npoly, weighted):
+    """Vectorized 2D bincount assembly and chunked eval match span-by-span loop."""
+    rng = np.random.default_rng(88 + npoly)
+    npts = 4000
+    x = np.sort(rng.uniform(0.0, 200.0, npts))
+    basis_x = rng.uniform(-1.0, 1.0, npts)
+    y = np.sin(x / 10.0) + 0.1 * basis_x + 0.01 * rng.standard_normal(npts)
+    ivar = rng.uniform(50.0, 200.0, npts) if weighted else None
+    spl = BSpline2D(x=x, knots=Knots(spacing=0.6), nord=4)
+    err, _ = spl.fit(x, y, ivar=ivar, basis='legendre', npoly=npoly, basis_x=basis_x)
+    assert err == 0, 'Vectorized 2D BSpline2D fit failed'
+    A, lower, upper = spl._cached_design
+    alpha_vec, beta_vec = spl._assemble_normal_equations(A, y, lower, upper, w=ivar)
+    y_eval_vec = spl._evaluate_model(A, lower, upper)
+
+    monkeypatch.setattr(bspline, '_contiguous_span_indices', lambda lo, hi, n: None)
+    alpha_ref, beta_ref = spl._assemble_normal_equations(A, y, lower, upper, w=ivar)
+    y_eval_ref = spl._evaluate_model(A, lower, upper)
+
+    assert np.allclose(alpha_vec, alpha_ref, rtol=1.0e-13, atol=1.0e-12), (
+        'Vectorized 2D alpha differs from span-by-span reference'
+    )
+    assert np.allclose(beta_vec, beta_ref, rtol=1.0e-13, atol=1.0e-12), (
+        'Vectorized 2D beta differs from span-by-span reference'
+    )
+    assert np.allclose(y_eval_vec, y_eval_ref, rtol=1.0e-14, atol=1.0e-14), (
+        'Chunked 2D _evaluate_model differs from span-by-span reference'
+    )
+
+
+@pytest.mark.parametrize('dtype', [np.float64, np.float32])
+def test_basis_flegendre_fchebyshev_parity(dtype):
+    """flegendre and fchebyshev match scipy.special polynomials and preserve dtype."""
+    x = np.linspace(-1.0, 1.0, 25, dtype=dtype)
+    for m in (1, 2, 3, 7):
+        leg = flegendre(x, m)
+        cheb = fchebyshev(x, m)
+        assert leg.shape == (x.size, m) and leg.dtype == dtype, (
+            'flegendre returned unexpected shape or dtype'
+        )
+        assert cheb.shape == (x.size, m) and cheb.dtype == dtype, (
+            'fchebyshev returned unexpected shape or dtype'
+        )
+        tol = 1.0e-6 if dtype == np.float32 else 1.0e-13
+        for k in range(m):
+            assert np.allclose(leg[:,k], np.polyval(special.legendre(k), x), atol=tol), (
+                f'flegendre mismatch at degree {k}'
+            )
+            assert np.allclose(cheb[:,k], np.polyval(special.chebyt(k), x), atol=tol), (
+                f'fchebyshev mismatch at degree {k}'
+            )
+    # Scalar input and invalid order
+    assert flegendre(0.5, 4).shape == (1, 4), 'Scalar flegendre must have shape (1, m)'
+    assert fchebyshev(0.5, 4).shape == (1, 4), 'Scalar fchebyshev must have shape (1, m)'
+    with pytest.raises(ValueError):
+        flegendre(x, 0)
+    with pytest.raises(ValueError):
+        fchebyshev(x, 0)
