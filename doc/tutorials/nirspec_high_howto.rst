@@ -187,9 +187,6 @@ The results of the trace can be checked using
     
     pypeit_chk_edges Calibrations/Edges_A_0_DET01.fits.gz
 
-if there is any trouble with ``ginga``, include a ``--mpl`` flag to see the
-output in a ``matplotlib`` Figure instead. 
-
 In the case of the example dataset given here, there should be no trouble with
 this step.  However, there are several cases in our other example datasets
 provided here (especially in the redder K and L band orders) where the trace
@@ -430,7 +427,7 @@ can be checked by using:
 
 .. code-block:: bash
 
-    ginga Calibrations/Arc_A_0_DET01.fits
+    pypeit_show_calib Calibrations/Arc_A_0_DET01.fits
 
 The wavelength calibration can be checked by looking at the automatically
 generaged QA plots; see :ref:`qa-wave-fit`. Below is the wavelength calibration
