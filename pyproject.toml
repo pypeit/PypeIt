@@ -69,6 +69,7 @@ test = [
     "tox",
     "pytest-cov",
     "pytest-qt",
+    "pytest-xdist",
     "coverage",
 ]
 docs = [
@@ -106,6 +107,7 @@ dev = [
     "sphinxcontrib-mermaid",
     "psutil",
     "pytest-qt",
+    "pytest-xdist",
     "flask>=3.0",
     "requests>=2.28",
 ]

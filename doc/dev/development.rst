@@ -477,12 +477,11 @@ failing.
     not add these test files to the repository.**  We try to include clean-up as
     part of the tests, but these are not always caught.
 
-The unit tests can be run in parallel if you install ``pytest-xdist``, which is
-not one of the PypeIt test dependencies.  For example, to use 8 processes:
+The unit tests can also be run in parallel, using ``pytest-xdist``.  For
+example, to use 8 processes:
 
 .. code-block:: bash
 
-    pip install pytest-xdist
     pytest -n 8 pypeit/tests
 
 For this to work, tests must not write to paths that are shared with other
