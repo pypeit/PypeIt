@@ -38,13 +38,8 @@ The script usage can be displayed by calling the script with the
 pypeit_chk_edges
 ----------------
 
-There are currently 2 options for viewing the slit edges on the image
-used to construct them.  Each uses the `pypeit_chk_edges`_ script.
-
-ginga
-+++++
-
-This is the default mode when executing, e.g.:
+This script shows the slit edges on the image used to construct them, in the
+PypeIt viewer, e.g.:
 
 .. code-block:: console
 
@@ -56,7 +51,10 @@ This is the default mode when executing, e.g.:
     large and require decompression.
 
 Two images are shown, the trace image (typically a combination of dome
-flats) and the Sobel filtered image used to detect the slit edges.
+flats) and the Sobel filtered image used to detect the slit edges.  The two
+channels are locked together, so panning or zooming one also pans or zooms the
+other.  The images are read inside the ginga viewer; see
+:ref:`ginga_viewer_workflow`.
 
 Here is a zoom-in screen shot for the :ref:`keck-lris-red` spectrograph.
 
@@ -72,18 +70,6 @@ A few things to note from this good-performing example:
  - There were 13 slits identified (0 indexing)
 
  - The brightest `slit` is an alignment box and was discarded by the code
-
-matplotlib
-++++++++++
-
-To avoid ginga, use the `--mpl` flag:
-
-.. code-block:: console
-
-    pypeit_chk_edges Calibrations/Edges_A_1_DET01.fits.gz --mpl
-
-The color scheme is distinct and the labeling
-now includes -1 or +1 for left/right edges.
 
 SlitTrace
 =========

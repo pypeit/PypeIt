@@ -17,6 +17,7 @@ from IPython import embed
 from pypeit import log
 from pypeit import PypeItError
 
+
 class SmartFormatter(argparse.HelpFormatter):
     r"""
     Enable a combination of both fixed-format and wrappable lines to be
@@ -271,6 +272,54 @@ class ScriptBase:
         parts = p.parts[p.is_absolute():]
         return Path(p.root).glob(str(Path(*parts)))
 
+
+
+class PypeItDisplayScript(ScriptBase):
+    """
+    Base class for the scripts that show their data in the PypeIt viewer with
+    :func:`pypeit.display.remote.send_command`.
+
+    This adds the options shared by all of them.  The ``--no_clear`` option
+    sets ``args.clear`` to False.
+    """
+    @classmethod
+    def get_parser(cls, **kwargs):
+        """
+        Construct the command-line argument parser, including the options of
+        the display scripts.
+
+        Parameters
+        ----------
+        **kwargs
+            Passed directly to :func:`ScriptBase.get_parser`.
+
+        Returns
+        -------
+        :class:`argparse.ArgumentParser`
+            Command-line interpreter.
+        """
+        parser = super().get_parser(**kwargs)
+        parser.add_argument(
+            '--no_clear', dest='clear', default=True, action='store_false',
+            help='Do *not* clear the existing channels of the PypeIt viewer; the data are shown '
+                 'in addition to what the viewer already shows.  Showing the same file again '
+                 'reuses its channels.  If channels with the same names show another file, a '
+                 'suffix is added to the new channel names.'
+        )
+        parser.add_argument(
+            '--timeout', type=float, default=120.,
+            help='Number of seconds to wait for the PypeIt viewer to display the data.  If the '
+                 'display is not done by then, the script stops waiting, but the viewer '
+                 'finishes the display.'
+        )
+        parser.add_argument(
+            '--port', type=int, default=None,
+            help='Local port of the PypeIt viewer to use, preferably between 9919 and 9928; a '
+                 'new viewer is started if there is none on this port.  Only needed to use more '
+                 'than one viewer.  If not provided, use the first viewer found on these ports, '
+                 'or start one.'
+        )
+        return parser
 
 
 def configure_matplotlib(show):

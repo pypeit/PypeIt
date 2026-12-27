@@ -102,7 +102,7 @@ Calibrations
 
 The first set are :doc:`../calibrations/calibrations`.
 What follows are a series of screen shots
-and :doc:`../qa` PNGs produced by PypeIt.
+and :ref:`qa` PNGs produced by PypeIt.
 
 
 Bias
@@ -113,7 +113,7 @@ with `ginga`_:
 
 .. code-block:: bash
 
-    ginga Calibrations/Bias_A_0_DET01.fits
+    pypeit_show_calib Calibrations/Bias_A_0_DET01.fits
 
 As typical of most bias images, it is featureless
 (effectively noise from the readout).
@@ -131,7 +131,7 @@ with `ginga`_:
 
 .. code-block:: bash
 
-    ginga Calibrations/Arc_A_0_DET01.fits
+    pypeit_show_calib Calibrations/Arc_A_0_DET01.fits
 
 As typical of most arc images, one sees a series
 of arc lines, here oriented horizontally (as always in PypeIt).
@@ -170,7 +170,7 @@ See :doc:`../calibrations/edges` for further details.
 Wavelengths
 +++++++++++
 
-One should inspect the :doc:`../qa` for the wavelength
+One should inspect the :ref:`qa` for the wavelength
 calibration.  These are PNGs in the ``QA/PNG/`` folder.
 
 1D
