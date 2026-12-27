@@ -7,8 +7,10 @@ import pytest
 
 from pypeit import PypeItError
 from pypeit import find_objects
+from pypeit import specobj
 from pypeit import specobjs
 from pypeit.core import findobj_skymask
+from pypeit.core import pixels
 from pypeit.images.pypeitimage import PypeItImage
 from pypeit.par import pypeitpar
 
@@ -161,3 +163,140 @@ def test_skip_objfind():
     objfind = bare_findobj(find_objects.FiberFindObjects, False, True)
     with pytest.raises(PypeItError):
         objfind.run()
+
+
+def _ref_ximg_and_edgemask(lord_in, rord_in, slitpix, trim_edg=(3,3)):
+    ximg = np.zeros_like(slitpix, dtype=float)
+    pixleft = np.zeros_like(slitpix, dtype=float)
+    pixright = np.zeros_like(slitpix, dtype=float)
+    if lord_in.ndim == 2:
+        nslit = lord_in.shape[1]
+        lord, rord = lord_in, rord_in
+    else:
+        nslit = 1
+        lord = lord_in.reshape(lord_in.size, 1)
+        rord = rord_in.reshape(rord_in.size, 1)
+    for islit in range(nslit):
+        xsize = rord[:,islit] - lord[:,islit]
+        for iy in range(lord.shape[0]):
+            ix1 = max(int(np.ceil(lord[iy,islit])), 0)
+            ix2 = min(int(rord[iy,islit]), ximg.shape[1] - 1)
+            ix1 = min(ix1, ximg.shape[1] - 1)
+            ix2 = max(ix2, 0)
+            ximg[iy,ix1:ix2+1] = (np.arange(ix2 - ix1 + 1) + ix1 - lord[iy,islit]) / xsize[iy]
+            pixleft[iy,ix1:ix2+1] = np.arange(ix2 - ix1 + 1) + ix1 - lord[iy,islit]
+            pixright[iy,ix1:ix2+1] = rord[iy,islit] - ix2 + np.flip(np.arange(ix2 - ix1 + 1), 0)
+    edgemask = (slitpix > 0) & np.any([pixleft < trim_edg[0], pixright < trim_edg[1]], axis=0)
+    return ximg, edgemask
+
+
+def test_ximg_and_edgemask_matches_reference():
+    rng = np.random.default_rng(123)
+    nspec, nspat = 80, 120
+    spec = np.arange(nspec, dtype=float)
+    # Test single slit, multi-slit, partially off-detector edges, and zero-trim edge
+    lord_2d = np.column_stack([
+        -2.5 + 0.05 * spec,
+        35.3 + 0.08 * spec,
+        92.7 - 0.04 * spec
+    ])
+    rord_2d = np.column_stack([
+        18.4 + 0.05 * spec,
+        62.8 + 0.08 * spec,
+        123.2 - 0.04 * spec
+    ])
+    slitpix = rng.integers(0, 4, size=(nspec, nspat))
+
+    for trim_edg in [(3, 3), (0, 0), (2.5, 4.2)]:
+        ref_x, ref_e = _ref_ximg_and_edgemask(lord_2d, rord_2d, slitpix, trim_edg=trim_edg)
+        got_x, got_e = pixels.ximg_and_edgemask(lord_2d, rord_2d, slitpix, trim_edg=trim_edg)
+        assert np.array_equal(got_x, ref_x), f'2D ximg mismatch for trim_edg={trim_edg}'
+        assert np.array_equal(got_e, ref_e), f'2D edgemask mismatch for trim_edg={trim_edg}'
+
+        # Also test 1D slit and cropped slit_column_bounds parity
+        lord_1d = lord_2d[:,1]
+        rord_1d = rord_2d[:,1]
+        thismask = (
+            (np.arange(nspat)[None,:] > lord_1d[:,None])
+            & (np.arange(nspat)[None,:] < rord_1d[:,None])
+        )
+        ref_x1, ref_e1 = _ref_ximg_and_edgemask(lord_1d, rord_1d, thismask, trim_edg=trim_edg)
+        got_x1, got_e1 = pixels.ximg_and_edgemask(lord_1d, rord_1d, thismask, trim_edg=trim_edg)
+        assert np.array_equal(got_x1, ref_x1), f'1D ximg mismatch for trim_edg={trim_edg}'
+        assert np.array_equal(got_e1, ref_e1), f'1D edgemask mismatch for trim_edg={trim_edg}'
+
+        c0, c1 = pixels.slit_column_bounds(lord_1d, rord_1d, thismask)
+        sub_x, sub_e = pixels.ximg_and_edgemask(
+            lord_1d - c0, rord_1d - c0, thismask[:,c0:c1], trim_edg=trim_edg
+        )
+        assert np.array_equal(sub_x, ref_x1[:,c0:c1]), (
+            'Cropped ximg should match sliced full-frame ximg bit-for-bit'
+        )
+        assert np.array_equal(sub_e, ref_e1[:,c0:c1]), (
+            'Cropped edgemask should match sliced full-frame edgemask bit-for-bit'
+        )
+
+
+def test_create_skymask_matches_reference_and_cropped():
+    nspec, nspat = 90, 140
+    spec = np.arange(nspec, dtype=float)
+    slit_left = 42.3 + 0.06 * spec
+    slit_righ = 96.7 + 0.06 * spec
+    spat = np.arange(nspat)
+    thismask = (spat[None,:] > slit_left[:,None]) & (spat[None,:] < slit_righ[:,None])
+
+    sobjs = specobjs.SpecObjs()
+    for frac, snr, fwhm in [(0.3, 12.0, 3.2), (0.7, 5.0, 2.8)]:
+        so = specobj.SpecObj('MultiSlit', 'DET01', SLITID=70)
+        so.SPAT_FRACPOS = frac
+        so.TRACE_SPAT = slit_left + frac * (slit_righ - slit_left)
+        so.FWHM = fwhm
+        so.maskwidth = 4.0 * fwhm
+        so.smash_snr = snr
+        sobjs.add_sobj(so)
+
+    # Compute reference directly with full-frame tile logic
+    ximg, _ = _ref_ximg_and_edgemask(slit_left, slit_righ, thismask, trim_edg=(5, 5))
+    nsamp = np.ceil(np.amax(slit_righ - slit_left))
+    xtmp = (np.arange(nsamp) + 0.5) / nsamp
+    spat_img = np.tile(np.arange(nspat, dtype=int), (nspec, 1))
+
+    for box_rad_pix in [None, 4.5]:
+        ref_objsnr = np.copy(thismask)
+        for so in sobjs:
+            sep = np.absolute(xtmp - so.SPAT_FRACPOS)
+            close = sep <= (so.maskwidth / nsamp)
+            qobj = np.zeros_like(xtmp)
+            qobj[close] = so.smash_snr * np.exp(
+                np.fmax(-2.77 * (sep[close] * nsamp)**2 / so.FWHM**2, -9.0)
+            )
+            ref_objsnr[thismask] &= np.interp(ximg[thismask], xtmp, qobj) < 1.0
+
+        ref_fwhm = np.copy(thismask)
+        for so in sobjs:
+            rad = so.FWHM if box_rad_pix is None else box_rad_pix
+            slit_img = np.tile(so.TRACE_SPAT, (nspat, 1)).T
+            ref_fwhm &= np.logical_not(
+                thismask & (spat_img > slit_img - rad) & (spat_img < slit_img + rad)
+            )
+        if box_rad_pix is None and not np.all(ref_objsnr == thismask):
+            ref_mask = (ref_objsnr | ref_fwhm)[thismask]
+        else:
+            ref_mask = (ref_objsnr & ref_fwhm)[thismask]
+
+        got_full = findobj_skymask.create_skymask(
+            sobjs, thismask, slit_left, slit_righ, box_rad_pix=box_rad_pix, trim_edg=(5, 5)
+        )
+        assert np.array_equal(got_full, ref_mask), (
+            f'create_skymask mismatch for box_rad_pix={box_rad_pix}'
+        )
+
+        # Cropped caller call using col_offset
+        c0, c1 = pixels.slit_column_bounds(slit_left, slit_righ, thismask)
+        got_sub = findobj_skymask.create_skymask(
+            sobjs, thismask[:,c0:c1], slit_left - c0, slit_righ - c0,
+            box_rad_pix=box_rad_pix, trim_edg=(5, 5), col_offset=c0
+        )
+        assert np.array_equal(got_sub, ref_mask), (
+            f'Cropped create_skymask mismatch for box_rad_pix={box_rad_pix}'
+        )

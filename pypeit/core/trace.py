@@ -132,10 +132,15 @@ def detect_slit_edges(flux, bpm=None, median_iterations=0, min_sqm=30., sobel_mo
     if bpm is not None:
         log.info("Applying bad pixel mask")
         # JFH grow the bad pixel mask in the spatial direction
-        _nave = np.fmin(grow_bpm, flux.shape[0])
-        # Construct the kernel for mean calculation
-        kernel = np.ones((1, _nave)) / float(_nave)
-        bpm_grow = ndimage.convolve(bpm.astype(float), kernel, mode='nearest') > 0.0
+        _nave = int(np.fmin(grow_bpm, flux.shape[0]))
+        if _nave > 0:
+            # Match scipy.ndimage.convolve's flipped-kernel origin for even widths
+            origin = -1 if _nave % 2 == 0 else 0
+            bpm_grow = ndimage.maximum_filter1d(
+                bpm.astype(bool), size=_nave, axis=1, mode='nearest', origin=origin
+            )
+        else:
+            bpm_grow = np.zeros(bpm.shape, dtype=bool)
         edge_img *= (1 - bpm_grow)
         sobel_sig *= (1 - bpm_grow)
 
@@ -183,53 +188,91 @@ def identify_traces(edge_img, max_spatial_separation=4, follow_span=10, minimum_
         log.warning('No edges were found!')
         return np.zeros_like(edge_img, dtype=int)
 
-    # Find the left and right coordinates
+    # Find the left and right coordinates (already sorted ascending by row)
     lx, ly = np.where(edge_img == -1)
     rx, ry = np.where(edge_img == 1)
     x = np.concatenate((lx, rx))
     # Put left traces at negative y
     y = np.concatenate((-ly, ry))
 
-    # The trace ID to associate with each coordinate
-    traceid = np.full_like(x, -1)
+    # The trace ID to associate with each left/right edge coordinate
+    l_traceid = np.full_like(lx, -1)
+    r_traceid = np.full_like(rx, -1)
+
+    # Because lx and rx are sorted, the left edges in row min_row+r are the
+    # contiguous elements l_bounds[r]:l_bounds[r+1]; same for the right edges.
+    min_row = int(np.amin(x))
+    max_row = int(np.amax(x))
+    row_grid = np.arange(min_row, max_row + 2)
+    l_bounds = np.searchsorted(lx, row_grid, side='left')
+    r_bounds = np.searchsorted(rx, row_grid, side='left')
 
     # Loop over spectral channels
     last = 0
-    for row in range(np.amin(x), np.amax(x)+1):
-        # Find the slit edges in this row
-        indx = x == row
-        in_row = np.sum(indx)
+    for r in range(max_row - min_row + 1):
+        # Start and end indices of the left (ls, le) and right (rs, re) edges in
+        # this row
+        ls, le = l_bounds[r], l_bounds[r+1]
+        rs, re = r_bounds[r], r_bounds[r+1]
+        n_l = le - ls
+        n_r = re - rs
+        in_row = n_l + n_r
         if in_row == 0:
             # No slits found in this row
             continue
 
         # Find the unique edge y positions in the selected set of
-        # previous rows and their trace IDs
-        prev_indx = np.logical_and(x < row, x > row - follow_span)
-        if not np.any(prev_indx):
+        # previous rows and their trace IDs.  The edges in the previous
+        # follow_span-1 rows are lps:lpe (left) and rps:rpe (right).
+        pr = max(0, r - follow_span + 1)
+        lps, lpe = l_bounds[pr], ls
+        rps, rpe = r_bounds[pr], rs
+        if lps == lpe and rps == rpe:
             # This is likely the first row or the first row with any
             # slit edges
-            traceid[indx] = np.arange(in_row)+last
+            row_trace = np.arange(in_row) + last
             last += in_row
+            l_traceid[ls:le] = row_trace[:n_l]
+            r_traceid[rs:re] = row_trace[n_l:]
             continue
-        uniq_y, uniq_i = np.unique(y[prev_indx], return_index=True)
-        uniq_t = traceid[prev_indx][uniq_i]
+
+        if lps == lpe:
+            prev_y = ry[rps:rpe]
+            prev_t = r_traceid[rps:rpe]
+        elif rps == rpe:
+            prev_y = -ly[lps:lpe]
+            prev_t = l_traceid[lps:lpe]
+        else:
+            prev_y = np.concatenate((-ly[lps:lpe], ry[rps:rpe]))
+            prev_t = np.concatenate((l_traceid[lps:lpe], r_traceid[rps:rpe]))
+
+        uniq_y, uniq_i = np.unique(prev_y, return_index=True)
+        uniq_t = prev_t[uniq_i]
+
+        if n_l == 0:
+            row_y = ry[rs:re]
+        elif n_r == 0:
+            row_y = -ly[ls:le]
+        else:
+            row_y = np.concatenate((-ly[ls:le], ry[rs:re]))
 
         # Assign trace IDs to this row
         #   - First match to any previous IDs
-        row_trace = np.full(in_row, -1)
-        for i, _y in enumerate(y[indx]):
-            dist = np.absolute(uniq_y-_y)
-            mindist = np.argmin(dist)
-            if dist[mindist] < max_spatial_separation:
-                row_trace[i] = uniq_t[mindist]
+        dist = np.absolute(uniq_y[None,:] - row_y[:,None])
+        mindist = np.argmin(dist, axis=1)
+        min_d = dist[np.arange(in_row),mindist]
+        row_trace = np.where(min_d < max_spatial_separation, uniq_t[mindist], -1)
         #   - Assign new trace IDs to unmatched edges
         unassigned = row_trace == -1
-        n_unassigned = np.sum(unassigned)
-        row_trace[unassigned] = np.arange(n_unassigned)+last
-        last += n_unassigned
+        n_unassigned = int(np.sum(unassigned))
+        if n_unassigned > 0:
+            row_trace[unassigned] = np.arange(n_unassigned) + last
+            last += n_unassigned
         #   - Assign all edges and continue
-        traceid[indx] = row_trace
+        l_traceid[ls:le] = row_trace[:n_l]
+        r_traceid[rs:re] = row_trace[n_l:]
+
+    traceid = np.concatenate((l_traceid, r_traceid))
 
     # Reorder the traces and remove any that do not meet the specified
     # length.
