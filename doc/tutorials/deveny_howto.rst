@@ -904,8 +904,8 @@ The extracted 1D spectra from the individual frames are shown below.
 
    Four 300-second 1D spectra of the JWST spacecraft.  Note the variation in
    object position along the slit moves by ~5 pixels from the first (top-left)
-   to last (bottom-right) frames.  These spectra were displayed in Ginga using
-   the ``--ginga`` option to ``pypeit_show_1dspec``.
+   to last (bottom-right) frames.  These spectra were displayed using
+   ``pypeit_show_1dspec``.
 
 The contents of the associated ``.txt`` files are (listed together for
 clarity):
