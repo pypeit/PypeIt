@@ -101,7 +101,7 @@ Using this can *greatly* slow down the code.
 This is the main debugging mode of PypeIt.  It will generate *a lot* of plots to
 the screen.  It is probably too overwhelming for most users, i.e. best for
 *developers*.  Instead, aim to inspect the output
-:doc:`calibrations/calibrations` and :doc:`QA<qa>` plots.
+:doc:`calibrations/calibrations` and :ref:`QA<qa>` plots.
 
 -c
 ++
