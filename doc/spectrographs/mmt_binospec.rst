@@ -312,9 +312,13 @@ In the IFU spec1d files, the ``RA`` and ``DEC`` of each science fiber (in
 decimal degrees) give its position on the sky, and ``MASKDEF_ID`` and
 ``MASKDEF_OBJNAME`` give its fiber ID and name.  The positions are computed
 from the offset of the fiber from the center of the IFU, rotated by
-``POSANG``, about the catalog coordinates of the observation (``RA`` and
-``DEC`` in the primary header), which are referenced to the center of the IFU.
-They use the same projection as the WCS of the datacubes.  The sky fibers are
+``POSANG``, about the sky coordinates of the center of the IFU.  The catalog
+coordinates of the observation (``RA`` and ``DEC`` in the primary header) do
+not fall on the center of the IFU, but 0.95 arcsec from it in +x and 0.38
+arcsec in +y (see below for the orientation).  This offset was measured with
+standard stars observed between 2023 December and 2026 June, is the same at all
+position angles, and is included in the fiber coordinates and in the WCS of the
+datacubes, which use the same projection.  The sky fibers are
 outside the science field, so their ``RA`` and ``DEC`` are not set.  For
 example, to list the fibers within 1 arcsec of a position:
 
@@ -333,7 +337,9 @@ example, to list the fibers within 1 arcsec of a position:
 For ``POSANG = 0``, +y is north and +x is west in the instrument frame; for
 other position angles, the field is rotated by ``POSANG`` from north through
 east.  The absolute accuracy of the coordinates is set by the accuracy of the
-pointing, which is referenced to the IFU center with guide stars.
+pointing, which varies by about 0.2 arcsec (rms) along each axis, and of the
+catalog coordinates in the raw header.  The right ascension is often rounded to
+0.1 s of time, i.e., by up to 0.75 arcsec, and proper motion is not applied.
 
 .. note::
 
