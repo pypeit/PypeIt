@@ -11,7 +11,6 @@ from astropy.io import fits
 
 from pypeit.slittrace import SlitTraceSet, SlitTraceBitMask
 from pypeit.par.pypeitpar import EdgeTracePar
-from pypeit.tests.tstutils import data_output_path
 
 
 def test_bits():
@@ -41,11 +40,11 @@ def test_init():
     assert np.all(center == 5), 'Bad center'
 
 
-def test_io():
+def test_io(tmp_path):
 
     slits = SlitTraceSet(np.full((1000,3), 2, dtype=float), np.full((1000,3), 8, dtype=float),
                          'MultiSlit', nspat=10, PYP_SPEC='dummy')
-    slits.set_paths(data_output_path(''), 'A', '1', 'DET01')
+    slits.set_paths(str(tmp_path), 'A', '1', 'DET01')
     ofile = Path(slits.get_path()).absolute()
 
     # Try to save it
@@ -58,8 +57,6 @@ def test_io():
     assert np.array_equal(_slits.left_init, np.full((1000,3), 2, dtype=float)), 'Bad left read'
     # And that it's the same as the existing one
     assert np.array_equal(_slits.left_init, slits.left_init), 'Bad left read'
-
-    ofile.unlink()
 
 
 def test_pad_par():
@@ -89,7 +86,7 @@ def test_pad_par():
     assert par_rt['pad'] == [4.0, 4.0], 'pad did not round-trip through the header'
 
 
-def test_pad():
+def test_pad(tmp_path):
     # SlitTraceSet requires pad as an ndarray (as the consumers now supply via
     # np.asarray) and normalizes it to a 2-element array.
 
@@ -107,24 +104,22 @@ def test_pad():
     assert np.array_equal(slits.pad, np.array([8.0, 3.0])), 'Asymmetric pad not preserved'
 
     # pad survives a write/read round-trip to disk
-    slits.set_paths(data_output_path(''), 'A', '1', 'DET01')
+    slits.set_paths(str(tmp_path), 'A', '1', 'DET01')
     ofile = Path(slits.get_path()).absolute()
     slits.to_file(overwrite=True)
     assert ofile.exists(), 'File not written'
     _slits = SlitTraceSet.from_file(ofile)
     assert np.array_equal(_slits.pad, np.array([8.0, 3.0])), 'pad did not round-trip through file'
 
-    ofile.unlink()
 
-
-def test_io_single():
+def test_io_single(tmp_path):
     # NOTE this is just a test string. The file itself is not actually read, so it is not required to run the test.
     file = '/home/xavier/Projects/PypeIt-development-suite/RAW_DATA/keck_deimos/830G_M_8500/DE.20100913.57006.fits.gz'
     slits = SlitTraceSet(np.full((1000, 1), 2, dtype=float), np.full((1000, 1), 8, dtype=float),
                          'MultiSlit',
                          nspat=10, PYP_SPEC='dummy',
                          maskfile=file)
-    slits.set_paths(data_output_path(''), 'A', '1', 'DET01')
+    slits.set_paths(str(tmp_path), 'A', '1', 'DET01')
     ofile = Path(slits.get_path()).absolute()
 
     # Try to save it
@@ -136,8 +131,6 @@ def test_io_single():
     assert np.array_equal(_slits.left_init, np.full((1000, 1), 2, dtype=float)), 'Bad left read'
     # And that it's the same as the existing one
     assert np.array_equal(_slits.left_init, slits.left_init), 'Bad left read'
-
-    ofile.unlink()
 
 
 def test_show_data():

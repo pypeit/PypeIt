@@ -219,7 +219,7 @@ def test_wavefit():
     out_file.unlink()
 
 
-def test_wavecalib():
+def test_wavecalib(tmp_path):
     "Fuss with the WaveCalib DataContainer"
     # Pieces
     pypeitFit = fitting.PypeItFit(fitc=np.arange(5).astype(float), xval=np.linspace(1,100., 100))
@@ -234,7 +234,7 @@ def test_wavecalib():
                                     nslits=1, spat_ids=np.asarray([232]),
                                     wv_fit2d=np.array([pypeitFit2]),
                                     fwhm_map=np.array([pypeitFit2]))
-    waveCalib.set_paths(data_output_path(''), 'A', '1', 'DET01')
+    waveCalib.set_paths(str(tmp_path), 'A', '1', 'DET01')
 
     ofile = Path(waveCalib.get_path()).absolute()
 
@@ -255,15 +255,12 @@ def test_wavecalib():
     # Write again!
     waveCalib2.to_file(overwrite=True)
 
-    # Finish
-    ofile.unlink()
-
     # With None (failed wave) and no FWHM mapping
     spat_ids = np.asarray([232, 949])
     waveCalib3 = wavecalib.WaveCalib(wv_fits=np.asarray([waveFit, wv_fitting.WaveFit(949)]),
                                      nslits=2, spat_ids=spat_ids,
                                      wv_fit2d=np.array([pypeitFit2, pypeitFit2]))
-    waveCalib3.set_paths(data_output_path(''), 'A', '1', 'DET01')
+    waveCalib3.set_paths(str(tmp_path), 'A', '1', 'DET01')
     waveCalib3.to_file(overwrite=True)
     waveCalib4 = wavecalib.WaveCalib.from_file(ofile)
 
@@ -275,11 +272,8 @@ def test_wavecalib():
     slits.mask_wvcalib(waveCalib3)
     assert slits.bitmask.flagged(slits.mask[1], flag='BADWVCALIB')
 
-    # Finish
-    ofile.unlink()
 
-
-def test_wvcalib_no2d():
+def test_wvcalib_no2d(tmp_path):
     """ Test WaveCalib without a 2D fit (not echelle) """
     # Pieces
     pypeitFit = fitting.PypeItFit(fitc=np.arange(5).astype(float), xval=np.linspace(1,100., 100))
@@ -290,7 +284,7 @@ def test_wvcalib_no2d():
     spat_ids = np.asarray([232, 949])
     waveCalib = wavecalib.WaveCalib(wv_fits=np.asarray([waveFit, wv_fitting.WaveFit(949)]),
                                     nslits=2, spat_ids=spat_ids)
-    waveCalib.set_paths(data_output_path(''), 'A', '1', 'DET01')
+    waveCalib.set_paths(str(tmp_path), 'A', '1', 'DET01')
     ofile = Path(waveCalib.get_path()).absolute()
 
     waveCalib.to_file(overwrite=True)
@@ -301,6 +295,3 @@ def test_wvcalib_no2d():
     assert waveCalib2.wv_fits[0].spat_id == 232, 'Wrong spat_id'
     assert np.array_equal(waveCalib2.wv_fits[0].wave_fit, waveCalib.wv_fits[0].wave_fit), \
             'Bad wave_fit read'
-
-    # Finish
-    ofile.unlink()

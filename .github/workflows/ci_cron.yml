@@ -17,7 +17,7 @@ jobs:
     strategy:
       matrix:
         os: [ubuntu-latest]
-        python: ['3.13']
+        python: ['3.14']
         toxenv: [test, test-alldeps]
     steps:
     - name: Check out repository

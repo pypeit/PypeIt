@@ -205,19 +205,17 @@ def test_calib_instantiation():
     assert hasattr(img, 'newdmcomponent'), 'Missing added datamodel component'
 
 
-def test_calib_io():
+def test_calib_io(tmp_path):
 
     rng = np.random.default_rng(99)
     ran_image = rng.normal(size=(100,100))
 
     img = MinimalPypeItCalibrationImage(ran_image)
     img.PYP_SPEC = 'test'
-    odir = Path(data_output_path('')).absolute()
+    odir = tmp_path
     img.set_paths(odir, 'A', '1', 'DET01')
     assert img.calib_dir == str(odir), 'Bad output directory'
     opath = Path(img.get_path()).absolute()
-    if opath.is_file():
-        opath.unlink()
 
     img.to_file(overwrite=True)
     assert opath.exists(), 'File not written'
@@ -228,7 +226,4 @@ def test_calib_io():
     assert img.PYP_SPEC == _img.PYP_SPEC, 'Spectrum string changed'
     assert img.calib_key == _img.calib_key, 'Calibration key changed'
     assert img.calib_dir == _img.calib_dir, 'Calibration directory changed'
-
-    # Remove the file
-    opath.unlink()
 

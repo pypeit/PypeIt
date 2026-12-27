@@ -12,7 +12,6 @@ import pytest
 from pypeit import PypeItError
 from pypeit.calibframe import CalibFrame
 from pypeit import io
-from pypeit.tests.tstutils import data_output_path
 
 
 class NoTypeCalibFrame(CalibFrame):
@@ -46,9 +45,9 @@ def test_implementation_faults():
         calib = MissingPYPSPECCalibFrame()
 
 
-def test_init():
+def test_init(tmp_path):
     calib = MinimalCalibFrame()
-    odir = Path(data_output_path('')).absolute()
+    odir = tmp_path
     calib.set_paths(odir, 'A', '1', 'DET01')
     ofile = Path(calib.get_path()).name
     assert ofile == 'Minimal_A_1_DET01.fits', 'Wrong file name'
@@ -61,9 +60,9 @@ def test_init():
     assert ofile == 'Minimal_A_1+2_DET01.fits', 'Wrong file name'
 
 
-def test_io():
+def test_io(tmp_path):
     calib = MinimalCalibFrame()
-    odir = Path(data_output_path('')).absolute()
+    odir = tmp_path
     calib.set_paths(odir, 'A', '1', 'DET01')
     calib.PYP_SPEC = 'this is a test'
     opath = Path(calib.get_path()).absolute()
@@ -80,8 +79,6 @@ def test_io():
     assert _calib.calib_dir == calib.calib_dir, 'Error parsing calib directory from file name'
     assert _calib.PYP_SPEC == calib.PYP_SPEC, 'Datamodel read error'
 
-    opath.unlink()
-
     calib.set_paths(odir, 'A', [1,2], 'DET01')
     calib.to_file(overwrite=True)
     opath = Path(calib.get_path()).absolute()
@@ -91,8 +88,6 @@ def test_io():
 
     assert _calib.calib_id == calib.calib_id, 'Calibration ID incorrect'
     assert _calib.calib_id == ['1', '2'], 'Calibration ID incorrect'
-
-    opath.unlink()
 
 
 def test_construct_calib_key():
@@ -142,9 +137,9 @@ def test_parse_calib_id():
             'Bad complex construction'
 
 
-def test_parse_key_dir():
+def test_parse_key_dir(tmp_path):
     calib = MinimalCalibFrame()
-    odir = Path(data_output_path('')).absolute()
+    odir = tmp_path
     calib.set_paths(odir, 'A', '1', 'DET01')
     calib.PYP_SPEC = 'this is a test'
     opath = Path(calib.get_path()).absolute()
@@ -161,12 +156,10 @@ def test_parse_key_dir():
         assert key == calib.calib_key, 'Key parsed incorrectly'
         assert _odir == calib.calib_dir, 'Key parsed incorrectly'
 
-    opath.unlink()
 
-
-def test_hdr():
+def test_hdr(tmp_path):
     calib = MinimalCalibFrame()
-    odir = Path(data_output_path('')).absolute()
+    odir = tmp_path
     calib.set_paths(odir, 'A', '1', 'DET01')
 
     hdr = calib._base_header()

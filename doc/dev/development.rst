@@ -477,6 +477,18 @@ failing.
     not add these test files to the repository.**  We try to include clean-up as
     part of the tests, but these are not always caught.
 
+The unit tests can also be run in parallel, using ``pytest-xdist``.  For
+example, to use 8 processes:
+
+.. code-block:: bash
+
+    pytest -n 8 pypeit/tests
+
+For this to work, tests must not write to paths that are shared with other
+tests.  Write files to the directory provided by the ``tmp_path`` fixture of
+`pytest`_, not to ``pypeit/data/tests``.  Each test is also run with its own
+temporary directory as the current directory (see ``pypeit/tests/conftest.py``).
+
 Note also that the use of `pytest`_ requires the test dependencies to be
 installed. It is also possible, and often preferable, to run tests within their
 own isolated environments using `tox <https://tox.readthedocs.io/en/latest/>`_.
@@ -494,7 +506,7 @@ To specify a python version, do something like:
 
 .. code-block:: bash
 
-    tox -e py312-test
+    tox -e py314-test
 
 To test against, for example, the ``main`` branch for ``astropy`` on GitHub, you
 can do:
@@ -502,10 +514,19 @@ can do:
 .. code-block:: bash
 
     cd $PYPEIT_DIR
-    tox -e py312-test-astropydev
+    tox -e py314-test-astropydev
 
 Similar ``dev`` dependencies are configured for ``numpy`` and ``ginga``, as
 well.
+
+The data files that are not included in the package distribution are normally
+downloaded from GitHub when a test needs them (see :ref:`data_installation`).
+To avoid downloading the same files in every job, the continuous integration
+(CI) tests on GitHub instead copy them from the repository to the PypeIt cache
+before the tests start; see ``.github/scripts/cache_repo_data.py``.  Only tests
+of the download functions, and of data that are not kept in the repository,
+should need the network.  The copy is skipped when running ``tox`` outside of
+CI.
 
 Unit tests included in the main PypeIt repo should *not* require large data
 files.  Some files are kept in the repo for this purpose (see the

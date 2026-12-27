@@ -1,7 +1,6 @@
 from pathlib import Path
 import yaml
 import pytest
-import shutil
 
 from IPython import embed
 
@@ -14,7 +13,6 @@ from pypeit.images import buildimage
 from pypeit.par import pypeitpar
 from pypeit.spectrographs.util import load_spectrograph
 
-from pypeit.tests.tstutils import data_output_path
 
 det = 1
 
@@ -37,7 +35,7 @@ def fitstbl():
     return setupc.fitstbl
 
 @pytest.fixture
-def multi_caliBrate(fitstbl):
+def multi_caliBrate(fitstbl, tmp_path):
     # Grab a science file for configuration specific parameters
     indx = fitstbl.find_frames('science', index=True)[0]
     sci_file = fitstbl.frame_paths(indx)
@@ -52,7 +50,7 @@ def multi_caliBrate(fitstbl):
     calib_par['slitedges']['sync_predict'] = 'nearest'
 
     multi_caliBrate = calibrations.MultiSlitCalibrations(
-        fitstbl, calib_par, spectrograph, data_output_path('Calibrations'),
+        fitstbl, calib_par, spectrograph, str(tmp_path / 'Calibrations'),
         calib_ID, indx, det)
     multi_caliBrate.success = True
     return multi_caliBrate
@@ -61,11 +59,11 @@ def multi_caliBrate(fitstbl):
 # TESTS BEGIN HERE
 
 @pytest.mark.remote_data
-def test_abstract_init(fitstbl):
+def test_abstract_init(fitstbl, tmp_path):
     frame = fitstbl.find_frames('science', index=True)[0]
     par = pypeitpar.CalibrationsPar()
     spectrograph = load_spectrograph('shane_kast_blue')
-    caldir = data_output_path('Calibrations')
+    caldir = str(tmp_path / 'Calibrations')
     calib_ID = fitstbl.calib_groups[0]
     calib = calibrations.Calibrations.get_instance(
         fitstbl, par, spectrograph, caldir,calib_ID,frame,det)
@@ -81,11 +79,11 @@ def test_abstract_init(fitstbl):
 
 
 @pytest.mark.remote_data
-def test_instantiate(fitstbl):
+def test_instantiate(fitstbl, tmp_path):
     frame = fitstbl.find_frames('science', index=True)[0]
     par = pypeitpar.CalibrationsPar()
     spectrograph = load_spectrograph('shane_kast_blue')
-    caldir = data_output_path('Calibrations')
+    caldir = str(tmp_path / 'Calibrations')
     calib_ID = fitstbl.calib_groups[0]
     caliBrate = calibrations.MultiSlitCalibrations(
         fitstbl, par, spectrograph, caldir, calib_ID, frame, det)
@@ -109,9 +107,6 @@ def test_arc(multi_caliBrate):
     assert Path(arc.get_path()).exists(), 'No Arc file written'
     assert arc.image.shape == (2048,350), 'Arc has wrong shape'
 
-    # Cleanup
-    shutil.rmtree(multi_caliBrate.calib_dir)
-
 
 @pytest.mark.remote_data
 def test_tiltimg(multi_caliBrate):
@@ -119,9 +114,6 @@ def test_tiltimg(multi_caliBrate):
     assert isinstance(tilt, buildimage.TiltImage), 'tilt has wrong type'
     assert Path(tilt.get_path()).exists(), 'No Tilt file written'
     assert tilt.image.shape == (2048,350)
-
-    # Cleanup
-    shutil.rmtree(multi_caliBrate.calib_dir)
 
 
 @pytest.mark.remote_data

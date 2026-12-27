@@ -147,7 +147,7 @@ def test_all2dobj_hdr(init_dict):
     assert hdr['SKYSUB'] == 'MODEL'
 
 
-def test_all2dobj_write(init_dict):
+def test_all2dobj_write(init_dict, tmp_path):
     # Build one
     init_dict['detector'] = tstutils.get_kastb_detector()
     spec2DObj = spec2dobj.Spec2DObj(**init_dict)
@@ -157,9 +157,7 @@ def test_all2dobj_write(init_dict):
     detname = spec2DObj.detname
     allspec2D[detname] = spec2DObj
     # Write
-    ofile = tstutils.data_output_path('tst_allspec2d.fits')
-    if os.path.isfile(ofile):
-        os.remove(ofile)
+    ofile = str(tmp_path / 'tst_allspec2d.fits')
     allspec2D.write_to_fits(ofile)
     # Read
     _allspec2D = spec2dobj.AllSpec2DObj.from_fits(ofile)
@@ -175,10 +173,9 @@ def test_all2dobj_write(init_dict):
     assert __allspec2D['meta'] == _allspec2D['meta'], 'Bad read: meta mismatch'
     assert __allspec2D['meta'] != allspec2D['meta'], 'Bad read: meta mismatch'
     assert __allspec2D[detname].vel_corr == 2., 'Bad update'
-    os.remove(ofile)
 
 
-def test_all2dobj_update_image(init_dict):
+def test_all2dobj_update_image(init_dict, tmp_path):
 
     allspec2D = spec2dobj.AllSpec2DObj()
     allspec2D['meta']['bkg_redux'] = False
@@ -188,9 +185,7 @@ def test_all2dobj_update_image(init_dict):
         allspec2D[d.name] = spec2dobj.Spec2DObj(detector=d, **init_dict)
 
     # Write
-    ofile = tstutils.data_output_path('tst_allspec2d.fits')
-    if os.path.isfile(ofile):
-        os.remove(ofile)
+    ofile = str(tmp_path / 'tst_allspec2d.fits')
     allspec2D.write_to_fits(ofile)
 
     _allspec2D = spec2dobj.AllSpec2DObj()
@@ -207,6 +202,4 @@ def test_all2dobj_update_image(init_dict):
     allspec2D_2 = spec2dobj.AllSpec2DObj.from_fits(ofile)
     assert np.array_equal(allspec2D_2[detname].sciimg, _allspec2D[detname].sciimg), 'Bad update'
     assert np.array_equal(allspec2D_2[detname].sciimg, allspec2D[detname].sciimg*2), 'Bad update'
-
-    os.remove(ofile)
 

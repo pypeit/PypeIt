@@ -24,7 +24,14 @@ Documentation Updates
 Dependency Changes
 ------------------
 
-- placeholder
+- Adds support for python 3.15
+- Drops support for python 3.11; the minimum supported version is now python 3.12
+- Adds ``scikit-image`` and ``photutils``, which are needed to generate datacubes, to
+  the conda environment file (``environment.yml``).  The current ``scikit-image``
+  release has no python 3.15 wheels on PyPI, but it can be installed for python 3.15
+  with conda.
+- Adds ``pytest-xdist``, which runs the unit tests in parallel, to the ``test`` and
+  ``dev`` dependencies.
 
 
 Functionality/Performance Improvements and Additions
@@ -116,6 +123,11 @@ Testing
   shifted relative to the nominal positions.
 - Added tests for the PypeIt viewer, its overlays and panels, and its
   communication with the scripts.
+- The CI tests now copy the data files hosted on GitHub from the repository to
+  the PypeIt cache, instead of downloading them in every job.
+- Fixed a test of the PypeIt viewer that could fail on slow computers.
+- The unit tests no longer write to files that are shared with other tests, so
+  they can be run in parallel with ``pytest-xdist``.
 
 
 Under-the-hood Improvements

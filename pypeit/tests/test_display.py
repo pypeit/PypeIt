@@ -559,18 +559,27 @@ def test_files_deleted_while_waiting(tmp_path, monkeypatch):
     sock.bind(('127.0.0.1', 0))
     sock.listen(4)
     rec = _record_display(monkeypatch, tmp_path, sock.getsockname()[1], True)
+    # Record the files when they are written.  On a slow computer, they can be
+    # deleted before the loop below looks for them.
+    written = []
+    write_recorded = display.write_recorded
+
+    def _write_recorded(ops, directory):
+        manifest = write_recorded(ops, directory)
+        written.extend(tmp_path.rglob('*.*'))
+        return manifest
+
+    monkeypatch.setattr(display, 'write_recorded', _write_recorded)
     plugin.serve(sock)
     try:
         thread = threading.Thread(target=display._send_recorded, args=(rec,), daemon=True)
         thread.start()
-        written = False
         for i in range(1000):
             pv._update(duration=0.01)
             nfiles = len(list(tmp_path.iterdir()))
-            written |= nfiles > 0
             if len(plugin.jobs.waiting_jobs()) > 0 and nfiles == 0:
                 break
-        assert written, 'The display should be sent through temporary files'
+        assert len(written) > 0, 'The display should be sent through temporary files'
         assert nfiles == 0, 'The files should be deleted once the viewer has read them'
         assert thread.is_alive(), 'The client should still wait for the user'
         assert 'tmpfiles' in pv.channel_names(), 'The display should be shown'

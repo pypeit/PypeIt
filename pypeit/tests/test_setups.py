@@ -1,9 +1,7 @@
 """
 Module to run tests on scripts
 """
-from pathlib import Path
 import os
-import shutil
 
 from IPython import embed
 
@@ -22,13 +20,11 @@ def expected_file_extensions():
 
 
 @pytest.mark.remote_data
-def test_read_list_rawfiles():
+def test_read_list_rawfiles(tmp_path):
     """ Read in a file which is a 
     list of raw data files for setting up
     """
-    tst_file = tstutils.data_output_path('test.rawfiles')
-    if os.path.isfile(tst_file):
-        os.remove(tst_file)
+    tst_file = str(tmp_path / 'test.rawfiles')
 
     # Download and move all the required b*fits.gz files into the local package
     # installation
@@ -49,13 +45,9 @@ def test_read_list_rawfiles():
     # Test
     assert os.path.basename(tst.filenames[0]) == 'b11.fits.gz'
 
-    # Clean up
-    if os.path.isfile(tst_file):
-        os.remove(tst_file)
-
 
 @pytest.mark.remote_data
-def test_run_setup():
+def test_run_setup(tmp_path):
     """ Test the setup script
     """
     # Download and move all the required b*fits.gz files into the local package
@@ -63,7 +55,7 @@ def test_run_setup():
     tstutils.install_shane_kast_blue_raw_data()
 
     droot = tstutils.data_output_path('b')
-    odir = Path(tstutils.data_output_path('')).absolute() / 'shane_kast_blue_A'
+    odir = tmp_path / 'shane_kast_blue_A'
     pargs = Setup.parse_args(['-r', droot, '-s', 'shane_kast_blue', '-c', 'all',
                               '--output_path', f'{odir.parent}'])
     Setup.main(pargs)
@@ -74,15 +66,12 @@ def test_run_setup():
     with pytest.raises(ValueError):
         Setup.main(pargs2)
     
-    pypeit_file = tstutils.data_output_path('shane_kast_blue_A/shane_kast_blue_A.pypeit')
+    pypeit_file = str(odir / 'shane_kast_blue_A.pypeit')
     pypeItFile = PypeItFile.from_file(pypeit_file)
 
     # Test
     assert len(pypeItFile.filenames) == 9
     assert sorted(pypeItFile.frametypes['b1.fits.gz'].split(',')) == ['arc', 'tilt']
     assert pypeItFile.setup_name == 'A'
-
-    # Cleanup
-    shutil.rmtree(tstutils.data_output_path('shane_kast_blue_A'))
 
 
