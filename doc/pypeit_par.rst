@@ -8613,8 +8613,14 @@ Alterations to the default parameters are:
           exprng = None, 100,
           [[[process]]]
               mask_cr = True
+              sigclip = 4.0
+              objlim = 1.5
               use_biasimage = False
               noise_floor = 0.01
+              use_illumflat = False
+              subtract_scattlight = True
+              [[[[scattlight]]]]
+                  method = gaps
       [[flatfield]]
           tweak_slits = False
           slit_trim = 0
