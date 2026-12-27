@@ -13,6 +13,121 @@ from pypeit import utils
 from IPython import embed
 
 
+def _median_mad_limits(data, good, sigrej):
+    r"""
+    Compute median/MAD sigma-clipping limits for each row.
+
+    Parameters
+    ----------
+    data : :class:`numpy.ndarray`
+        Finite data array with shape ``(nrow, nimgs)``.
+    good : :class:`numpy.ndarray`
+        Boolean array selecting the data to use, with the same shape as
+        ``data``.  Every row must have at least one good value.
+    sigrej : :obj:`float`
+        Symmetric sigma-rejection threshold.
+
+    Returns
+    -------
+    lower, upper : :class:`numpy.ndarray`
+        Lower and upper limits for each row, with shape ``(nrow,)``.
+    """
+    # Ratio of Gaussian sigma to MAD: 1 / scipy.stats.norm.ppf(0.75)
+    mad_scale = 1.482602218505602
+    all_good = np.all(good)
+    # If nothing is masked, the number of good values is the same for all rows and
+    # selecting columns with a slice is faster.
+    ngood = data.shape[1] if all_good else np.sum(good, axis=1)
+    rows = slice(None) if all_good else np.arange(data.shape[0])
+    # The median is the mean of these two elements of the sorted good values,
+    # which are the same element if the number of values is odd.
+    mid_lo = (ngood - 1) // 2
+    mid_hi = ngood // 2
+
+    # Setting the masked values to infinity sorts them after all good values
+    srt = np.sort(data if all_good else np.where(good, data, np.inf), axis=1)
+    med = 0.5 * (srt[rows,mid_lo] + srt[rows,mid_hi])
+    dev = np.abs(data - med[:,None])
+    if not all_good:
+        dev = np.where(good, dev, np.inf)
+    dev.sort(axis=1)
+    std = mad_scale * (0.5 * (dev[rows,mid_lo] + dev[rows,mid_hi]))
+    return med - sigrej * std, med + sigrej * std
+
+
+def _sigma_clip_axis0(arr, inmask_stack, sigrej, maxiters=5, chunk=32768):
+    r"""
+    Iterative median/MAD sigma-clipping along axis 0.
+
+    Processes contiguous transposed pixel chunks and only re-evaluates the
+    pixels with masks that changed in the previous iteration.  Values rejected
+    in one iteration remain rejected.
+
+    For finite arrays, this matches :class:`astropy.stats.SigmaClip` with
+    ``cenfunc='median'`` and ``stdfunc=utils.nan_mad_std`` for astropy
+    versions before 9.0.  Development versions of astropy 9.0 instead apply
+    the limits from the last iteration to all the input values, which can
+    recover values rejected in earlier iterations.
+
+    Parameters
+    ----------
+    arr : :class:`numpy.ndarray`
+        Finite data stack with shape ``(nimgs, ...)``.
+    inmask_stack : :class:`numpy.ndarray`
+        Boolean mask with the same shape as ``arr`` where ``True`` indicates
+        valid pixels.
+    sigrej : :obj:`float`
+        Symmetric sigma-rejection threshold.
+    maxiters : :obj:`int` or None, optional
+        Maximum number of clipping iterations.  If None, iterate until
+        convergence.
+    chunk : :obj:`int`, optional
+        Number of spatial/spectral pixels processed per cache-resident chunk.
+
+    Returns
+    -------
+    :class:`numpy.ndarray`
+        Boolean mask with the same shape as ``arr`` where ``True`` marks
+        unclipped good pixels.
+    """
+    if maxiters is not None and maxiters <= 0:
+        return inmask_stack.copy()
+
+    nimgs = arr.shape[0]
+    a2 = arr.reshape(nimgs, -1)
+    m2 = inmask_stack.reshape(nimgs, -1)
+    npix = a2.shape[1]
+    out_mask = np.empty_like(m2)
+
+    for start in range(0, npix, chunk):
+        stop = min(start + chunk, npix)
+        blk = np.ascontiguousarray(a2[:,start:stop].T)
+        good = m2[:,start:stop].T.copy()
+
+        # Pixels that still need to be clipped; skip any without good values
+        active = np.flatnonzero(np.any(good, axis=1))
+        it = 0
+        while active.size > 0 and (maxiters is None or it < maxiters):
+            # Avoid copying the data if using all pixels
+            use_all = active.size == blk.shape[0]
+            sub = blk if use_all else blk[active]
+            sub_good = good if use_all else good[active]
+            lower, upper = _median_mad_limits(sub, sub_good, sigrej)
+            new_good = sub_good & (sub >= lower[:,None]) & (sub <= upper[:,None])
+            # Only continue with pixels that changed and still have good values
+            keep = np.flatnonzero(np.any(new_good != sub_good, axis=1))
+            keep = keep[np.any(new_good[keep], axis=1)]
+            if use_all:
+                good = new_good
+            else:
+                good[active] = new_good
+            active = active[keep]
+            it += 1
+
+        out_mask[:,start:stop] = good.T
+    return out_mask.reshape(arr.shape)
+
+
 def weighted_combine(sci_list, var_list, inmask_stack, weights=None,
                      sigma_clip=False, sigma_clip_stack=None, sigrej=None, maxiters=5):
     r"""
@@ -141,12 +256,22 @@ def weighted_combine(sci_list, var_list, inmask_stack, weights=None,
             else:
                 sigrej = 2.0
         # sigma clip if we have enough images
-        # mask_stack > 0 is a masked value. numpy masked arrays are True for masked (bad) values
-        data = np.ma.MaskedArray(sigma_clip_stack, mask=np.logical_not(inmask_stack))
-        sigclip = stats.SigmaClip(sigma=sigrej, maxiters=maxiters, cenfunc='median',
-                                  stdfunc=utils.nan_mad_std)
-        data_clipped, lower, upper = sigclip(data, axis=0, masked=True, return_bounds=True)
-        mask_stack = np.logical_not(data_clipped.mask)  # mask_stack = True are good values
+        if (
+            isinstance(sigrej, (int, float, np.number))
+            and np.all(np.isfinite(sigma_clip_stack))
+        ):
+            mask_stack = _sigma_clip_axis0(
+                sigma_clip_stack, inmask_stack, float(sigrej), maxiters=maxiters
+            )
+        else:
+            # mask_stack > 0 is a masked value. numpy masked arrays are True
+            # for masked (bad) values
+            data = np.ma.MaskedArray(sigma_clip_stack, mask=np.logical_not(inmask_stack))
+            sigclip = stats.SigmaClip(
+                sigma=sigrej, maxiters=maxiters, cenfunc='median', stdfunc=utils.nan_mad_std
+            )
+            data_clipped, lower, upper = sigclip(data, axis=0, masked=True, return_bounds=True)
+            mask_stack = np.logical_not(data_clipped.mask)  # mask_stack = True are good values
     else:
         if sigma_clip and nimgs < 3:
             log.warning('Sigma clipping requested, but you cannot sigma clip with less than 3 '
@@ -155,18 +280,31 @@ def weighted_combine(sci_list, var_list, inmask_stack, weights=None,
 
     nused = np.sum(mask_stack, axis=0)
     weights_stack = broadcast_weights(_weights, shape)
-    weights_mask_stack = weights_stack*mask_stack.astype(float)
 
-    weights_sum = np.sum(weights_mask_stack, axis=0)
-    inv_w_sum = 1./(weights_sum + (weights_sum == 0.0))
-    sci_list_out = []
-    for sci_stack in sci_list:
-        sci_list_out.append(np.sum(sci_stack * weights_mask_stack, axis=0) * inv_w_sum)
-    var_list_out = []
-    for var_stack in var_list:
-        var_list_out.append(np.sum(var_stack * weights_mask_stack**2, axis=0) * inv_w_sum**2)
+    # Accumulate slice-by-slice to avoid full 3D intermediate weight and
+    # product stacks.
+    weights_sum = np.zeros(img_shape, dtype=float)
+    sci_list_out = [np.zeros(img_shape, dtype=float) for _ in sci_list]
+    var_list_out = [np.zeros(img_shape, dtype=float) for _ in var_list]
+    for i in range(nimgs):
+        wi = np.where(mask_stack[i], weights_stack[i], 0.0)
+        weights_sum += wi
+        for j, sci_stack in enumerate(sci_list):
+            sci_list_out[j] += sci_stack[i] * wi
+        if len(var_list) > 0:
+            wi2 = wi * wi
+            for j, var_stack in enumerate(var_list):
+                var_list_out[j] += var_stack[i] * wi2
+
+    inv_w_sum = 1. / (weights_sum + (weights_sum == 0.0))
+    for j in range(len(sci_list_out)):
+        sci_list_out[j] *= inv_w_sum
+    if len(var_list_out) > 0:
+        inv_w_sum2 = inv_w_sum * inv_w_sum
+        for j in range(len(var_list_out)):
+            var_list_out[j] *= inv_w_sum2
     # Was it masked everywhere?
-    gpm = np.any(mask_stack, axis=0)
+    gpm = nused > 0
     return sci_list_out, var_list_out, gpm, nused
 
 
@@ -250,12 +388,10 @@ def broadcast_weights(weights, shape):
     # weights to the spatial direction
     if weights.ndim == 1:
         # One float per image
-        if len(shape) == 2:
-            weights_stack = np.einsum('i,ij->ij', weights, np.ones(shape))
-        elif len(shape) == 3:
-            weights_stack = np.einsum('i,ijk->ijk', weights, np.ones(shape))
-        elif len(shape) == 4:
-            weights_stack = np.einsum('i,ijkl->ijkl', weights, np.ones(shape))
+        if len(shape) in (2, 3, 4):
+            weights_stack = np.broadcast_to(
+                weights.reshape((weights.shape[0],) + (1,) * (len(shape) - 1)), shape
+            )
         else:
             raise PypeItError('Image shape is not supported')
     elif weights.ndim == 2:
@@ -265,7 +401,7 @@ def broadcast_weights(weights, shape):
                 raise PypeItError('The shape of weights does not match the shape of the image stack')
             weights_stack = weights
         elif len(shape) == 3:
-            weights_stack = np.einsum('ij,k->ijk', weights, np.ones(shape[2]))
+            weights_stack = np.broadcast_to(weights[:,:,None], shape)
     elif weights.ndim in [3, 4]:
         # Full image stack of weights
         if weights.shape != shape:

@@ -448,80 +448,162 @@ def moment1d(flux, col, width, ivar=None, bpm=None, fwgt=None, row=None, weighti
     # aperture.
     i1 = np.floor(_col - _radius + 0.5).astype(int)
     i2 = np.floor(_col + _radius + 0.5).astype(int)
-    npix = i2-i1
+    npix = i2 - i1
     nmin, nmax = np.amin(npix), np.amax(npix)
-    c = i1[:,None]-1+np.arange(int(max(nmin, nmax-1))+3)[None,:]
-    ih = np.clip(c,0,ncol-1)
-    # Pixels added to the window only for the wider apertures.  These are
-    # excluded entirely so that they have no effect on the narrower apertures
-    # (including any non-finite values in flux).
-    pad = None if nmax-nmin <= 1 else c - i1[:,None] > npix[:,None]+1
+    nwin = int(max(nmin, nmax - 1)) + 3
+    use_pad = nmax - nmin > 1
+    offs = np.arange(nwin)
+    edge_offs = np.arange(nwin + 1) - 1.5
+    sqrt2 = np.sqrt(2.)
 
-    # Set the weight over the window; masked pixels have 0 weight
-    good = (c >= 0) & (c < ncol)
-    if pad is not None:
-        good &= np.logical_not(pad)
-    if bpm is not None:
-        # NOTE: `&=` doesn't work here because of the np.newaxis usage
-        good = good & np.logical_not(bpm[_row[:,None],ih])
-    if ivar is not None:
-        good = good & (ivar[_row[:,None],ih] > 0)
-    if _weighting == 'uniform':
-        # Weight according to the fraction of each pixel within in the
-        # integration window
-        wt = good * np.clip(_radius[:,None] - np.abs(c - _col[:,None]) + 0.5,0,1)
-    else:
-        # Weight according to the integral of a Gaussian over the pixel
-        coo = c - _col[:,None]
-        wt = good * (special.erf((coo+0.5)/np.sqrt(2.)/_width[:,None])
-                        - special.erf((coo-0.5)/np.sqrt(2.)/_width[:,None]))/2.
+    # Allocate the output: moments (mu), errors (mue), and masks (mum; True is
+    # bad), all indexed by the order of the moment.  Lower orders are needed to
+    # calculate the higher orders: the 1st moment is needed for the 2nd, and the 0th
+    # is always needed.
+    nmom = _col.size
+    need_0 = 0 in _order
+    need_1 = 1 in _order
+    need_2 = 2 in _order
+    need_m1 = need_1 or need_2
+    need_var0 = need_0 or need_2
 
-    # Construct the moment-independent component of the integrand and
-    # the zeroth moment; the zeroth moment is always needed
-    integ = flux[_row[:,None],ih] * wt
-    if fwgt is not None:
-        integ *= fwgt[_row[:,None],ih]
-    if pad is not None:
-        integ[pad] = 0.
-    mu = np.array([np.ma.sum(integ, axis=1), None, None], dtype=object)
-    mue = np.array([None, None, None], dtype=object)
-    mum = np.array([np.ma.getmaskarray(mu[0]).copy(), None, None], dtype=object)
-    _var0 = np.square(wt) if ivar is None else np.ma.divide(np.square(wt), ivar[_row[:,None],ih])
-    if 0 in _order:
-        # Only calculate the error if the moment was requested
-        mue[0] = np.ma.sqrt(np.ma.sum(_var0, axis=1))
-        # Impose the boundary
+    mu = [None, None, None]
+    mue = [None, None, None]
+    mum = [None, None, None]
+    mu[0] = np.empty(nmom, dtype=float)
+    mum[0] = np.zeros(nmom, dtype=bool)
+    if need_0:
+        mue[0] = np.empty(nmom, dtype=float)
+    if need_m1:
+        mu[1] = np.empty(nmom, dtype=float)
+        mum[1] = np.empty(nmom, dtype=bool)
+    if need_1:
+        mue[1] = np.empty(nmom, dtype=float)
+    if need_2:
+        mu[2] = np.empty(nmom, dtype=float)
+        mue[2] = np.empty(nmom, dtype=float)
+        mum[2] = np.empty(nmom, dtype=bool)
+
+    # Process the apertures in chunks to limit the size of the temporary arrays
+    chunk = 16384
+    for start in range(0, nmom, chunk):
+        stop = min(start + chunk, nmom)
+        r_b = _row[start:stop]
+        col_b = _col[start:stop]
+        w_b = _width[start:stop]
+        rad_b = _radius[start:stop]
+        i1_b = i1[start:stop]
+
+        # Column of each pixel in the window and the same limited to the image;
+        # `pad` selects pixels added to the window only for the wider apertures.
+        # These are excluded entirely so that they have no effect on the narrower
+        # apertures (including any non-finite values in flux).
+        c = i1_b[:,None] - 1 + offs[None,:]
+        ih = np.clip(c, 0, ncol - 1)
+        pad = None if not use_pad else c - i1_b[:,None] > npix[start:stop,None] + 1
+
+        # Set the weight over the window; masked pixels have 0 weight
+        good = (c >= 0) & (c < ncol)
+        if pad is not None:
+            good &= np.logical_not(pad)
+        if bpm is not None:
+            good &= np.logical_not(bpm[r_b[:,None],ih])
+        iv_win = None if ivar is None else ivar[r_b[:,None],ih]
+        if iv_win is not None:
+            good &= iv_win > 0
+        if _weighting == 'uniform':
+            # Weight according to the fraction of each pixel within the
+            # integration window
+            wt = good * np.clip(rad_b[:,None] - np.abs(c - col_b[:,None]) + 0.5, 0, 1)
+        else:
+            # Weight according to the integral of a Gaussian over the pixel, i.e.,
+            # the difference in erf between consecutive pixel edges
+            edge_coo = (i1_b[:,None] + edge_offs[None,:]) - col_b[:,None]
+            erf_edges = special.erf(edge_coo / sqrt2 / w_b[:,None])
+            wt = good * (erf_edges[:,1:] - erf_edges[:,:-1]) / 2.
+
+        # Construct the moment-independent component of the integrand and the
+        # zeroth moment; the zeroth moment is always needed
+        integ = flux[r_b[:,None],ih] * wt
+        if fwgt is not None:
+            integ *= fwgt[r_b[:,None],ih]
+        if pad is not None:
+            integ[pad] = 0.
+        mu0 = np.sum(integ, axis=1)
+        mu[0][start:stop] = mu0
+
+        # Errors: pixels with ivar=0 are ignored, and the error is undefined
+        # (fill_error) if all the pixels in the window have ivar=0.
+        all_zero_iv = None if iv_win is None else np.all(iv_win == 0.0, axis=1)
+        var0 = None
+        if need_var0:
+            var0 = np.square(wt)
+            if iv_win is not None:
+                np.divide(var0, iv_win, out=var0, where=(iv_win != 0.0))
+                var0[iv_win == 0.0] = 0.0
+        if need_0:
+            e0 = np.sqrt(np.sum(var0, axis=1))
+            if all_zero_iv is not None and np.any(all_zero_iv):
+                e0[all_zero_iv] = fill_error
+            mue[0][start:stop] = e0
+
+        # First moment; undefined if the 0th moment is 0
+        if need_m1:
+            nz = mu0 != 0.0
+            mu1 = np.zeros_like(mu0)
+            np.divide(np.sum(integ * c, axis=1), mu0, out=mu1, where=nz)
+            mum1 = np.logical_not(nz)
+            mu[1][start:stop] = mu1
+            mum[1][start:stop] = mum1
+            if need_1:
+                var1 = np.square(wt * (c - mu1[:,None]))
+                if iv_win is not None:
+                    np.divide(var1, iv_win, out=var1, where=(iv_win != 0.0))
+                    var1[iv_win == 0.0] = 0.0
+                e1 = np.full_like(mu0, fill_error)
+                valid_e1 = nz if all_zero_iv is None else nz & np.logical_not(all_zero_iv)
+                np.divide(
+                    np.sqrt(np.sum(var1, axis=1)), np.absolute(mu0), out=e1, where=valid_e1
+                )
+                mue[1][start:stop] = e1
+
+        # Second moment; undefined if the variance is negative
+        if need_2:
+            m2_num = np.sum(integ * np.square(c), axis=1)
+            mu2_var = np.zeros_like(mu0)
+            np.divide(m2_num, mu0, out=mu2_var, where=nz)
+            mu2_var -= np.square(mu1)
+            valid_m2 = nz & (mu2_var >= 0.0)
+            mu2 = np.zeros_like(mu0)
+            np.sqrt(mu2_var, out=mu2, where=valid_m2)
+            mum2 = np.logical_not(valid_m2)
+            mu[2][start:stop] = mu2
+            mum[2][start:stop] = mum2
+
+            v2_terms = var0 * np.square(np.square(c - mu1[:,None]) + mu2_var[:,None])
+            e2 = np.full_like(mu0, fill_error)
+            valid_e2 = (
+                valid_m2 & (mu2 != 0.0)
+                if all_zero_iv is None
+                else valid_m2 & (mu2 != 0.0) & np.logical_not(all_zero_iv)
+            )
+            if np.any(valid_e2):
+                e2_num = np.sqrt(np.sum(v2_terms[valid_e2], axis=1))
+                e2[valid_e2] = e2_num / np.absolute(mu0[valid_e2]) / (2. * mu2[valid_e2])
+            mue[2][start:stop] = e2
+
+    # Impose bounds
+    if need_0:
         if lower[0] is not None:
             mum[0] |= mu[0] < lower[0]
         if upper[0] is not None:
             mum[0] |= mu[0] > upper[0]
-    
-    # Calculate the first moment if necessary
-    if np.any(_order > 0):
-        mu[1] = np.ma.divide(np.sum(integ*c, axis=1), mu[0])
-        mum[1] = np.ma.getmaskarray(mu[1]).copy()
-        if 1 in _order:
-            # Only calculate the error if the moment was requested
-            _var1 = np.square(wt * (c - mu[1][:,None]))
-            if ivar is not None:
-                _var1 = np.ma.divide(_var1, ivar[_row[:,None],ih])
-            mue[1] = np.ma.divide(np.ma.sqrt(np.ma.sum(_var1, axis=1)), np.absolute(mu[0]))
-            # Impose the boundary
-            if lower[1] is not None:
-                mum[1] |= mu[1] < _col - lower[1]
-            if upper[1] is not None:
-                mum[1] |= mu[1] > _col + upper[1]
-
-    # Calculate the second moment if necessary
-    if 2 in _order:
-        mu[2] = np.ma.divide(np.sum(integ*np.square(c), axis=1), mu[0]) - np.square(mu[1])
-        mue[2] = np.ma.divide(np.ma.sqrt(
-                        np.ma.sum(_var0 * np.square(np.square(c - mu[1][:,None]) + mu[2][:,None]),
-                                  axis=1)), np.absolute(mu[0]))
-        mu[2] = np.ma.sqrt(mu[2])
-        mue[2] = np.ma.divide(mue[2], 2*mu[2])
-        mum[2] = np.ma.getmaskarray(mu[2]).copy()
-        # Impose the boundary
+    if need_1:
+        if lower[1] is not None:
+            mum[1] |= mu[1] < _col - lower[1]
+        if upper[1] is not None:
+            mum[1] |= mu[1] > _col + upper[1]
+    if need_2:
         if lower[2] is not None:
             mum[2] |= mu[2] < lower[2]
         if upper[2] is not None:
@@ -531,17 +613,19 @@ def moment1d(flux, col, width, ivar=None, bpm=None, fwgt=None, row=None, weighti
     for i in range(3):
         if mu[i] is None:
             continue
-        mu[i][mum[i]] = _col[mum[i]] if i == 1 else 0.0
-        mu[i] = mu[i].data
-        if mue[i] is None:
-            continue
-        mue[i][mum[i]] = fill_error
-        mue[i] = mue[i].filled(fill_error)
+        if np.any(mum[i]):
+            mu[i][mum[i]] = _col[mum[i]] if i == 1 else 0.0
+            if mue[i] is not None:
+                mue[i][mum[i]] = fill_error
 
     # Return with the correct shape
     singlenum = outshape == (1,) and not array_input
-    return (mu[_order][0][0], mue[_order][0][0], mum[_order][0][0]) if singlenum \
-            else (np.concatenate(mu[_order]).reshape(outshape),
-                  np.concatenate(mue[_order]).reshape(outshape),
-                  np.concatenate(mum[_order]).reshape(outshape))
+    return (
+        (mu[_order[0]][0], mue[_order[0]][0], mum[_order[0]][0]) if singlenum
+        else (
+            np.concatenate([mu[o] for o in _order]).reshape(outshape),
+            np.concatenate([mue[o] for o in _order]).reshape(outshape),
+            np.concatenate([mum[o] for o in _order]).reshape(outshape)
+        )
+    )
 

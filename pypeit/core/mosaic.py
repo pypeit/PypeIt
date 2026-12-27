@@ -342,3 +342,127 @@ def build_image_mosaic(imgs, tforms, ivar=None, bpm=None, mosaic_shape=None, cva
     return mosaic_data, mosaic_ivar, mosaic_npix, _tforms
 
 
+def build_mosaic_order0_map(shapes, tforms, mosaic_shape=None, overlap='combine'):
+    """
+    Precompute nearest-neighbor (``order=0``) mosaic coordinate maps.
+
+    Builds the exact pixel index mapping produced by
+    :func:`build_image_mosaic` with ``order=0`` so that multiple images sharing
+    the same detector geometry (e.g., science data, BPM, amplifier map, and
+    variance arrays) can be mapped onto the mosaic grid without repeating
+    :func:`scipy.ndimage.affine_transform`.
+
+    Parameters
+    ----------
+    shapes : :obj:`list` of :obj:`tuple`
+        Two-tuple ``(nrow, ncol)`` shape of each input detector image.
+    tforms : :obj:`list` of :class:`numpy.ndarray`
+        Transformation matrices matching ``shapes``.
+    mosaic_shape : :obj:`tuple`, optional
+        Output mosaic shape.  If None, determined via :func:`prepare_mosaic`
+        (all input shapes must match).
+    overlap : :obj:`str`, optional
+        Overlap handling mode, either ``'combine'`` or ``'error'``.
+
+    Returns
+    -------
+    coord_map : :obj:`dict`
+        Precomputed mapping dictionary for :func:`apply_mosaic_order0_map`.
+    mosaic_npix : :class:`numpy.ndarray`
+        Integer array of shape ``mosaic_shape`` giving the number of input
+        images contributing to each mosaic pixel.
+    _tforms : :obj:`list` of :class:`numpy.ndarray`
+        Adjusted transformation matrices in the mosaic coordinate frame.
+    """
+    nimg = len(shapes)
+    if len(tforms) != nimg:
+        raise PypeItError(
+            'Number of image transformations does not match number of images to mosaic.'
+        )
+    if overlap not in ['combine', 'error']:
+        raise PypeItError(
+            f'Unknown value for overlap ({overlap}), must be "combine" or "error".'
+        )
+
+    if mosaic_shape is None:
+        shape0 = shapes[0]
+        if not all(s == shape0 for s in shapes):
+            raise PypeItError(
+                'If output mosaic shape is not provided, all input images must have the '
+                'same shape!'
+            )
+        mosaic_shape, _tforms = prepare_mosaic(shape0, tforms)
+    else:
+        _tforms = tforms
+
+    log.info(
+        f'Constructing image mosaic with {nimg} images and output shape {mosaic_shape}.'
+    )
+
+    mosaic_npix = np.zeros(mosaic_shape, dtype=int)
+    maps = []
+    idx_cache = {}
+    for i in range(nimg):
+        nrow, ncol = shapes[i]
+        idx_grid = idx_cache.get((nrow, ncol))
+        if idx_grid is None:
+            idx_grid = np.arange(nrow * ncol, dtype=np.float64).reshape(nrow, ncol)
+            idx_cache[(nrow, ncol)] = idx_grid
+        inv_tform = np.linalg.inv(_tforms[i])
+        mapped = ndimage.affine_transform(
+            idx_grid, inv_tform, output_shape=mosaic_shape, cval=-1.0, order=0
+        )
+        valid = mapped >= 0.0
+        iy, ix = np.divmod(mapped[valid].astype(np.int64), ncol)
+        maps.append((valid, iy, ix))
+        mosaic_npix[valid] += 1
+
+    has_overlap = bool(np.any(mosaic_npix > 1))
+    if has_overlap and overlap == 'error':
+        raise PypeItError(
+            'Mosaic has pixels with contributions by more than one input image!'
+        )
+
+    filled = mosaic_npix > 0
+    coord_map = {
+        'shape': mosaic_shape,
+        'maps': maps,
+        'npix': mosaic_npix,
+        'has_overlap': has_overlap,
+        'filled': filled
+    }
+    return coord_map, mosaic_npix, _tforms
+
+
+def apply_mosaic_order0_map(imgs, coord_map, cval=0.):
+    """
+    Apply a precomputed ``order=0`` mosaic coordinate map to a list of images.
+
+    Matches :func:`build_image_mosaic` with ``order=0`` bit-for-bit.
+
+    Parameters
+    ----------
+    imgs : :obj:`list` or :class:`numpy.ndarray`
+        Sequence of 2D images to map onto the mosaic grid.
+    coord_map : :obj:`dict`
+        Coordinate map returned by :func:`build_mosaic_order0_map`.
+    cval : :obj:`float`, optional
+        Fill value for mosaic pixels with no contributing input image.
+
+    Returns
+    -------
+    :class:`numpy.ndarray`
+        Floating-point mosaic image of shape ``coord_map['shape']``.
+    """
+    mosaic_data = np.zeros(coord_map['shape'], dtype=float)
+    for img, (valid, iy, ix) in zip(imgs, coord_map['maps']):
+        mosaic_data[valid] += img[iy,ix]
+    filled = coord_map['filled']
+    if cval != 0.:
+        mosaic_data[np.logical_not(filled)] = cval
+    if coord_map['has_overlap']:
+        mosaic_data[filled] /= coord_map['npix'][filled]
+    return mosaic_data
+
+
+

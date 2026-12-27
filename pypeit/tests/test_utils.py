@@ -311,3 +311,34 @@ def test_interp1d_rows():
                                rtol=1e-12, atol=1e-12)
     # Exact at the abscissae
     assert np.array_equal(utils.interp1d_rows(x, y, x), y)
+
+
+def test_inverse_dtypes_and_replace_bad_empty():
+    arr_f32 = np.array([0.0, 2.0, -4.0, 0.5], dtype=np.float32)
+    inv_f32 = utils.inverse(arr_f32)
+    assert inv_f32.dtype == np.float32, 'float32 inverse must preserve float32 dtype'
+    assert np.array_equal(inv_f32, np.array([0.0, 0.5, 0.0, 2.0], dtype=np.float32)), \
+        'float32 inverse values incorrect'
+
+    arr_int = np.array([0, 2, -1], dtype=np.int32)
+    inv_int = utils.inverse(arr_int)
+    assert inv_int.dtype == np.float64, 'Integer inverse must return float64'
+    assert np.array_equal(inv_int, np.array([0.0, 0.5, 0.0])), 'Integer inverse values incorrect'
+
+    inv_nan = utils.inverse(np.array([np.nan, np.inf, 2.0]))
+    assert np.array_equal(inv_nan, np.array([np.nan, 0.0, 0.5]), equal_nan=True), \
+        'NaNs must propagate through inverse'
+
+    assert utils.inverse(4.0) == 0.25, 'Scalar positive inverse incorrect'
+    assert utils.inverse(-4.0) == 0.0, 'Scalar negative inverse must be 0.0'
+
+    ma = np.ma.MaskedArray([0.0, 2.0, -1.0], mask=[False, True, False])
+    inv_ma = utils.inverse(ma)
+    assert isinstance(inv_ma, np.ma.MaskedArray), 'MaskedArray inverse must return MaskedArray'
+    assert bool(inv_ma.mask[1]), 'MaskedArray inverse must preserve mask'
+
+    frame = np.arange(12, dtype=float).reshape(3, 4)
+    out = utils.replace_bad(frame, np.zeros(frame.shape, dtype=bool))
+    assert np.array_equal(out, frame), 'Empty BPM replace_bad should return identical values'
+    assert out is not frame, 'Empty BPM replace_bad should return a copy'
+

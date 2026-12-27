@@ -677,7 +677,8 @@ class PypeItImage(datamodel.DataContainer):
             raise PypeItError(f'{action} is not a known bit action!')
         if indx is None:
             getattr(self.fullmask, action)(flag)
-        getattr(self.fullmask, action)(flag, select=indx)
+        else:
+            getattr(self.fullmask, action)(flag, select=indx)
 
     def reinit_mask(self):
         """
