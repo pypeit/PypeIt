@@ -738,78 +738,46 @@ def boxcar_smooth_rows(img, nave, wgt=None, mode='nearest', replace='original'):
 
 def convolve_fft(img, kernel, msk):
     """
-    Convolve img with an input kernel using an FFT. Following the FFT,
-    a slower convolution is used to estimate the convolved image near
-    the masked pixels.
+    Convolve an image along the spectral axis with a 1D kernel using FFTs,
+    normalizing by the convolved good-pixel mask so that masked pixels and
+    spectral boundaries are excluded cleanly.
 
     .. note::
         For images following the PypeIt convention, this smooths the
         data in the spectral direction for each spatial position.
 
-    Args:
-        img (`numpy.ndarray`_):
-            Image to convolve, shape = (nspec, nspat)
-        kernel (`numpy.ndarray`_):
-            1D kernel to use when convolving the image in the spectral direction
-        msk (`numpy.ndarray`_):
-            Mask of good pixels (True=good pixel). This should ideally be a slit mask,
-            where a True value represents a pixel on the slit, and a False value is a
-            pixel that is not on the slit. Image shape should be the same as img
+    Parameters
+    ----------
+    img : :class:`numpy.ndarray`
+        Image to convolve, with shape ``(nspec, nspat)``.
+    kernel : :class:`numpy.ndarray`
+        1D kernel (or column array of shape ``(kernsize, 1)``) used to
+        convolve the image in the spectral direction.
+    msk : :class:`numpy.ndarray`
+        Boolean mask of good pixels (``True`` = good pixel), with the same
+        shape as ``img``.  Typically a slit mask where ``True`` marks pixels
+        on a slit and ``False`` marks off-slit or bad pixels.
 
-    Returns:
-        `numpy.ndarray`_: The convolved image, same shape as the input img
+    Returns
+    -------
+    img_conv : :class:`numpy.ndarray`
+        The normalized masked convolution of ``img``, with the same shape as
+        ``img``.  Pixels with no contributing good-pixel kernel weight are
+        set to ``0.0``.
     """
-    # Check the kernel shape
-    if kernel.ndim == 1:
-        kernel = kernel.reshape((kernel.size, 1))
-    # Start by convolving the image by the kernel
-    img_conv = signal.fftconvolve(img, kernel, mode='same', axes=0)
-    # Find the slit edge pixels in the spectral direction
-    rmsk = (msk != np.roll(msk, 1, axis=0))
-    # Remove the edges of the detector
-    rmsk[0, :] = False
-    rmsk[-1, :] = False
-    # Separate into up edges and down edges
-    wup = np.where(rmsk & msk)
-    wdn = np.where(rmsk & np.logical_not(msk))
+    kern = np.asarray(kernel, dtype=float)
+    if kern.ndim == 1:
+        kern = kern.reshape((kern.size, 1))
+    msk_bool = np.asarray(msk, dtype=bool)
+    img_masked = np.where(msk_bool, np.asarray(img, dtype=float), 0.0)
+    msk_float = msk_bool.astype(float)
 
-    # Setup some of the variables used in the slow convolution
-    nspec = img.shape[0]
-    kernsize = kernel.size
-    hwid = (kernsize - 1) // 2
-    harr = np.arange(-hwid, +hwid + 1)
+    num = signal.fftconvolve(img_masked, kern, mode='same', axes=0)
+    den = signal.fftconvolve(msk_float, kern, mode='same', axes=0)
 
-    # Create an inner function that deals with the convolution near masked pixels
-    def inner_conv(idx_i, idx_j):
-        slc = idx_i + harr
-        slc = slc[(slc >= 0) & (slc < nspec)]
-        wsl = np.where(msk[slc, idx_j])
-        return np.sum(img[slc[wsl], idx_j] * kernel[wsl]) / np.sum(kernel[wsl])
-
-    # Now calculate the convolution directly for these pixels
-    for ee in range(wup[0].size):
-        ii, jj = wup[0][ee], wup[1][ee]
-        for cc in range(ii, min(nspec - 1, ii + hwid + 1)):
-            img_conv[cc, jj] = inner_conv(cc, jj)
-    for ee in range(wdn[0].size):
-        ii, jj = wdn[0][ee], wdn[1][ee]
-        for cc in range(max(0, ii - hwid - 1), ii + 1):
-            img_conv[cc, jj] = inner_conv(cc, jj)
-    # Now recalculate the convolution near the spectral edges
-    rmsk = np.zeros(msk.shape, dtype=bool)
-    rmsk[:hwid + 1, :] = True
-    wlo = np.where(msk & rmsk)
-    rmsk[:hwid + 1, :] = False
-    rmsk[-hwid - 1:, :] = True
-    whi = np.where(msk & rmsk)
-    for ee in range(wlo[0].size):
-        ii, jj = wlo[0][ee], wlo[1][ee]
-        img_conv[ii, jj] = inner_conv(ii, jj)
-    for ee in range(whi[0].size):
-        ii, jj = whi[0][ee], whi[1][ee]
-        img_conv[ii, jj] = inner_conv(ii, jj)
-    # Return the convolved image
-    return img_conv
+    tol = 1e-12 * np.sum(np.abs(kern))
+    valid = np.abs(den) > tol
+    return np.divide(num, den, out=np.zeros_like(num), where=valid)
 
 
 def convolve_psf(array, fwhm, boundary='fill', fill_value=0.0, normalize_kernel=True):
