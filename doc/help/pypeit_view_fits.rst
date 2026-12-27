@@ -2,10 +2,10 @@
 
     $ pypeit_view_fits -h
     usage: pypeit_view_fits [-h] [-v VERBOSITY] [--log_file LOG_FILE]
-                            [--log_level LOG_LEVEL] [--list] [--proc]
-                            [--bkg_file BKG_FILE] [--inter] [--exten EXTEN]
-                            [--det [DET ...]] [--chname CHNAME] [--showmask]
-                            [--embed]
+                            [--log_level LOG_LEVEL] [--no_clear] [--timeout TIMEOUT]
+                            [--port PORT] [--list] [--proc] [--bkg_file BKG_FILE]
+                            [--inter] [--exten EXTEN] [--det [DET ...]]
+                            [--chname CHNAME] [--showmask]
                             spectrograph file
     
     View FITS files with ginga
@@ -57,6 +57,21 @@
                             Verbosity level for the log file. If a log file is
                             produce and this is None, the file log will match the
                             console stream log. (default: None)
+      --no_clear            Do *not* clear the existing channels of the PypeIt
+                            viewer; the data are shown in addition to what the
+                            viewer already shows. Showing the same file again reuses
+                            its channels. If channels with the same names show
+                            another file, a suffix is added to the new channel
+                            names. (default: True)
+      --timeout TIMEOUT     Number of seconds to wait for the PypeIt viewer to
+                            display the data. If the display is not done by then,
+                            the script stops waiting, but the viewer finishes the
+                            display. (default: 120.0)
+      --port PORT           Local port of the PypeIt viewer to use, preferably
+                            between 9919 and 9928; a new viewer is started if there
+                            is none on this port. Only needed to use more than one
+                            viewer. If not provided, use the first viewer found on
+                            these ports, or start one. (default: None)
       --list                List the extensions only? (default: False)
       --proc                Process the image (i.e. orient, overscan subtract,
                             multiply by gain) using pypeit.images.buildimage.
@@ -73,8 +88,7 @@
                             This combination must be one of the allowed mosaics
                             hard-coded for the selected spectrograph. Using "mosaic"
                             for gemini_gmos, keck_deimos, or keck_lris will show the
-                            mosaic of all detectors. (default: 1)
+                            mosaic of all detectors. (default: ['1'])
       --chname CHNAME       Name of Ginga tab (default: Image)
       --showmask            Overplot masked pixels (default: False)
-      --embed               Upon completion embed in ipython shell (default: False)
     
