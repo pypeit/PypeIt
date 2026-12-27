@@ -1,13 +1,15 @@
 """
-Register the ginga global plugin(s).
+Register the ginga plugins.
 """
-import os.path
 from importlib import metadata
 import numpy
 
 from ginga.misc.Bunch import Bunch
 
-required_plugins = ['SlitWavelength', 'Spec1dView', 'QLView']
+required_plugins = [
+    'Spec1dView', 'QLView', 'PypeItRemote', 'Spec2dView', 'EdgesView', 'FlatsView', 'CalibView',
+    'TiltsView', 'FileView'
+]
 
 def plugins_available(return_report=False):
     available_plugins = []
@@ -25,19 +27,103 @@ def plugins_available(return_report=False):
                    f'Missing plugins: {numpy.asarray(required_plugins)[numpy.logical_not(indx)]}',)
     return result
 
-def setup_SlitWavelength():
-    return Bunch(path=os.path.join(os.path.split(__file__)[0], 'slitwavelength.py'),
-                 module='slitwavelength', klass='SlitWavelength',
-                 ptype='global', workspace='right', start=False,
-                 category='PypeIt', menu='SlitWavelength', tab='SlitWavelength')
+def pypeit_plugin_specs():
+    """
+    Return the specifications of all PypeIt ginga plugins.
+
+    These are added directly to the PypeIt viewer (see
+    :mod:`pypeit.display.viewer`), so the viewer does not depend on the
+    entry points registered when PypeIt is installed.
+
+    Returns
+    -------
+    :obj:`list`
+        List of ``ginga.misc.Bunch.Bunch`` plugin specifications.
+    """
+    return [
+        setup_Spec1dView(), setup_QLView(), setup_PypeItRemote(), setup_Spec2dView(),
+        setup_EdgesView(), setup_FlatsView(), setup_CalibView(), setup_TiltsView(),
+        setup_FileView()
+    ]
 
 def setup_Spec1dView():
-    return Bunch(path=os.path.join(os.path.split(__file__)[0], 'spec1dview.py'),
-                 module='spec1dview', klass='Spec1dView',
-                 ptype='local', workspace='right', start=False,
-                 category='PypeIt', menu='Spec1dView', tab='Spec1dView')
+    """
+    Return the specification of the plugin that shows 1D spectra.
+    """
+    return _view_spec('Spec1dView', 'views.spec1d')
 
 def setup_QLView():
+    """
+    Return the specification of the quicklook viewer.
+    """
     return Bunch(module='pypeit.display.qlview.qlview', klass='QLView',
                  ptype='local', workspace='right', start=False,
                  category='PypeIt', menu='QLView', tab='QLView')
+
+def setup_PypeItRemote():
+    """
+    Return the specification of the plugin that receives the requests from the
+    scripts.
+    """
+    return Bunch(
+        module='pypeit.display.viewer.server', klass='PypeItRemote', name='PypeItRemote',
+        ptype='global', hidden=True, start=False, category='PypeIt'
+    )
+
+def _view_spec(name, module):
+    """
+    Return the specification of the plugin that controls a display.
+
+    Parameters
+    ----------
+    name : :obj:`str`
+        Name of the plugin and of its class.
+    module : :obj:`str`
+        Module of :mod:`pypeit.display` with the plugin.
+
+    Returns
+    -------
+    ``ginga.misc.Bunch.Bunch``
+        The plugin specification.
+    """
+    return Bunch(
+        module=f'pypeit.display.{module}', klass=name, name=name, ptype='local', workspace='right',
+        start=False, category='PypeIt', menu=name, tab=name
+    )
+
+def setup_Spec2dView():
+    """
+    Return the specification of the control panel of ``pypeit_show_2dspec``.
+    """
+    return _view_spec('Spec2dView', 'views.spec2d')
+
+def setup_EdgesView():
+    """
+    Return the specification of the control panel of ``pypeit_chk_edges``.
+    """
+    return _view_spec('EdgesView', 'views.edges')
+
+def setup_FlatsView():
+    """
+    Return the specification of the control panel of ``pypeit_chk_flats``.
+    """
+    return _view_spec('FlatsView', 'views.flats')
+
+def setup_CalibView():
+    """
+    Return the specification of the control panel of ``pypeit_show_calib``.
+    """
+    return _view_spec('CalibView', 'views.calib')
+
+def setup_TiltsView():
+    """
+    Return the specification of the control panel of ``pypeit_chk_tilts``.
+    """
+    return _view_spec('TiltsView', 'views.tilts')
+
+def setup_FileView():
+    """
+    Return the specification of the control panel of the displays without
+    options.
+    """
+    return _view_spec('FileView', 'viewer.panel')
