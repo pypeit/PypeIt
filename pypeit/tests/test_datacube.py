@@ -10,6 +10,7 @@ from IPython import embed
 import numpy as np
 import pytest
 
+from pypeit import PypeItError
 from pypeit import utils
 from pypeit import slittrace
 from pypeit import alignframe
@@ -387,6 +388,21 @@ def test_fitgaussian2d_ginga_xy_convention():
         'manual_position did not lock the fit onto the faint source in x (column)'
     assert np.isclose(popt_manual[2], faint_row, atol=0.2), \
         'manual_position did not lock the fit onto the faint source in y (row)'
+
+
+@photutils_required
+def test_no_source_display(monkeypatch):
+    # Only noise, and a very high detection threshold
+    image = np.random.default_rng(seed=42).normal(size=(24, 26))
+    shown = []
+    monkeypatch.setattr(datacube.display, 'show_image', lambda *args, **kwargs: None)
+    monkeypatch.setattr(datacube.display, 'show', lambda **kwargs: shown.append(kwargs))
+    with pytest.raises(PypeItError, match='No sources found'):
+        datacube.fitGaussian2D(image, nsigma=100.)
+    assert len(shown) == 0, 'By default, nothing should be displayed if no source is found'
+    with pytest.raises(PypeItError, match='No sources found'):
+        datacube.fitGaussian2D(image, nsigma=100., show_qa=True)
+    assert len(shown) == 1, 'The image should be displayed in debugging mode'
 
 
 @photutils_required
