@@ -121,6 +121,8 @@ Testing
   shifted relative to the nominal positions.
 - Added tests for the PypeIt viewer, its overlays and panels, and its
   communication with the scripts.
+- The CI tests now copy the data files hosted on GitHub from the repository to
+  the PypeIt cache, instead of downloading them in every job.
 - Fixed a test of the PypeIt viewer that could fail on slow computers.
 
 

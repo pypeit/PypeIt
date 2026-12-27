@@ -507,6 +507,15 @@ can do:
 Similar ``dev`` dependencies are configured for ``numpy`` and ``ginga``, as
 well.
 
+The data files that are not included in the package distribution are normally
+downloaded from GitHub when a test needs them (see :ref:`data_installation`).
+To avoid downloading the same files in every job, the continuous integration
+(CI) tests on GitHub instead copy them from the repository to the PypeIt cache
+before the tests start; see ``.github/scripts/cache_repo_data.py``.  Only tests
+of the download functions, and of data that are not kept in the repository,
+should need the network.  The copy is skipped when running ``tox`` outside of
+CI.
+
 Unit tests included in the main PypeIt repo should *not* require large data
 files.  Some files are kept in the repo for this purpose (see the
 ``pypeit/data/tests`` directory), but they should be minimized to keep the size
