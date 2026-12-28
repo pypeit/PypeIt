@@ -1,7 +1,7 @@
 .. code-block:: console
 
-    # Auto-generated PypeIt input file using PypeIt version: 3.0.0
-    # UTC 2026-11-08T09:33:57
+    # Auto-generated PypeIt input file using PypeIt version: 3.0.1
+    # UTC 2026-12-03T18:09:32
     
     # User-defined execution parameters
     [rdx]
