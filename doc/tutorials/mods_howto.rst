@@ -329,7 +329,7 @@ One can inspect the one dimensional spectra with :ref:`pypeit_show_1dspec`, e.g.
 
 .. code-block:: bash
 
-  pypeit_show_1dspec Science/spec1d_mods1b.20230909.0028_otf-HS1946+7658_MODS1B_20230909T101314.909.fits --ginga
+  pypeit_show_1dspec Science/spec1d_mods1b.20230909.0028_otf-HS1946+7658_MODS1B_20230909T101314.909.fits
 
 .. figure:: ../figures/mods/mods1r_spec1d.png
 

@@ -1,7 +1,7 @@
-pypeit.scripts.chk\_plugins module
+pypeit.display.viewer.slits module
 ==================================
 
-.. automodule:: pypeit.scripts.chk_plugins
+.. automodule:: pypeit.display.viewer.slits
    :members:
    :private-members:
    :show-inheritance:
