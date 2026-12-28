@@ -184,4 +184,6 @@ Bug Fixes
   illumination profile (e.g., JWST/NIRSpec).
 - ``pypeit_chk_tilts`` failed if the Slits file was written by a previous
   version of PypeIt.  It now shows the tilts without the slits.
-
+- MMT/Binospec: Saturated pixels are now masked.  The saturation limit did not
+  account for the subtracted bias level, so that most saturated pixels were
+  below it and were treated as good data.

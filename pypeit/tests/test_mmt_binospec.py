@@ -341,6 +341,23 @@ def test_correction_is_small():
             f"Amp {i+1}: correction too large: {ratio}"
 
 
+@pytest.mark.parametrize('ext', range(1, 9))
+def test_saturated_pixels_exceed_limit(ext):
+    """
+    A pixel at the digitization limit is above the nonlinear limit of its
+    detector after the bias subtraction and linearity correction.
+    """
+    # Slightly larger than the largest bias level of any amplifier in real data
+    bias = 1300.
+    amp = _make_fake_amp_hdu(bias_level=bias, signal=65535. - bias)[1]
+    hdulist = fits.HDUList([fits.PrimaryHDU()] + [amp]*8)
+    data = binospec_read_amp(hdulist, ext)[0]
+    det = 1 if ext < 5 else 2
+    limit = MMTBINOSPECSpectrograph().get_detector_par(det).nonlinear_counts(apply_gain=False)
+    assert np.median(data) > limit, \
+        f'Saturated pixels of amplifier {ext} should be above the limit of detector {det}'
+
+
 # ---------------------------------------------------------------------------
 # Automatic combination-group assignment on IFU data
 #

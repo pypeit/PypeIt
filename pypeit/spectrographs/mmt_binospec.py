@@ -97,7 +97,11 @@ class MMTBINOSPECSpectrograph(spectrograph.Spectrograph):
                             ysize           = 1.,
                             platescale      = 0.24,
                             darkcurr        = 3.6,  #e-/pixel/hour  (=0.001 e-/pixel/s)  --  pulled from the ETC
-                            saturation      = 65535.,
+                            # The raw data saturate at 65535 ADU, but this limit is
+                            # applied after the bias subtraction and linearity correction.
+                            # Saturated pixels are then at 60900-62900 ADU in detector 1 and
+                            # 59500-60800 ADU in detector 2, depending on the amplifier.
+                            saturation      = 60900.,
                             nonlinear       = 0.95,  #ToDO: To Be update
                             mincounts       = -1e10,
                             numamplifiers   = 4,
@@ -109,6 +113,7 @@ class MMTBINOSPECSpectrograph(spectrograph.Spectrograph):
         detector_dict2.update(dict(
             det=2,
             dataext=2,
+            saturation=59500.,
             gain=np.atleast_1d([1.028,1.115,1.047,1.045]), #ToDo: FW measures 1.115 for amp2 but 1.163 in IDL pipeline
             ronoise=np.atleast_1d([3.6,3.6,3.6,3.6])
         ))
