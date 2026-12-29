@@ -2677,7 +2677,8 @@ class TelluricPar(ParSet):
                  pix_shift_bounds=None, delta_coeff_bounds=None, minmax_coeff_bounds=None,
                  maxiter=None, tell_npca=None, teltype=None, sticky=None, lower=None, upper=None,
                  seed=None, tol=None, popsize=None, recombination=None, polish=None, disp=None,
-                 objmodel=None, redshift=None, delta_redshift=None, pca_file=None, npca=None,
+                 optimizer=None, objmodel=None, redshift=None, delta_redshift=None, pca_file=None,
+                 npca=None,
                  bal_wv_min_max=None, bounds_norm=None, tell_norm_thresh=None, only_orders=None,
                  pca_lower=None, pca_upper=None, star_type=None, star_mag=None, star_ra=None,
                  star_dec=None, func=None, model=None, polyorder=None, fit_wv_min_max=None,
@@ -2867,6 +2868,16 @@ class TelluricPar(ParSet):
                         ':class:`~pypeit.core.telluric.Telluric` for a description of the ' \
                         'output and how to know if things are working well.'
 
+        defaults['optimizer'] = 'least_squares'
+        options['optimizer'] = ['least_squares', 'diff_evol']
+        dtypes['optimizer'] = str
+        descr['optimizer'] = 'Optimization method for the telluric model fit.  ``diff_evol`` ' \
+                             'uses `scipy.optimize.differential_evolution`_ (global, slow); ' \
+                             '``least_squares`` uses a staged local optimization with ' \
+                             '`scipy.optimize.least_squares`_ (coarse shift scan followed ' \
+                             'by bounded trust-region fits), which is much faster but only ' \
+                             'available for ``teltype=pca``.'
+
         defaults['only_orders'] = None
         dtypes['only_orders'] = [int, list, np.ndarray]
         descr['only_orders'] = 'Order number, or list of order numbers if you only want to fit ' \
@@ -2983,7 +2994,8 @@ class TelluricPar(ParSet):
         parkeys = ['telgridfile', 'teltype', 'sn_clip', 'resln_guess', 'resln_frac_bounds',
                    'tell_npca', 'pix_shift_bounds', 'delta_coeff_bounds', 'minmax_coeff_bounds',
                    'maxiter', 'sticky', 'lower', 'upper', 'seed', 'tol', 'popsize',
-                   'recombination', 'polish', 'disp', 'objmodel','redshift', 'delta_redshift',
+                   'recombination', 'polish', 'disp', 'optimizer', 'objmodel','redshift',
+                   'delta_redshift',
                    'pca_file', 'npca', 'bal_wv_min_max', 'bounds_norm', 'tell_norm_thresh',
                    'only_orders', 'pca_lower', 'pca_upper', 'star_type', 'star_mag', 'star_ra',
                    'star_dec', 'func', 'model', 'polyorder', 'fit_wv_min_max', 'mask_lyman_a']
