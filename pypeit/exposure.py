@@ -574,8 +574,7 @@ def save_exposure(spectrograph, fitstbl, par,
     """
     # Check for the Science/ directory
     science_path = outputfiles.science_path(par)
-    if not science_path.is_dir():
-        science_path.mkdir()
+    science_path.mkdir(parents=True, exist_ok=True)
 
     # Determine the headers
     row_fitstbl = fitstbl[frame]

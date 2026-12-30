@@ -2986,8 +2986,7 @@ def write_pixflat_to_fits(pixflat_norm_list, detname_list, spec_name, outdir, pi
     # Write the new HDUList
     new_hdulist = fits.HDUList(new_hdus)
     # Check if the directory exists
-    if not pixelflat_file.parent.is_dir():
-        pixelflat_file.parent.mkdir(parents=True)
+    pixelflat_file.parent.mkdir(parents=True, exist_ok=True)
     new_hdulist.writeto(pixelflat_file, overwrite=True)
     log.info(f'A slitless Pixel Flat file for detectors {detname_list} has been saved to\n'
               f'{pixelflat_file}')

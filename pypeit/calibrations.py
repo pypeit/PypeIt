@@ -202,8 +202,7 @@ class Calibrations:
         self.reuse_calibs = reuse_calibs
         self.chk_version = chk_version
         self.calib_dir = Path(caldir).absolute()
-        if not self.calib_dir.exists():
-            self.calib_dir.mkdir(parents=True)
+        self.calib_dir.mkdir(parents=True, exist_ok=True)
 
         # QA
         self.qa_path = None if qadir is None else Path(qadir).absolute()
@@ -211,8 +210,8 @@ class Calibrations:
             # TODO: This should only be defined in one place!  Where?...
             qa_png_path = self.qa_path / 'PNGs'
         self.write_qa = self.qa_path is not None
-        if self.write_qa and not qa_png_path.exists():
-            qa_png_path.mkdir(parents=True)
+        if self.write_qa:
+            qa_png_path.mkdir(parents=True, exist_ok=True)
 
         # Debugging
         self.show = show

@@ -791,12 +791,10 @@ class CoAdd3D:
         else:
             pypeit_scidir = Path(spec2d_files[0]).parent
         coadd_scidir = pypeit_scidir.parent / f'{science_dir}_cube'
-        if not coadd_scidir.exists():
-            coadd_scidir.mkdir(parents=True)
+        coadd_scidir.mkdir(parents=True, exist_ok=True)
         # QA directory
         qa_path = pypeit_scidir.parent / f'{qa_dir}_cube' / 'PNGs'
-        if not qa_path.exists():
-            qa_path.mkdir(parents=True)
+        qa_path.mkdir(parents=True, exist_ok=True)
         return str(coadd_scidir), str(qa_path)
 
     def check_outputs(self):

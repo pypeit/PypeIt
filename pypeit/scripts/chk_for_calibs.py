@@ -164,8 +164,7 @@ class ChkForCalibs(scriptbase.ScriptBase):
             # `pypeit/scripts/setup.py`.  Consolidate somehow?
             # Output directory is hard-coded to be 'setup_files'
             output_path = Path().absolute() / 'setup_files'
-            if not output_path.exists():
-                output_path.mkdir(parents=True)
+            output_path.mkdir(parents=True, exist_ok=True)
             # Write the sorted file,
             sorted_file = output_path / ps.pypeit_file.replace('.pypeit', '.sorted')
             ps.fitstbl.write_sorted(sorted_file)

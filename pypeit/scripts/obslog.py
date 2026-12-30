@@ -6,7 +6,6 @@ to be reduced by PypeIt.
 .. include:: ../include/links.rst
 """
 import time
-import os
 
 from IPython import embed
 
@@ -91,6 +90,8 @@ class ObsLog(scriptbase.ScriptBase):
     @classmethod
     def main(cls, args):
 
+        from pathlib import Path
+
         from pypeit.spectrographs.util import load_spectrograph
         from pypeit.pypeitsetup import PypeItSetup
 
@@ -125,11 +126,9 @@ class ObsLog(scriptbase.ScriptBase):
         if _file == 'default':
             _file = f'{ps.spectrograph.name}.obslog'
         if _file is not None:
-            _odir, _file = os.path.split(_file)
-            _file = os.path.join(args.output_path, _file)
-            if not os.path.isdir(args.output_path):
-                os.makedirs(args.output_path)
-            if not args.interact and os.path.isfile(_file) and not args.overwrite:
+            _file = Path(args.output_path) / Path(_file).name
+            _file.parent.mkdir(parents=True, exist_ok=True)
+            if not args.interact and _file.is_file() and not args.overwrite:
                 raise FileExistsError(f'{_file} already exists.  Use -o to overwrite.')
 
         # Write/Print the data

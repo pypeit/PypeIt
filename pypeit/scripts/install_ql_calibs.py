@@ -34,7 +34,7 @@ class InstallQLCalibs(scriptbase.ScriptBase):
 
     @classmethod
     def main(cls, args):
-        import os
+        from pathlib import Path
         import zipfile
 
         from pypeit.pkg.cache import __PYPEIT_DATA__
@@ -50,26 +50,25 @@ class InstallQLCalibs(scriptbase.ScriptBase):
 
         if args.zip is None:
             # Directory should already exist.  Check that
-            ql_dir = os.path.abspath(args.ql_path)
-            if not os.path.isdir(ql_dir):
+            ql_dir = Path(args.ql_path).absolute()
+            if not ql_dir.is_dir():
                 raise NotADirectoryError(f'{args.ql_path} does not exist!')
         else:
             # Check that the zip file exists
-            if not os.path.isfile(args.zip):
+            if not Path(args.zip).is_file():
                 raise FileExistsError(f'{args.zip} does not exist!')
 
             # Check the output path
-            _odir = os.path.abspath(args.odir)
-            if not os.path.isdir(_odir):
-                os.makedirs(_odir)
+            _odir = Path(args.odir).absolute()
+            _odir.mkdir(parents=True, exist_ok=True)
 
             # Unzip the file
             with zipfile.ZipFile(args.zip, 'r') as zip_ref:
                 zip_ref.extractall()
 
             # Check that it created the expected directory
-            ql_dir = os.path.join(_odir, 'QL_CALIB')
-            if not os.path.isdir(ql_dir):
+            ql_dir = _odir / 'QL_CALIB'
+            if not ql_dir.is_dir():
                 raise NotADirectoryError('Zip file should have created a QL_CALIB directory in '
                                         f'{_odir}, but that directory does not exist.  Check '
                                         'and/or re-download the zip file.')
@@ -81,6 +80,6 @@ class InstallQLCalibs(scriptbase.ScriptBase):
         # Remove the zip file if the user requested
         if args.rmzip:
             print(f'Removing: {args.zip}')
-            os.remove(args.zip)
+            Path(args.zip).unlink()
 
 

@@ -5197,8 +5197,8 @@ class EdgeTraceSet(calibframe.CalibFrame):
         ofile = None if debug else self.qa_path / 'PNGs' \
                     / f'{self.get_path().name.split(".")[0]}_orders_qa.png'
         # TODO: Making this directory should probably be done elsewhere
-        if ofile is not None and not ofile.parent.is_dir():
-            ofile.parent.mkdir(parents=True)
+        if ofile is not None:
+            ofile.parent.mkdir(parents=True, exist_ok=True)
         self.order_refine_free_format_qa(cen, bad_order, width, gap, width_fit, gap_fit,
                                          order_cen, order_missing, bracket=bracket, ofile=ofile)
 

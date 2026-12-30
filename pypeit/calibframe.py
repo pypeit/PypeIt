@@ -111,8 +111,7 @@ class CalibFrame(datamodel.DataContainer):
         """
         self.calib_dir = Path(odir).absolute()
         # TODO: Keep this, or throw an error if the directory doesn't exist instead?
-        if not self.calib_dir.exists():
-            self.calib_dir.mkdir(parents=True)
+        self.calib_dir.mkdir(parents=True, exist_ok=True)
         # TODO: Use Path object instead of string here?
         self.calib_dir = str(self.calib_dir)
         self.calib_id = CalibFrame.ingest_calib_id(calib_id)
