@@ -438,8 +438,7 @@ def process_one_det(spectrograph, fitstbl, par, frames:list,
     # Write out the science image?
     if sci_outfile is not None:
         # Generate the folder?
-        if not sci_outfile.parent.is_dir():
-            sci_outfile.parent.mkdir()
+        sci_outfile.parent.mkdir(parents=True, exist_ok=True)
         sciImg.to_file(sci_outfile, overwrite=True)
         log.info(f'Wrote intermediate science image to {sci_outfile}')
 

@@ -184,4 +184,8 @@ Bug Fixes
   illumination profile (e.g., JWST/NIRSpec).
 - ``pypeit_chk_tilts`` failed if the Slits file was written by a previous
   version of PypeIt.  It now shows the tilts without the slits.
+- Concurrent PypeIt processes that write to the same output directory (e.g.,
+  the ``Calibrations``, ``Science``, or ``QA`` directories) no longer fail with
+  a ``FileExistsError`` when more than one of them tries to create the same
+  directory at the same time.
 

@@ -1776,8 +1776,7 @@ class PypeItMetaData:
             root = '{0}_{1}'.format(self.spectrograph.name, setup)
             if config_subdir:
                 odir = os.path.join(output_path, root)
-                if not os.path.isdir(odir):
-                    os.makedirs(odir)
+                os.makedirs(odir, exist_ok=True)
             else:
                 odir = output_path
             # Create the output file name

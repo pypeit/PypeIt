@@ -235,8 +235,7 @@ class ReducebyStep(scriptbase.ScriptBase):
             log.info(f'Wrote intermediate spec1d file with objects found to {spec1d_filename}')
             # final sky image
             skyimg = pypeitimage.PypeItImage(final_global_sky)
-            if not sky_filename.parent.is_dir():
-                sky_filename.parent.mkdir()
+            sky_filename.parent.mkdir(parents=True, exist_ok=True)
             skyimg.to_file(sky_filename, overwrite=True)
             log.info(f'Wrote final sky image to {sky_filename}')
             # bkg_redux sky image

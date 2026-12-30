@@ -408,8 +408,7 @@ class MultiSlitFlexure(DataContainer):
 
         # Generate QA folder as need be
         qa_dir = pathlib.Path(plot_dir) / 'QA'
-        if not qa_dir.is_dir():
-            qa_dir.mkdir(parents=True)
+        qa_dir.mkdir(parents=True, exist_ok=True)
         
         '''
         # Slopes

@@ -60,8 +60,7 @@ class InstallQLCalibs(scriptbase.ScriptBase):
 
             # Check the output path
             _odir = os.path.abspath(args.odir)
-            if not os.path.isdir(_odir):
-                os.makedirs(_odir)
+            os.makedirs(_odir, exist_ok=True)
 
             # Unzip the file
             with zipfile.ZipFile(args.zip, 'r') as zip_ref:

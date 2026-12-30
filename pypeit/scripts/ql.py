@@ -287,8 +287,7 @@ def generate_sci_pypeitfile(redux_path:str,
     # NOTE: This is done here (as opposed to waiting for the pypeit.PypeIt call
     # to create it) so that the symlink to the calibrations directory can be
     # created.
-    if not sci_dir.exists():
-        sci_dir.mkdir(parents=True)
+    sci_dir.mkdir(parents=True, exist_ok=True)
 
     # If the science directory wasn't removed and the new calibration directory
     # already exists, check that it points to the right directory.  If not,

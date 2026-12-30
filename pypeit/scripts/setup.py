@@ -119,8 +119,7 @@ class Setup(scriptbase.ScriptBase):
         if args.cfg_split is None:
             # Output directory is hard-coded to be 'setup_files'
             output_path /= 'setup_files'
-            if not output_path.exists():
-                output_path.mkdir(parents=True)
+            output_path.mkdir(parents=True, exist_ok=True)
             # Write the sorted file,
             sorted_file = output_path / ps.pypeit_file.replace('.pypeit', '.sorted')
             ps.fitstbl.write_sorted(sorted_file, write_bkg_pairs=args.background,
@@ -137,8 +136,7 @@ class Setup(scriptbase.ScriptBase):
             ps.fitstbl.write(output=obslog_file, columns='pypeit', sort_col='mjd', overwrite=True,
                              header=header)
         else:
-            if not output_path.exists():
-                output_path.mkdir(parents=True)
+            output_path.mkdir(parents=True, exist_ok=True)
             # Write the pypeit files.
             configs = [item.strip() for item in args.cfg_split.split(',')]
             pypeit_files = ps.fitstbl.write_pypeit(output_path=output_path, cfg_lines=ps.user_cfg, 

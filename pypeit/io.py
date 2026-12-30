@@ -657,7 +657,7 @@ def write_to_fits(d, ofile, name=None, hdr=None, overwrite=False, checksum=True)
     root = os.path.split(os.path.abspath(ofile))[0]
     if not os.path.isdir(root):
         warnings.warn('Making root directory for output file: {0}'.format(root))
-        os.makedirs(root)
+        os.makedirs(root, exist_ok=True)
 
     # Determine if the file should be compressed
     _ofile = ofile[:ofile.rfind('.')] if ofile.split('.')[-1] == 'gz' else ofile
@@ -845,8 +845,7 @@ def create_symlink(filename, symlink_dir, relative_symlink=False, overwrite=Fals
             return
 
     # Make sure the symlink directory exists
-    if not os.path.isdir(_symlink_dir):
-        os.makedirs(_symlink_dir)
+    os.makedirs(_symlink_dir, exist_ok=True)
 
     # Set the relative path for the symlink, if requested
     _filename = os.path.abspath(filename)
