@@ -651,13 +651,13 @@ def write_to_fits(d, ofile, name=None, hdr=None, overwrite=False, checksum=True)
             Passed to `astropy.io.fits.HDUList.writeto`_ to add the
             DATASUM and CHECKSUM keywords fits header(s).
     """
-    if os.path.isfile(ofile) and not overwrite:
+    if Path(ofile).is_file() and not overwrite:
         raise FileExistsError('File already exists; to overwrite, set overwrite=True.')
     
-    root = os.path.split(os.path.abspath(ofile))[0]
-    if not os.path.isdir(root):
+    root = Path(ofile).absolute().parent
+    if not root.is_dir():
         warnings.warn('Making root directory for output file: {0}'.format(root))
-        os.makedirs(root, exist_ok=True)
+        root.mkdir(parents=True, exist_ok=True)
 
     # Determine if the file should be compressed
     _ofile = ofile[:ofile.rfind('.')] if ofile.split('.')[-1] == 'gz' else ofile
@@ -819,10 +819,10 @@ def create_symlink(filename, symlink_dir, relative_symlink=False, overwrite=Fals
         this function will create it.
 
     Args:
-        filename (:obj:`str`):
+        filename (:obj:`str`, :class:`~pathlib.Path`):
             The name of the file to symlink.  The name of the symlink is
             identical to this file name.
-        symlink_dir (:obj:`str`):
+        symlink_dir (:obj:`str`, :class:`~pathlib.Path`):
             The directory for the symlink.  If the directory does not already
             exist, it will be created.
         relative_symlink (:obj:`bool`, optional):
@@ -834,28 +834,30 @@ def create_symlink(filename, symlink_dir, relative_symlink=False, overwrite=Fals
             Suppress output to stdout.
     """
     # Check if the file already exists
-    _symlink_dir = os.path.abspath(symlink_dir)
-    olink_dest = os.path.join(_symlink_dir, os.path.basename(filename))
-    if os.path.isfile(olink_dest) or os.path.islink(olink_dest):
+    _symlink_dir = Path(symlink_dir).absolute()
+    olink_dest = _symlink_dir / Path(filename).name
+    if olink_dest.is_file() or olink_dest.is_symlink():
         if overwrite:
             warnings.warn(f'Symlink will be overwritten: {olink_dest}.')
-            os.remove(olink_dest)
+            olink_dest.unlink()
         else:
             warnings.warn(f'Symlink already exists: {olink_dest}.')
             return
 
     # Make sure the symlink directory exists
-    os.makedirs(_symlink_dir, exist_ok=True)
+    _symlink_dir.mkdir(parents=True, exist_ok=True)
 
-    # Set the relative path for the symlink, if requested
-    _filename = os.path.abspath(filename)
-    olink_src = os.path.relpath(_filename, start=os.path.dirname(olink_dest)) \
+    # Set the relative path for the symlink, if requested.
+    # NOTE: Path.relative_to(..., walk_up=True) would replace os.path.relpath,
+    # but it requires python 3.12.
+    _filename = Path(filename).absolute()
+    olink_src = Path(os.path.relpath(_filename, start=olink_dest.parent)) \
                     if relative_symlink else _filename
     if not quiet:
         print(f'Creating symlink: {olink_dest}\nLinked to file/dir: {_filename}')
 
     # Create the symlink
-    os.symlink(olink_src, olink_dest)
+    olink_dest.symlink_to(olink_src)
 
 
 def files_from_extension(raw_path, extension='.fits'):

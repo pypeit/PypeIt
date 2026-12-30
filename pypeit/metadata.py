@@ -1748,7 +1748,7 @@ class PypeItMetaData:
         """
         # Set output path
         if output_path is None:
-            output_path = os.getcwd()
+            output_path = Path.cwd()
 
         # Find unique configurations, always ignoring any 'None'
         # configurations...
@@ -1774,13 +1774,12 @@ class PypeItMetaData:
         for j,setup in enumerate(cfg_keys):
             # Create the output directory
             root = '{0}_{1}'.format(self.spectrograph.name, setup)
+            odir = Path(output_path)
             if config_subdir:
-                odir = os.path.join(output_path, root)
-                os.makedirs(odir, exist_ok=True)
-            else:
-                odir = output_path
+                odir = odir / root
+                odir.mkdir(parents=True, exist_ok=True)
             # Create the output file name
-            ofiles[j] = os.path.join(odir, '{0}.pypeit'.format(root))
+            ofiles[j] = str(odir / '{0}.pypeit'.format(root))
 
             # Setup dict
             setup_dict = {}
